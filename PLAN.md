@@ -1008,7 +1008,7 @@ number.
 For the project owner to decide; defaults in parentheses are what this plan
 assumes until decided.
 
-1. **License** (undecided; the repository has no license yet).
+1. **License**: decided by the owner, Apache License 2.0.
 2. **Pinned versions** (Go 1.27.1, Zig 0.17.1, LLVM 22.1.8 and
    `golang.org/x/tools` v0.54.0). Zig 0.17 itself uses LLVM 22. `go/ssa` at
    this version builds a Go 1.27 program with generic methods,
