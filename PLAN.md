@@ -4,8 +4,9 @@ zgo is an ahead-of-time Go compiler whose backend is written in Zig. It
 lowers Go through its own mid-level IR to LLVM and produces native code.
 There is no tracing garbage collector: heap memory is managed with automatic
 reference counting (ARC), backed by escape analysis that removes most
-reference-count traffic and by a scoped cycle collector for the cycles ARC
-alone cannot reclaim.
+reference-count traffic. Reference cycles leak by default. They can be
+reported, broken with weak pointers, or reclaimed by an opt-in cycle
+collector.
 
 This document is the working plan. It records decisions, the reasons for
 them, what Go semantics change, and the order in which the work lands.
@@ -32,6 +33,8 @@ Decisions marked **(open)** are for the project owner to settle; see
 14. [Milestones](#14-milestones)
 15. [Risks](#15-risks)
 16. [Open questions](#16-open-questions)
+17. [Task index](#17-task-index)
+18. [Task details](#18-task-details)
 
 ---
 
@@ -40,7 +43,7 @@ Decisions marked **(open)** are for the project owner to settle; see
 ### Goals
 
 - **Real Go.** Compile unmodified Go source (the language as of a pinned Go
-  release, initially Go 1.26) including generics, closures, interfaces,
+  release, initially Go 1.27) including generics, closures, interfaces,
   goroutines, channels, `select`, `defer`/`panic`/`recover` and
   range-over-func iterators.
 - **No tracing GC.** Memory is reclaimed deterministically by reference
@@ -143,7 +146,8 @@ frontend could emit it.
 
 Zig is a good fit for the backend and runtime:
 
-- Direct `@cImport` of the LLVM C API (`llvm-c/*.h`); no binding layer.
+- Direct calls into the LLVM C API through hand-declared `extern fn`s. Zig
+  0.17 removed `@cImport`, so the needed subset is declared in one file.
 - `comptime` for table-driven lowering, type-descriptor layouts and
   generating runtime fast paths per size class.
 - Explicit allocators: the compiler uses arenas per compilation phase.
@@ -223,7 +227,7 @@ A MIR verifier runs after every pass in debug builds of zgo, including an
 
 ## 5. Code generation to LLVM
 
-- **API:** LLVM C API through `@cImport`. One `LLVMContext` per worker
+- **API:** LLVM C API through `extern fn` declarations (§3.2). One `LLVMContext` per worker
   thread; packages lowered in parallel.
 - **Calling convention:** internal Go functions use `fastcc`; multiple
   results return as an LLVM struct (sret when large). Functions reachable
@@ -450,7 +454,7 @@ same quarantine, so lock-free structures built on them stay safe.
 
 ## 7. Cycle handling
 
-### 7.1 Why a collector is needed
+### 7.1 Why cycles need an answer
 
 Cycles are common in real Go code and in the standard library itself:
 `context.cancelCtx` (parent ↔ children map until cancel), `net/http`
@@ -460,7 +464,12 @@ variable, doubly linked structures, observer patterns. Requiring weak
 annotations everywhere would mean editing the standard library and most
 dependencies, which defeats "compile real Go".
 
-### 7.2 Design: ARC + scoped trial-deletion collector ("ORC" mode, default)
+A cycle collector is still a collector, and zgo promises not to have one.
+The owner therefore decided that it is **off by default**: cycles leak unless
+a build asks for `-cycles=collect`. Long-running programs that use the
+packages above should be checked with `-cycles=detect`.
+
+### 7.2 Design: ARC + scoped trial-deletion collector ("ORC" mode, opt-in)
 
 - **Cycle-capable types.** A whole-program analysis builds the type graph
   of managed fields (interfaces and `any` count as edges to every type that
@@ -488,9 +497,9 @@ dependencies, which defeats "compile real Go".
 
 | Flag | Behavior | Use |
 |---|---|---|
-| `-cycles=collect` (default) | ARC + scoped cycle collector | Compatibility with ordinary Go code. |
+| `-cycles=off` (default) | ARC only, no tracking cost and no collector code in the binary | Deterministic memory. Cycles leak. |
 | `-cycles=detect` | ARC only; at exit and on `runtime.GC()` the collector runs in report-only mode and prints leaked cycles with allocation sites | Making a program cycle-free. |
-| `-cycles=off` | ARC only, no tracking cost | Deterministic, embedded, real-time builds; cycles leak. |
+| `-cycles=collect` | ARC + scoped cycle collector | Ordinary Go code that creates cycles and cannot be changed. |
 
 ---
 
@@ -710,10 +719,10 @@ behavior; nothing changes silently.
 
 | Area | `gc` | zgo |
 |---|---|---|
-| Cycles | Collected | Collected in `-cycles=collect` (default); leak in `off`; reported in `detect`. |
+| Cycles | Collected | Leak by default (`-cycles=off`); reported in `detect`; collected in `collect`. |
 | Memory reclamation timing | At some GC cycle | Immediately on last release (shared memory after an epoch); finalizers on finalizer goroutine soon after. |
-| Finalizers in cycles | Never run | Run before the cycle is freed, unspecified order. |
-| `runtime.GC()` | Full collection | Runs the cycle collector, trims pools, drains release queue. |
+| Finalizers in cycles | Never run | Run before the cycle is freed, unspecified order, in `collect`. Never run in the other modes. |
+| `runtime.GC()` | Full collection | Trims pools and drains the release queue. Also reports cycles in `detect` and collects them in `collect`. |
 | `GOGC`, `GOMEMLIMIT`, `debug.SetGCPercent`, `SetMemoryLimit` | Tune GC | Accepted, no effect (memory limit may later trim caches). |
 | `runtime.MemStats` | GC fields populated | Allocation fields accurate; GC fields zero; `NumGC` counts cycle collections. |
 | Hiding pointers in `uintptr` | Unsafe but works if object reachable otherwise | Same rule; an object kept alive *only* through a `uintptr` is freed (same as `gc` in theory, but `gc` often tolerates it in practice). Patterns sanctioned by `unsafe.Pointer` rules (conversion in one expression, `syscall` arguments) work. |
@@ -726,10 +735,10 @@ behavior; nothing changes silently.
 | `go:linkname` to runtime internals | Tolerated for listed symbols | Only the symbols zgo's overlays define. |
 | `reflect.MakeFunc`, `FuncOf`, `StructOf` | Supported | Unsupported in 1.0 (§9.10). |
 | Stack traces / `runtime.Callers` | Exact | Exact in debug builds; inlined frames recovered from DWARF in release. |
-| Performance profile | GC CPU + pauses | RC CPU on pointer-heavy mutation; no pauses; lower RSS. |
+| Performance profile | GC CPU + pauses | RC CPU on pointer-heavy mutation; no collection pauses unless `-cycles=collect`; lower RSS is a goal. |
 
 Programs that rely only on documented Go semantics should behave the same
-except for the cycle mode, stack limits and the unsupported features
+except for leaked cycles, stack limits and the unsupported features
 above.
 
 ---
@@ -812,7 +821,7 @@ fail with a clear error naming the file.
 ### 12.1 Driver
 
 ```
-zgo build [-o out] [-cycles=collect|detect|off] [-rcdebug] [-m]
+zgo build [-o out] [-cycles=off|detect|collect] [-rcdebug] [-m]
           [-buildmode=exe|c-archive|c-shared] [-tags ...] [packages]
 zgo run   [packages] [args]
 zgo test  [packages] [-run ...] [-bench ...]
@@ -955,6 +964,24 @@ must include concurrency facts before M4 ends; M6 needs M4 (concurrency
 safety) and benefits from M5 (fewer candidates); M7 needs M3–M6; M8 needs
 M4; M9 needs M7 and M8's syscall plumbing.
 
+### 14.1 Milestones, phases and issues
+
+M0 to M10 above define what the project must be able to show. The work itself
+is split into numbered tasks ([§17](#17-task-index)), grouped into phases.
+Each phase is a GitHub milestone, and each task is an issue with the same
+number.
+
+| Phase | Covers | Exit criterion | Issues |
+|---|---|---|---|
+| 0. Foundations | M0 | `mise run ci` is green on Linux and macOS, an object file made through LLVM links and runs, and the ARC cost spike has a written go/no-go. | [milestone](https://github.com/pyrlyn/zgo/milestone/1) |
+| 1. Frontend and GSIR | M0 | Every package in the `net/http` import graph is encoded, decoded and verified without errors, and the MIR verifier and printer work. | [milestone](https://github.com/pyrlyn/zgo/milestone/2) |
+| 2. Core code generation | M1, and the sequential parts of M2 and M3 | The phase's run-pass programs match the output and exit code of the stock Go toolchain at `-O0` and `-O2`. | [milestone](https://github.com/pyrlyn/zgo/milestone/3) |
+| 3. ARC memory model | ARC parts of M2, M5 and M6 | The whole run-pass suite is leak-free except for tests marked as cyclic, with no use-after-free under `-rcdebug`. | [milestone](https://github.com/pyrlyn/zgo/milestone/4) |
+| 4. Concurrency and runtime | M4, and panics and maps from M2 and M3 | Concurrent run-pass programs pass 1,000 consecutive stress runs with `GOMAXPROCS` of 1, 2 and the core count. | [milestone](https://github.com/pyrlyn/zgo/milestone/5) |
+| 5. Standard library | M7 and M9 | An HTTP server and client using `encoding/json` run correctly, and the support table in `docs/stdlib.md` is generated from real test results. | [milestone](https://github.com/pyrlyn/zgo/milestone/6) |
+| 6. Toolchain and C interop | M8, the driver and `zgo test` | `zgo build`, `zgo run` and `zgo test` work on a multi-module project that contains a cgo package. | [milestone](https://github.com/pyrlyn/zgo/milestone/7) |
+| 7. Hardening and release | M10 | The Go conformance suite has no unexplained failure, benchmarks are published, and release artifacts install on a clean machine. | [milestone](https://github.com/pyrlyn/zgo/milestone/8) |
+
 ---
 
 ## 15. Risks
@@ -963,10 +990,10 @@ M4; M9 needs M7 and M8's syscall plumbing.
 |---|---|---|
 | **RC overhead** on pointer-heavy code exceeds targets | Slower than `gc`, adoption suffers | Optimizer before broad stdlib work (M5 before M7); measure RC ops per allocation from M2 on; biased RC and reuse as reserves; document workload profile honestly. |
 | **Interior pointers** make retain/release expensive | Page-map lookups on hot paths | `base`/`maybe-interior` lattice; size-class pages make lookup a few instructions; measure lookup rate. |
-| **Cycles in stdlib and dependencies** are more common than expected | Leaks in `off` mode; collector cost in `collect` mode | Scoped tracking via type graph; `detect` mode with allocation sites; upstream-compatible fixes only where cheap. |
+| **Cycles in stdlib and dependencies** are common, and they leak by default | Memory growth in long-running programs; collector cost in `collect` mode | Scoped tracking via type graph; `detect` mode with allocation sites; upstream-compatible fixes only where cheap. |
 | **Race-induced use-after-free** in racy programs | Memory corruption, hard bugs | Epoch quarantine (§6.7) for all shared frees; `-rcdebug` race reports; never ship a mode without quarantine for shared objects. |
 | **Fixed stacks** break deeply recursive programs or bloat memory with many goroutines | Crashes or high commit | Configurable reservations, clear overflow message; investigate segmented stacks only if data demands it. |
-| **Frontend dependency on `go/types` and `x/tools/go/ssa`** (Go toolchain needed to build zgo-front; SSA package API changes) | Build complexity; upgrade friction | Pin versions; GSIR isolates the backend; a Zig frontend remains possible later. |
+| **Frontend dependency on `go/types` and `x/tools/go/ssa`** (Go toolchain needed to build zgo-front; SSA package API changes). The `go/ssa` documentation says it is not intended for machine code generation | Build complexity; upgrade friction | Pin versions; GSIR isolates the backend; T09 audits `go/ssa` against the Go specification before code generation starts; a Zig frontend remains possible later. |
 | **Standard library assumes the `gc` runtime** (linkname, assembly, GC hooks) | Large overlay surface | TinyGo's experience as a map; overlays kept minimal and tested against each Go release; pin one Go version at a time. |
 | **Zig is pre-1.0** (language and std changes) | Churn on upgrades | Pin Zig; upgrade in dedicated PRs; keep Zig-version-sensitive code (build system, std I/O) behind thin modules. |
 | **LLVM C API gaps and version churn** | Missing features (e.g. some debug-info or EH APIs) | Pin one LLVM major; small C++ shim compiled with `zig c++` for missing APIs. |
@@ -982,11 +1009,11 @@ For the project owner to decide; defaults in parentheses are what this plan
 assumes until decided.
 
 1. **License** (undecided; the repository has no license yet).
-2. **Pinned versions:** Go language/stdlib version (Go 1.26), Zig release
-   (latest stable at M0), LLVM major (the newest one available for both
-   macOS and Linux packaging at M0).
-3. **Default cycle mode** (`collect`). Alternative: `detect` by default to
-   push users toward deterministic memory.
+2. **Pinned versions** (Go 1.27.1, Zig 0.17.1, LLVM 22.1.8 and
+   `golang.org/x/tools` v0.54.0). Zig 0.17 itself uses LLVM 22. `go/ssa` at
+   this version builds a Go 1.27 program with generic methods,
+   range-over-func and recover.
+3. **Default cycle mode**: decided by the owner, `off`.
 4. **Frontend long term:** keep zgo-front in Go permanently, or plan a Zig
    frontend after 0.1 (keep Go; revisit after 0.1).
 5. **Windows** in 1.0 or after (after).
@@ -996,3 +1023,1213 @@ assumes until decided.
    `//zgo:extern`): accept language extensions, or keep zgo strictly
    source-compatible with `gc` (accept, as comment directives that `gc`
    ignores).
+
+---
+
+## 17. Task index
+
+The task number is the GitHub issue number. A box is checked in the PR that
+closes the issue. Dependencies decide the order of work, not the phase or the
+number: take the lowest-numbered open task whose dependencies are all closed.
+
+**Phase 0: Foundations**
+
+- [ ] [T01](#t01-scaffold-the-build-cli-and-ci) Scaffold the build, CLI and CI ([#1](https://github.com/pyrlyn/zgo/issues/1)). Depends on: none
+- [ ] [T02](#t02-bind-the-llvm-c-api-and-emit-a-native-object) Bind the LLVM C API and emit a native object ([#2](https://github.com/pyrlyn/zgo/issues/2)). Depends on: T01
+- [ ] [T03](#t03-differential-run-pass-test-harness) Differential run-pass test harness ([#3](https://github.com/pyrlyn/zgo/issues/3)). Depends on: T01
+- [ ] [T04](#t04-spike-measure-the-cost-of-arc-on-go-shaped-workloads) Spike: measure the cost of ARC on Go-shaped workloads ([#4](https://github.com/pyrlyn/zgo/issues/4)). Depends on: T01
+
+**Phase 1: Frontend and GSIR**
+
+- [ ] [T05](#t05-frontend-driver-load-parse-and-type-check-go-packages) Frontend driver: load, parse and type-check Go packages ([#5](https://github.com/pyrlyn/zgo/issues/5)). Depends on: T01
+- [ ] [T06](#t06-specify-gsir-version-1) Specify GSIR version 1 ([#6](https://github.com/pyrlyn/zgo/issues/6)). Depends on: T05
+- [ ] [T07](#t07-encode-gossa-into-gsir) Encode go/ssa into GSIR ([#7](https://github.com/pyrlyn/zgo/issues/7)). Depends on: T06
+- [ ] [T08](#t08-decode-verify-and-print-gsir-in-zig) Decode, verify and print GSIR in Zig ([#8](https://github.com/pyrlyn/zgo/issues/8)). Depends on: T06
+- [ ] [T09](#t09-audit-gossa-against-the-go-specification) Audit go/ssa against the Go specification ([#9](https://github.com/pyrlyn/zgo/issues/9)). Depends on: T07
+- [ ] [T10](#t10-type-layouts-pointer-maps-and-type-descriptors) Type layouts, pointer maps and type descriptors ([#10](https://github.com/pyrlyn/zgo/issues/10)). Depends on: T08
+- [ ] [T58](#t58-mir-data-structures-verifier-and-printer) MIR: data structures, verifier and printer ([#58](https://github.com/pyrlyn/zgo/issues/58)). Depends on: T08
+
+**Phase 2: Core code generation**
+
+- [ ] [T11](#t11-lower-scalars-control-flow-and-calls) Lower scalars, control flow and calls ([#11](https://github.com/pyrlyn/zgo/issues/11)). Depends on: T02, T09, T10, T58
+- [ ] [T12](#t12-implicit-checks-and-runtime-panics) Implicit checks and runtime panics ([#12](https://github.com/pyrlyn/zgo/issues/12)). Depends on: T11
+- [ ] [T13](#t13-arrays-structs-strings-and-slices) Arrays, structs, strings and slices ([#13](https://github.com/pyrlyn/zgo/issues/13)). Depends on: T11, T12
+- [ ] [T14](#t14-program-entry-package-initialization-and-the-minimal-runtime) Program entry, package initialization and the minimal runtime ([#14](https://github.com/pyrlyn/zgo/issues/14)). Depends on: T11
+- [ ] [T15](#t15-closures-function-values-and-method-values) Closures, function values and method values ([#15](https://github.com/pyrlyn/zgo/issues/15)). Depends on: T13, T14
+- [ ] [T16](#t16-interfaces-type-assertions-and-dynamic-dispatch) Interfaces, type assertions and dynamic dispatch ([#16](https://github.com/pyrlyn/zgo/issues/16)). Depends on: T10, T15
+- [ ] [T17](#t17-defer-on-normal-return) Defer on normal return ([#17](https://github.com/pyrlyn/zgo/issues/17)). Depends on: T15
+- [ ] [T18](#t18-debug-information-and-symbolized-stack-traces) Debug information and symbolized stack traces ([#18](https://github.com/pyrlyn/zgo/issues/18)). Depends on: T11, T14
+
+**Phase 3: ARC memory model**
+
+- [ ] [T19](#t19-heap-allocator-with-interior-pointer-lookup) Heap allocator with interior-pointer lookup ([#19](https://github.com/pyrlyn/zgo/issues/19)). Depends on: T04, T14
+- [ ] [T20](#t20-retain-release-and-typed-destruction) Retain, release and typed destruction ([#20](https://github.com/pyrlyn/zgo/issues/20)). Depends on: T10, T19
+- [ ] [T21](#t21-ownership-pass-insert-retains-and-releases-in-mir) Ownership pass: insert retains and releases in MIR ([#21](https://github.com/pyrlyn/zgo/issues/21)). Depends on: T20, T58
+- [ ] [T22](#t22-counted-memory-operations-for-aggregates-and-globals) Counted memory operations for aggregates and globals ([#22](https://github.com/pyrlyn/zgo/issues/22)). Depends on: T21
+- [ ] [T23](#t23-rc-debug-mode-leaks-double-frees-and-use-after-free) RC debug mode: leaks, double frees and use-after-free ([#23](https://github.com/pyrlyn/zgo/issues/23)). Depends on: T20
+- [ ] [T24](#t24-remove-redundant-reference-count-operations) Remove redundant reference-count operations ([#24](https://github.com/pyrlyn/zgo/issues/24)). Depends on: T21, T22, T23
+- [ ] [T25](#t25-escape-analysis-and-stack-promotion) Escape analysis and stack promotion ([#25](https://github.com/pyrlyn/zgo/issues/25)). Depends on: T21
+- [ ] [T26](#t26-non-atomic-counting-for-unshared-objects) Non-atomic counting for unshared objects ([#26](https://github.com/pyrlyn/zgo/issues/26)). Depends on: T24, T25, T60
+- [ ] [T27](#t27-weak-pointers-cleanups-and-finalizers) Weak pointers, cleanups and finalizers ([#27](https://github.com/pyrlyn/zgo/issues/27)). Depends on: T20
+- [ ] [T28](#t28-detect-and-report-reference-cycles) Detect and report reference cycles ([#28](https://github.com/pyrlyn/zgo/issues/28)). Depends on: T23, T59
+- [ ] [T29](#t29-opt-in-cycle-collector) Opt-in cycle collector ([#29](https://github.com/pyrlyn/zgo/issues/29)). Depends on: T28, T60
+- [ ] [T59](#t59-whole-program-analysis-reachability-and-cycle-capable-types) Whole-program analysis: reachability and cycle-capable types ([#59](https://github.com/pyrlyn/zgo/issues/59)). Depends on: T16, T58
+
+**Phase 4: Concurrency and runtime**
+
+- [ ] [T30](#t30-goroutine-stacks-and-context-switching) Goroutine stacks and context switching ([#30](https://github.com/pyrlyn/zgo/issues/30)). Depends on: T14
+- [ ] [T31](#t31-multi-threaded-goroutine-scheduler) Multi-threaded goroutine scheduler ([#31](https://github.com/pyrlyn/zgo/issues/31)). Depends on: T30
+- [ ] [T32](#t32-channels) Channels ([#32](https://github.com/pyrlyn/zgo/issues/32)). Depends on: T22, T31
+- [ ] [T33](#t33-select) Select ([#33](https://github.com/pyrlyn/zgo/issues/33)). Depends on: T32
+- [ ] [T34](#t34-panic-recover-and-goexit-with-correct-releases) Panic, recover and Goexit with correct releases ([#34](https://github.com/pyrlyn/zgo/issues/34)). Depends on: T17, T21
+- [ ] [T35](#t35-maps) Maps ([#35](https://github.com/pyrlyn/zgo/issues/35)). Depends on: T16, T22
+- [ ] [T36](#t36-timers-and-network-polling) Timers and network polling ([#36](https://github.com/pyrlyn/zgo/issues/36)). Depends on: T31
+- [ ] [T37](#t37-synchronization-primitives-and-counted-atomics) Synchronization primitives and counted atomics ([#37](https://github.com/pyrlyn/zgo/issues/37)). Depends on: T60
+- [ ] [T38](#t38-blocking-system-calls-and-signals) Blocking system calls and signals ([#38](https://github.com/pyrlyn/zgo/issues/38)). Depends on: T31, T34
+- [ ] [T60](#t60-epoch-quarantine-for-shared-objects) Epoch quarantine for shared objects ([#60](https://github.com/pyrlyn/zgo/issues/60)). Depends on: T20, T31
+
+**Phase 5: Standard library**
+
+- [ ] [T39](#t39-standard-library-overlay-and-low-level-packages) Standard library overlay and low-level packages ([#39](https://github.com/pyrlyn/zgo/issues/39)). Depends on: T07, T18, T22
+- [ ] [T40](#t40-operating-system-packages-syscall-os-io-and-time) Operating system packages: syscall, os, io and time ([#40](https://github.com/pyrlyn/zgo/issues/40)). Depends on: T36, T37, T38, T39
+- [ ] [T41](#t41-reflection-core-and-fmt) Reflection core and fmt ([#41](https://github.com/pyrlyn/zgo/issues/41)). Depends on: T16, T35, T40, T59
+- [ ] [T42](#t42-reflective-calls-methods-and-documented-limits) Reflective calls, methods and documented limits ([#42](https://github.com/pyrlyn/zgo/issues/42)). Depends on: T41
+- [ ] [T43](#t43-networking-crypto-and-http) Networking, crypto and HTTP ([#43](https://github.com/pyrlyn/zgo/issues/43)). Depends on: T28, T42, T49
+- [ ] [T44](#t44-encoding-packages-and-a-standard-library-test-sweep) Encoding packages and a standard library test sweep ([#44](https://github.com/pyrlyn/zgo/issues/44)). Depends on: T42, T49
+- [ ] [T45](#t45-public-runtime-and-debug-apis-without-a-collector) Public runtime and debug APIs without a collector ([#45](https://github.com/pyrlyn/zgo/issues/45)). Depends on: T18, T31, T44
+- [ ] [T61](#t61-iterpull-unique-and-zgo-directives) iter.Pull, unique and zgo directives ([#61](https://github.com/pyrlyn/zgo/issues/61)). Depends on: T27, T30, T39
+
+**Phase 6: Toolchain and C interop**
+
+- [ ] [T46](#t46-build-driver-and-linking) Build driver and linking ([#46](https://github.com/pyrlyn/zgo/issues/46)). Depends on: T14, T18, T41
+- [ ] [T47](#t47-calling-c-through-cgo) Calling C through cgo ([#47](https://github.com/pyrlyn/zgo/issues/47)). Depends on: T34, T38, T46
+- [ ] [T48](#t48-calling-go-from-c-and-c-archive-output) Calling Go from C and C-archive output ([#48](https://github.com/pyrlyn/zgo/issues/48)). Depends on: T47
+- [ ] [T49](#t49-implement-zgo-test) Implement zgo test ([#49](https://github.com/pyrlyn/zgo/issues/49)). Depends on: T41, T46
+- [ ] [T50](#t50-compilation-cache) Compilation cache ([#50](https://github.com/pyrlyn/zgo/issues/50)). Depends on: T25, T46
+
+**Phase 7: Hardening and release**
+
+- [ ] [T51](#t51-run-the-go-conformance-suite) Run the Go conformance suite ([#51](https://github.com/pyrlyn/zgo/issues/51)). Depends on: T33, T34, T35, T37, T46
+- [ ] [T52](#t52-differential-fuzzing-of-the-compiler) Differential fuzzing of the compiler ([#52](https://github.com/pyrlyn/zgo/issues/52)). Depends on: T23, T34
+- [ ] [T53](#t53-concurrency-and-memory-stress-testing) Concurrency and memory stress testing ([#53](https://github.com/pyrlyn/zgo/issues/53)). Depends on: T29, T33, T37
+- [ ] [T54](#t54-optimize-generated-code-and-link-the-runtime-as-bitcode) Optimize generated code and link the runtime as bitcode ([#54](https://github.com/pyrlyn/zgo/issues/54)). Depends on: T24, T25, T26
+- [ ] [T55](#t55-benchmark-against-stock-go-and-tinygo) Benchmark against stock Go and TinyGo ([#55](https://github.com/pyrlyn/zgo/issues/55)). Depends on: T43, T54
+- [ ] [T56](#t56-user-documentation-and-a-migration-checker) User documentation and a migration checker ([#56](https://github.com/pyrlyn/zgo/issues/56)). Depends on: T27, T28, T45, T46
+- [ ] [T57](#t57-first-release) First release ([#57](https://github.com/pyrlyn/zgo/issues/57)). Depends on: T43, T44, T48, T49, T50, T51, T52, T53, T55, T56, T61
+
+---
+
+## 18. Task details
+
+### Phase 0: Foundations
+
+A building, tested skeleton, and early evidence that the central memory-model bet is affordable.
+
+#### T01: Scaffold the build, CLI and CI
+
+[Issue #1](https://github.com/pyrlyn/zgo/issues/1) · Areas: infra · Depends on: none
+
+Everything else needs one reproducible way to build and test.
+
+**Work**
+
+- `mise.toml` pinning Zig, Go and LLVM to the versions in §16; `build.zig` and `build.zig.zon`.
+- A `zgo` executable with `version` and `help`, and the directory layout from §12.2.
+- `mise run build`, `test`, `fmt` and `ci`; a GitHub Actions workflow on Linux x86_64 and macOS arm64 that calls `mise run ci`.
+
+**Acceptance criteria**
+
+- A fresh clone builds with `mise install && mise run build`.
+- `zgo version` prints the zgo, Zig, LLVM and Go versions.
+- CI fails on unformatted Zig or Go code and on a failing test.
+
+#### T02: Bind the LLVM C API and emit a native object
+
+[Issue #2](https://github.com/pyrlyn/zgo/issues/2) · Areas: codegen, infra · Depends on: T01
+
+Proves the Zig-to-LLVM path before any Go semantics depend on it. Zig 0.17 removed `@cImport`, so bindings cannot be generated inline.
+
+**Work**
+
+- Declare the needed subset of the LLVM 22 C API as `extern fn` in `src/codegen/llvm/c.zig`, with a typed wrapper beside it.
+- Context, module, builder, target machine, pass pipeline, verifier, and object, bitcode and textual IR output.
+- Find LLVM through `llvm-config`, with a `-Dllvm-config=` override, and reject other major versions.
+
+**Acceptance criteria**
+
+- A unit test builds a module that returns 42, links it, runs it and checks the exit code on both hosts.
+- Invalid IR yields a Zig error carrying LLVM's message, not an abort.
+- LLVM handles are released; the test passes under Zig's checking allocator.
+
+#### T03: Differential run-pass test harness
+
+[Issue #3](https://github.com/pyrlyn/zgo/issues/3) · Areas: testing, infra · Depends on: T01
+
+The stock Go toolchain is the oracle for nearly every task, so the comparison has to be cheap to use.
+
+**Work**
+
+- `test/run/*.go` and directories, each built with both `go` and `zgo`, comparing stdout, exit code and, where marked, stderr.
+- Directives in leading comments: expected exit code, optimization levels, `unsupported: <reason>`, `cyclic`, `differs: <reason>`.
+- Parallel execution, per-test timeout, name filter, and a summary with the failing command line.
+
+**Acceptance criteria**
+
+- A wrong output, wrong exit code, hang and crash are each reported as distinct failures, covered by harness self-tests.
+- A test marked `unsupported` fails if it starts passing, so markers cannot go stale.
+- `mise run test -- <filter>` runs a single program.
+
+#### T04: Spike: measure the cost of ARC on Go-shaped workloads
+
+[Issue #4](https://github.com/pyrlyn/zgo/issues/4) · Areas: arc, perf · Depends on: T01
+
+Interior pointers plus shared goroutine memory make Go a hard case for reference counting. The cost must be known before the compiler is built around it.
+
+**Work**
+
+- Hand-write in Zig: the page-map lookup from an interior pointer (§6.3), the 16-byte header, atomic and non-atomic retain/release, and drop driven by a pointer bitmap.
+- Workloads: binary trees, linked-list traversal, slice-of-pointers sort, map-heavy code, and one object shared by all cores.
+- Compare with equivalent Go programs on the stock runtime. Also compare the page map with one reserved address range and size-aligned slabs.
+
+**Acceptance criteria**
+
+- `docs/spikes/arc-cost.md` holds the method, raw numbers, hardware and a go/no-go recommendation.
+- The document confirms the object layout and lookup of §6.1 and §6.3 for T19, or proposes a change with data.
+- If contended atomic counts dominate, the document says which mitigation in §6 has to move earlier.
+
+### Phase 1: Frontend and GSIR
+
+Official Go packages parse and type-check the program; the result reaches Zig as a versioned, verified IR.
+
+#### T05: Frontend driver: load, parse and type-check Go packages
+
+[Issue #5](https://github.com/pyrlyn/zgo/issues/5) · Areas: frontend · Depends on: T01
+
+Reusing the official packages gives exact language semantics, including generics, without writing a second type checker.
+
+**Work**
+
+- `frontend/`, a small Go module building `zgo-front`, using `golang.org/x/tools/go/packages`, `go/types` and `go/ssa` (pinned, v0.54.0 or later).
+- Load patterns, modules, build tags, `GOOS`/`GOARCH`, test variants and file overlays.
+- Report diagnostics as `file:line:col: message`. Reject a Go toolchain outside the pinned minor version.
+
+**Acceptance criteria**
+
+- Syntax and type errors match `go vet`'s or `go build`'s position for a set of at least 20 broken programs.
+- A module with dependencies, a `replace` directive and build-tagged files loads correctly.
+- Cross-loading for another `GOOS`/`GOARCH` uses that target's type sizes.
+
+#### T06: Specify GSIR version 1
+
+[Issue #6](https://github.com/pyrlyn/zgo/issues/6) · Areas: ir, docs · Depends on: T05
+
+GSIR is the contract between the Go frontend and the Zig backend. It must be written down before two programs implement it.
+
+**Work**
+
+- `docs/gsir.md`: container, version, string and type tables, globals, functions, blocks, instructions, positions and method sets.
+- State evaluation order and trapping behaviour of every instruction. Ownership is expressed later, in MIR (§4.2).
+- Binary encoding for speed plus a deterministic text form for tests and bug reports.
+
+**Acceptance criteria**
+
+- Every `go/ssa` instruction, builtin and constant kind maps to GSIR or is listed as rejected with a reason.
+- The spec says how a reader treats unknown versions and malformed input.
+- At least five worked examples show Go source next to GSIR text.
+
+#### T07: Encode go/ssa into GSIR
+
+[Issue #7](https://github.com/pyrlyn/zgo/issues/7) · Areas: frontend, ir · Depends on: T06
+
+Turns the type-checked program into backend input.
+
+**Work**
+
+- Walk functions from `ssa.InstantiateGenerics` builds: instantiated generics, closures, wrappers, bound methods, package initializers.
+- Record linkname, `noescape`, `uintptrescapes`, embed data and bodyless (assembly or runtime) functions.
+- Write one GSIR file per package, deterministically.
+
+**Acceptance criteria**
+
+- Encoding the same input twice produces identical bytes.
+- Generic methods (Go 1.27) and range-over-func programs encode, with golden text tests.
+- The full `net/http` graph encodes for linux/amd64 and darwin/arm64.
+
+#### T08: Decode, verify and print GSIR in Zig
+
+[Issue #8](https://github.com/pyrlyn/zgo/issues/8) · Areas: ir · Depends on: T06
+
+A verifier at the boundary keeps frontend bugs from surfacing as miscompiles.
+
+**Work**
+
+- Bounds-checked decoder with arena-owned data structures; GSIR text printer.
+- Verifier: dominance, operand types, phi edges, terminators, call signatures, references between tables.
+- `zgo dump gsir <pkg>`.
+
+**Acceptance criteria**
+
+- Output of T07 decodes, verifies and prints text identical to the frontend's text form.
+- Truncated and bit-flipped files return an error and never crash, checked by a fuzz test.
+- Each verifier rule has a test that violates it.
+
+#### T09: Audit go/ssa against the Go specification
+
+[Issue #9](https://github.com/pyrlyn/zgo/issues/9) · Areas: frontend, ir, testing · Depends on: T07
+
+The `go/ssa` documentation says the package is meant for analysis, not machine code generation. Known gaps need to be found deliberately.
+
+**Work**
+
+- Check evaluation order, named results with defer and recover, per-iteration loop variables, shifts, conversions, constant precision, floating-point fusion, zero-size values, nil checks that `go/ssa` leaves implicit, and range-over-func with defer.
+- Where output differs from the `gc` compiler, decide per case: allowed by the spec, fix in the encoder, or fix upstream.
+
+**Acceptance criteria**
+
+- `docs/go-ssa-audit.md` lists every item checked, the result and the decision.
+- Each real deviation has a run-pass test.
+- If the audit shows `go/ssa` is unsuitable, the document compares forking it with lowering directly from `go/types` syntax trees, and work stops for an owner decision.
+
+#### T10: Type layouts, pointer maps and type descriptors
+
+[Issue #10](https://github.com/pyrlyn/zgo/issues/10) · Areas: ir, runtime · Depends on: T08
+
+Codegen, ARC drops, maps, interfaces and reflection all read the same type metadata.
+
+**Work**
+
+- Compute size, alignment, field offsets and pointer bitmap exactly as the `gc` compiler does.
+- Emit the descriptor of §6.1: size, pointer map, drop function, cycle-capable flag, equality, hash, method tables and optional reflection metadata.
+- Share one definition of the layout between compiler and runtime, and document it in `docs/arc.md`.
+
+**Acceptance criteria**
+
+- `unsafe.Sizeof`, `Alignof` and `Offsetof` match stock Go for a generated set of at least 1,000 types per target.
+- Identical types in different packages share one descriptor after linking.
+- Pointer maps are checked against an independent walk of the same generated types.
+
+#### T58: MIR: data structures, verifier and printer
+
+[Issue #58](https://github.com/pyrlyn/zgo/issues/58) · Areas: ir · Depends on: T08
+
+MIR is where Go semantics become explicit and where ARC works. Lowering and every later pass need it.
+
+**Work**
+
+- The SSA form of §4.2: machine-level types, reference kinds (`owned`, `borrowed`, `unmanaged`) and unwind edges.
+- Builder, text printer and parser, dominators, loops and liveness.
+- A verifier that runs after every pass in debug builds, a FileCheck-style matcher for golden tests, and `zgo dump mir`.
+
+**Acceptance criteria**
+
+- Text output parses back to an identical module.
+- Each verifier rule has a test that violates it.
+- `docs/mir.md` describes every operation and which references it consumes, borrows and produces.
+
+### Phase 2: Core code generation
+
+Single-goroutine Go programs compile and run. Memory is allocated and never freed.
+
+#### T11: Lower scalars, control flow and calls
+
+[Issue #11](https://github.com/pyrlyn/zgo/issues/11) · Areas: codegen · Depends on: T02, T09, T10, T58
+
+The first Go programs that produce machine code.
+
+**Work**
+
+- GSIR to MIR to LLVM IR for integers, floats, complex numbers, booleans, constants, conversions, phis, branches, direct calls and multiple results.
+- The internal calling convention of §5 (`fastcc`), documented in `docs/abi.md`.
+- Go semantics, not LLVM's: wrapping arithmetic without `nsw`, defined oversized shifts, no unintended undefined behaviour.
+
+**Acceptance criteria**
+
+- Run-pass programs cover every integer width and operator, including edge values, and match Go.
+- LLVM's verifier passes on every module in tests.
+- Every GSIR or MIR instruction that is not lowered yet gives an error naming it, checked by a unit test.
+
+#### T12: Implicit checks and runtime panics
+
+[Issue #12](https://github.com/pyrlyn/zgo/issues/12) · Areas: codegen, runtime · Depends on: T11
+
+Go defines these failures; LLVM treats many of them as undefined behaviour.
+
+**Work**
+
+- Bounds, slice-range, nil dereference, integer division, negative shift, slice-to-array conversion and failed assertion.
+- Explicit compare-and-branch to cold noreturn calls; remove checks proved redundant.
+- Until T34, a panic prints Go's message and exits with status 2.
+
+**Acceptance criteria**
+
+- Each failure prints the same message text as stock Go and exits with status 2.
+- A nil pointer plus a large field offset still panics rather than reading memory.
+- `-O2` never removes a failing check, verified by tests at both levels.
+
+#### T13: Arrays, structs, strings and slices
+
+[Issue #13](https://github.com/pyrlyn/zgo/issues/13) · Areas: codegen · Depends on: T11, T12
+
+The basic data structures of every Go program.
+
+**Work**
+
+- Addressing, copies, comparison, `len`, `cap`, `append`, `copy`, `clear`, `min`, `max`, two- and three-index slices.
+- String concatenation, comparison, range over runes, and conversions with `[]byte` and `[]rune`.
+- Slicing to zero capacity must not create a pointer past the end of an object, because it would retain the neighbouring one.
+
+**Acceptance criteria**
+
+- Run-pass tests match Go, including capacity growth of `append`.
+- Invalid UTF-8, overlapping `copy` and zero-size elements are covered.
+- A test asserts that no slice operation yields a one-past-the-end pointer.
+
+#### T14: Program entry, package initialization and the minimal runtime
+
+[Issue #14](https://github.com/pyrlyn/zgo/issues/14) · Areas: runtime, codegen · Depends on: T11
+
+Links a complete executable with no Go runtime in it.
+
+**Work**
+
+- `runtime/`, a Zig static library `libzgort.a`: entry point, arguments, `print`/`println`, fatal errors, and an allocator that never frees.
+- Package-level variables and `init` functions in Go's order; the linker is invoked through `zig cc` or the system linker.
+- Keep constant package data in static memory where the initializer allows it.
+
+**Acceptance criteria**
+
+- `zgo build` then running a hello-world using `println` works on both hosts.
+- Initialization order matches Go across packages, files and dependent variables.
+- The binary contains no symbol from the stock Go runtime.
+
+#### T15: Closures, function values and method values
+
+[Issue #15](https://github.com/pyrlyn/zgo/issues/15) · Areas: codegen · Depends on: T13, T14
+
+Needed by defer, goroutines, iterators and most of the standard library.
+
+**Work**
+
+- Function values as a pointer to a closure object, laid out as in §9.9.
+- Captured variables, bound methods, method expressions, promoted-method wrappers and range-over-func bodies.
+
+**Acceptance criteria**
+
+- Per-iteration loop variables captured by closures behave as in Go 1.22 and later.
+- Calling a nil function value panics.
+- Range-over-func with early exit, nested loops and labelled breaks matches Go.
+
+#### T16: Interfaces, type assertions and dynamic dispatch
+
+[Issue #16](https://github.com/pyrlyn/zgo/issues/16) · Areas: codegen, runtime · Depends on: T10, T15
+
+The basis for `error`, `fmt` and reflection.
+
+**Work**
+
+- `{itab, data}` and `{type, data}` layouts; itabs generated at compile time, plus a run-time cache for the rest.
+- Conversions, assertions, type switches, equality and hashing, including panics for uncomparable dynamic types.
+
+**Acceptance criteria**
+
+- Dispatch, embedding and interface-to-interface conversion tests match Go.
+- Comparing interfaces that hold uncomparable values panics with Go's message.
+- Storing a pointer-shaped value in an interface does not allocate.
+
+#### T17: Defer on normal return
+
+[Issue #17](https://github.com/pyrlyn/zgo/issues/17) · Areas: codegen, runtime · Depends on: T15
+
+Defer needs its own frame data before panics are added on top.
+
+**Work**
+
+- Open-coded defers where the number is bounded; otherwise records on the goroutine's defer chain, on the heap inside loops (§9.5).
+- Evaluation of arguments at the defer statement, last-in-first-out execution, and writes to named results.
+
+**Acceptance criteria**
+
+- Defers in loops, conditionals and closures match Go.
+- A function whose defers are all unconditional does not allocate for them.
+- `docs/abi.md` describes the record layout that T34 will use.
+
+#### T18: Debug information and symbolized stack traces
+
+[Issue #18](https://github.com/pyrlyn/zgo/issues/18) · Areas: codegen, tooling · Depends on: T11, T14
+
+Runtime and ARC bugs are impractical to debug without them.
+
+**Work**
+
+- DWARF line tables, functions, inlined frames, then variables and types.
+- Function and line tables in the binary for `runtime.Callers` and panic traces.
+
+**Acceptance criteria**
+
+- LLDB and GDB stop on a Go source line and show the correct backtrace.
+- An uncaught panic prints function, file and line for each Go frame, through inlined calls.
+- Line information survives `-O2`.
+
+### Phase 3: ARC memory model
+
+Replace the leaking allocator with automatic reference counting, then make it cheap.
+
+#### T19: Heap allocator with interior-pointer lookup
+
+[Issue #19](https://github.com/pyrlyn/zgo/issues/19) · Areas: arc, runtime · Depends on: T04, T14
+
+Go pointers may point inside an object, so a count has to be reachable from any address within it.
+
+**Work**
+
+- Size-class pages and a two-level page map, as in §6.3, unless T04 led to a different scheme.
+- Pointers to stacks, static data and C memory resolve to "not heap" and are not counted. Large objects get their own spans.
+- Per-P caches, cross-thread free lists, and memory returned to the system after idle time.
+
+**Acceptance criteria**
+
+- A property test maps every interior address of random objects back to the right slot, including the first and last byte.
+- Multi-threaded allocate/free stress passes under ThreadSanitizer.
+- Benchmarks are recorded against the T04 spike and the stock Go allocator.
+
+#### T20: Retain, release and typed destruction
+
+[Issue #20](https://github.com/pyrlyn/zgo/issues/20) · Areas: arc, runtime · Depends on: T10, T19
+
+The run-time half of ARC.
+
+**Work**
+
+- Atomic counts: relaxed retain, release-ordered decrement, acquire fence before destruction. Immortal objects are never counted.
+- Drop functions driven by the type descriptor and array length, using a worklist rather than recursion.
+- The bounded release queue of §6.6, with a configurable budget.
+
+**Acceptance criteria**
+
+- Dropping a linked list of 10 million nodes does not overflow the stack.
+- Types containing slices, strings, interfaces and closures release exactly the references they own, checked by counters.
+- Concurrent retain/release stress passes under ThreadSanitizer.
+
+#### T21: Ownership pass: insert retains and releases in MIR
+
+[Issue #21](https://github.com/pyrlyn/zgo/issues/21) · Areas: arc, ir · Depends on: T20, T58
+
+The compiler half of ARC and the most correctness-critical pass in the project.
+
+**Work**
+
+- Implement §6.4: borrowed parameters, owned results, promotion of borrowed loads, `ref_store`, and releases after the last use on every path.
+- Handle phis, critical edges, multiple results, implicit panic exits and the `unsafe.Pointer`/`uintptr` keep-alive rule.
+- An ownership verifier proving that each owned value is consumed exactly once on every path.
+
+**Acceptance criteria**
+
+- The verifier runs on every function in debug builds and in CI and rejects seeded ownership bugs.
+- Programs that use pointers, strings and closures without bulk operations end with a live-object count of zero.
+- Golden MIR tests cover branches, loops, early returns and each aggregate kind.
+
+#### T22: Counted memory operations for aggregates and globals
+
+[Issue #22](https://github.com/pyrlyn/zgo/issues/22) · Areas: arc, runtime, codegen · Depends on: T21
+
+Bulk operations bypass single-pointer stores, so each needs its own ownership rule.
+
+**Work**
+
+- Typed copy, move and clear; `append` growth that moves elements when the old backing array is unique; overlapping copies.
+- Closure captures, interface boxes, global variables, channel and map element hooks.
+- Swap and sort patterns that move ownership without touching counts.
+
+**Acceptance criteria**
+
+- Counters show one retain per copied reference and none for moves.
+- Self-assignment (`x = x`, `copy(s, s[1:])`) never frees a live object.
+- `append` to a uniquely owned slice performs no count updates on its elements.
+- All phase 2 run-pass programs end with a live-object count of zero unless marked `cyclic`.
+
+#### T23: RC debug mode: leaks, double frees and use-after-free
+
+[Issue #23](https://github.com/pyrlyn/zgo/issues/23) · Areas: arc, testing · Depends on: T20
+
+ARC bugs corrupt memory far from their cause.
+
+**Work**
+
+- `-rcdebug`: poison and quarantine freed objects, keep shadow counts, validate every retain and release, record allocation sites.
+- A leak report at exit that separates objects kept alive by cycles from plain leaks.
+- AddressSanitizer support for allocator slots.
+
+**Acceptance criteria**
+
+- Seeded double-free, use-after-free and leak programs are each reported with the allocation stack.
+- The test harness runs every run-pass program under `-rcdebug` in CI.
+- A clean program reports nothing, and the normal build carries no cost for this mode.
+
+#### T24: Remove redundant reference-count operations
+
+[Issue #24](https://github.com/pyrlyn/zgo/issues/24) · Areas: arc, perf, ir · Depends on: T21, T22, T23
+
+Naive insertion is correct but slow.
+
+**Work**
+
+- Cancel retain/release pairs across code that cannot release the object; sink releases and hoist retains out of loops.
+- Skip retain on load when the container is provably live and unmodified; infer owned parameters where they save work.
+- Reuse storage of a uniquely owned object for a following allocation of the same size class.
+
+**Acceptance criteria**
+
+- The ownership verifier still passes after every transformation.
+- A static and dynamic count of RC operations per benchmark is recorded before and after in `docs/perf/`.
+- Read-only traversal of a slice of pointers executes no count updates in its loop.
+
+#### T25: Escape analysis and stack promotion
+
+[Issue #25](https://github.com/pyrlyn/zgo/issues/25) · Areas: arc, perf, ir · Depends on: T21
+
+An object that stays in its frame needs no count and no heap.
+
+**Work**
+
+- Interprocedural escape summaries over the call graph, exported per package; conservative for dynamic calls and goroutine starts.
+- Promote non-escaping `new`, composite literals, closures, small constant-size slices, interface boxes and variadic arrays.
+- References held by stack objects are still released at the end of their lifetime.
+
+**Acceptance criteria**
+
+- `zgo build -m` prints the decision and reason for each allocation.
+- Tests cover escapes through results, globals, closures, interfaces, channels and goroutines.
+- No test regresses under `-rcdebug`, and heap-allocation counts against `go build -gcflags=-m` are recorded for the benchmark set.
+
+#### T26: Non-atomic counting for unshared objects
+
+[Issue #26](https://github.com/pyrlyn/zgo/issues/26) · Areas: arc, perf · Depends on: T24, T25, T60
+
+Most objects never leave their goroutine, yet pay for atomic operations.
+
+**Work**
+
+- Analysis for values that cannot reach another goroutine (goroutine starts, channel sends, globals, unknown calls).
+- The *local* header bit of §6.7, and publication when an object escapes in a way the analysis could not see, including everything reachable from it.
+- Account for goroutines that migrate between threads.
+
+**Acceptance criteria**
+
+- A design note shows why publication is safe against a concurrent reader, with measurements of the gain.
+- ThreadSanitizer and the stress suite pass with the optimization enabled.
+- It can be disabled with a flag, and both modes run in CI.
+
+#### T27: Weak pointers, cleanups and finalizers
+
+[Issue #27](https://github.com/pyrlyn/zgo/issues/27) · Areas: arc, runtime · Depends on: T20
+
+Go already ships the vocabulary for breaking cycles: `weak.Pointer` and `runtime.AddCleanup`.
+
+**Work**
+
+- `weak.Make` and `Pointer.Value` through the side table of §6.8, with a try-retain that is safe against a concurrent final release.
+- `runtime.AddCleanup`, `runtime.SetFinalizer` (including resurrection) and `runtime.KeepAlive`; run callbacks on a dedicated goroutine once T31 exists.
+- Document when callbacks run compared with stock Go.
+
+**Acceptance criteria**
+
+- Programs ported from the upstream `weak` tests pass, apart from listed cases that force a tracing collection.
+- A stress test that races `Value` with the last release never returns a freed object.
+- A parent/child tree using weak parent pointers is leak-free.
+
+#### T28: Detect and report reference cycles
+
+[Issue #28](https://github.com/pyrlyn/zgo/issues/28) · Areas: arc, tooling · Depends on: T23, T59
+
+Cycles leak by default, so users need to be told where theirs are.
+
+**Work**
+
+- `-cycles=detect` finds unreachable strongly connected groups at exit and on `runtime.GC()`, without freeing them.
+- Report one representative path per group with type names, field names and allocation sites.
+- A machine-readable format, so tests can assert on it.
+
+**Acceptance criteria**
+
+- A doubly linked list, a closure capturing itself and a parent pointer each produce a readable path.
+- `container/list` usage is recognized and reported once, not per element.
+- Live cyclic structures are not reported.
+
+#### T29: Opt-in cycle collector
+
+[Issue #29](https://github.com/pyrlyn/zgo/issues/29) · Areas: arc, runtime · Depends on: T28, T60
+
+Some unmodified Go code needs its cycles reclaimed. The owner decided that it is off by default, because the project promises no garbage collector.
+
+**Work**
+
+- `-cycles=collect`: the trial-deletion collector of §7.2, with a per-P candidate buffer. Types that cannot form cycles are never candidates.
+- Run with workers stopped at safepoints, with a threshold and a time budget; `runtime.GC()` triggers a pass.
+- Use `pyrlyn/zgc` as an algorithm reference. Its object contract assumes base pointers and one mutator, so it is not linked in as is.
+
+**Acceptance criteria**
+
+- All run-pass programs marked `cyclic` are leak-free in this mode.
+- The default build (`-cycles=off`) contains no collector code, checked by a symbol test.
+- Pause times and throughput are recorded, and random object-graph tests agree with a reference reachability model.
+
+#### T59: Whole-program analysis: reachability and cycle-capable types
+
+[Issue #59](https://github.com/pyrlyn/zgo/issues/59) · Areas: ir, arc, perf · Depends on: T16, T58
+
+Itabs, reflection metadata and cycle detection all need to know which types and methods the program can use.
+
+**Work**
+
+- Reachability over functions, types and methods, with dead-code and metadata pruning (§3.3).
+- The type graph of managed fields, treating interfaces and closures conservatively, and the cycle-capable flag (§7.2).
+- Devirtualization of interface calls with a known target set.
+
+**Acceptance criteria**
+
+- The acyclic result is proven conservative by tests with recursive, interface and function-typed fields.
+- Calls through `reflect` and `MethodByName` keep what they need, or fail with a clear message.
+- Binary size and analysis time are recorded for hello-world and an HTTP server.
+
+### Phase 4: Concurrency and runtime
+
+Goroutines, channels, select, panics, maps, timers and synchronization.
+
+#### T30: Goroutine stacks and context switching
+
+[Issue #30](https://github.com/pyrlyn/zgo/issues/30) · Areas: runtime, concurrency · Depends on: T14
+
+Goroutines need stacks that are cheap to create and safe to overflow.
+
+**Work**
+
+- Fixed virtual reservations with lazily committed pages (§9.1); stacks do not move, so pointers into them stay valid.
+- Context switch in assembly for x86_64 and arm64; overflow detection; stack reuse; `-stack=` and `ZGOSTACK`.
+- Solve the Linux limit on memory mappings per process: one guard page per goroutine reaches the default `vm.max_map_count` at tens of thousands of goroutines.
+
+**Acceptance criteria**
+
+- 100,000 parked goroutines work on both hosts with default system settings, or the lower limit and its reason are documented. Memory per goroutine is recorded.
+- Unbounded recursion prints Go's stack overflow error and exits with status 2.
+- Debuggers unwind through a context switch to the goroutine's start function.
+
+#### T31: Multi-threaded goroutine scheduler
+
+[Issue #31](https://github.com/pyrlyn/zgo/issues/31) · Areas: runtime, concurrency · Depends on: T30
+
+Runs many goroutines on few threads.
+
+**Work**
+
+- Per-worker run queues, global queue, work stealing, parking and waking; `GOMAXPROCS`, `Gosched`, `LockOSThread`, `NumGoroutine`.
+- Preemption through a flag polled at function entry and loop back-edges.
+- Deadlock detection and exit when `main` returns.
+
+**Acceptance criteria**
+
+- A goroutine in a tight loop without calls does not starve others at `GOMAXPROCS=1`.
+- When all goroutines are blocked the program prints Go's deadlock error and exits with status 2.
+- Stress tests pass under ThreadSanitizer, and back-edge polling cost is measured.
+
+#### T32: Channels
+
+[Issue #32](https://github.com/pyrlyn/zgo/issues/32) · Areas: runtime, concurrency, arc · Depends on: T22, T31
+
+Go's main communication primitive, and an ownership transfer point for ARC.
+
+**Work**
+
+- Buffered, unbuffered and nil channels; send, receive, close, range, `len` and `cap`; direct hand-off to a waiting goroutine.
+- A sent value moves into the channel and out to the receiver. Closing or destroying a channel releases buffered values.
+
+**Acceptance criteria**
+
+- Semantics match Go, including each panic for closed and nil channels.
+- Dropping a non-empty channel releases its elements exactly once.
+- Multi-producer, multi-consumer stress passes under ThreadSanitizer and `-rcdebug`.
+
+#### T33: Select
+
+[Issue #33](https://github.com/pyrlyn/zgo/issues/33) · Areas: runtime, concurrency · Depends on: T32
+
+Waits on several channels without losing or duplicating a value.
+
+**Work**
+
+- Blocking select, `default`, nil channels, single-case shortcuts, and uniformly random choice among ready cases.
+- Lock channels in a fixed order and cancel the losing cases' wait entries.
+
+**Acceptance criteria**
+
+- Value ownership is correct for losing send cases, checked with counters.
+- A statistical test shows no ready case is starved.
+- Two goroutines selecting on the same channels in opposite order never deadlock under stress.
+
+#### T34: Panic, recover and Goexit with correct releases
+
+[Issue #34](https://github.com/pyrlyn/zgo/issues/34) · Areas: runtime, codegen, arc · Depends on: T17, T21
+
+A recovered panic abandons frames that still own references.
+
+**Work**
+
+- Unwinding through `landingpad` cleanups that release owned values and run deferred calls, as in §9.5. An unrecovered panic still prints the full stack of the panicking goroutine.
+- Nested panics, re-panic, `panic(nil)`, `runtime.Goexit` and recovery from runtime errors including nil dereference.
+- Mark functions that cannot panic, to avoid landing pads.
+
+**Acceptance criteria**
+
+- A loop that panics and recovers one million times has constant memory use.
+- `recover` returns nil unless called directly by a deferred function.
+- Uncaught nested panics print the same chain as stock Go, and the cost of landing pads in size and time is recorded.
+
+#### T35: Maps
+
+[Issue #35](https://github.com/pyrlyn/zgo/issues/35) · Areas: runtime, arc · Depends on: T16, T22
+
+Maps have subtle iteration rules and own both keys and values.
+
+**Work**
+
+- A Swiss-table map in Zig driven by type descriptors, with fast paths for integer and string keys.
+- Go's iteration rules under insertion and deletion, random start, NaN keys, `clear`, and detection of concurrent writes.
+- Entry points that `reflect` and `maps` need.
+
+**Acceptance criteria**
+
+- Random operation sequences agree with a stock Go map model, including iteration under mutation.
+- Every key and value is released once on overwrite, delete, clear, growth and destruction.
+- Lookup, insert and iteration benchmarks against stock Go are recorded.
+
+#### T36: Timers and network polling
+
+[Issue #36](https://github.com/pyrlyn/zgo/issues/36) · Areas: runtime, concurrency · Depends on: T31
+
+Sleeping and socket waits must not occupy a thread.
+
+**Work**
+
+- Timers for `time.Sleep`, `Timer`, `Ticker` and `AfterFunc`, with Go 1.23 channel semantics.
+- epoll on Linux and kqueue on macOS behind the hooks `internal/poll` expects, with deadlines.
+- Release of timers that are stopped or unreferenced.
+
+**Acceptance criteria**
+
+- 10,000 sleeping goroutines use no extra threads.
+- Reset and Stop races match the documented Go semantics.
+- A TCP echo test on raw non-blocking sockets, with deadlines and concurrent close, passes under stress.
+
+#### T37: Synchronization primitives and counted atomics
+
+[Issue #37](https://github.com/pyrlyn/zgo/issues/37) · Areas: runtime, concurrency, arc · Depends on: T60
+
+Atomic pointers are legal shared access, and a plain load followed by a retain can race with the final release.
+
+**Work**
+
+- Semaphores and hooks for `sync.Mutex`, `RWMutex`, `WaitGroup`, `Cond`, `Once`, `Pool` and `Map`; intrinsics for `sync/atomic`.
+- Load-and-retain for `atomic.Pointer`, `atomic.Value` and `unsafe.Pointer` atomics, using the quarantine from T60.
+- Memory ordering that follows the Go memory model (sequentially consistent atomics).
+
+**Acceptance criteria**
+
+- Programs ported from the upstream `sync` and `sync/atomic` tests pass, with every exclusion listed.
+- A stress test that swaps an `atomic.Pointer` while other goroutines load it has no use-after-free.
+- A litmus-test set for the Go memory model passes on arm64.
+
+#### T38: Blocking system calls and signals
+
+[Issue #38](https://github.com/pyrlyn/zgo/issues/38) · Areas: runtime, concurrency · Depends on: T31, T34
+
+A blocked thread must not stop other goroutines.
+
+**Work**
+
+- Hand a worker's queue to another thread around blocking calls; a monitor thread for long calls.
+- Signal handling on an alternate stack for `os/signal`; convert memory faults in Go code to panics and report the rest as fatal.
+
+**Acceptance criteria**
+
+- Blocked reads on `GOMAXPROCS` + 10 pipes do not stop other goroutines.
+- Signal delivery to a registered handler and default termination behaviour match Go.
+- A fault inside C code is reported as fatal and never turned into a Go panic.
+
+#### T60: Epoch quarantine for shared objects
+
+[Issue #60](https://github.com/pyrlyn/zgo/issues/60) · Areas: runtime, arc, concurrency · Depends on: T20, T31
+
+Keeps racy programs memory-safe: a pointer loaded while another goroutine drops the last reference must never reach reused memory.
+
+**Work**
+
+- Epoch-deferred reclamation as in §6.7: per-P quarantine lists, and epochs that advance at scheduler safepoints.
+- Define exactly what a retain of a quarantined object means, including for the fields its drop has already released.
+- Bound the memory held in quarantine when a worker is blocked or slow to reach a safepoint.
+
+**Acceptance criteria**
+
+- A written argument in `docs/arc.md` covers load, retain, release, drop and reuse on two or more threads.
+- A stress test that races pointer loads with overwrites never touches reused memory under `-rcdebug`.
+- Peak memory and throughput cost are recorded for shared-object workloads.
+
+### Phase 5: Standard library
+
+Compile the upstream standard library from GOROOT with the smallest overlay that works.
+
+#### T39: Standard library overlay and low-level packages
+
+[Issue #39](https://github.com/pyrlyn/zgo/issues/39) · Areas: stdlib · Depends on: T07, T18, T22
+
+Upstream packages rely on assembly and runtime hooks. The overlay supplies those and nothing more.
+
+**Work**
+
+- `overlay/` of replacement files applied through the frontend, keyed by Go version, plus a manifest saying why each file exists.
+- Replacements for `runtime`, `internal/runtime/*`, `internal/bytealg`, `internal/cpu`, `math`, `math/big` and `internal/reflectlite` entry points.
+- A tool listing bodyless functions that have no implementation.
+
+**Acceptance criteria**
+
+- The tool reports every unresolved function for a given import graph, and linking fails with their names.
+- Run-pass programs ported from the upstream tests of `errors`, `math`, `unicode`, `strings`, `bytes`, `strconv`, `sort`, `slices` and `maps` match stock Go.
+- Upstream Go's BSD license notice is kept for derived files.
+
+#### T40: Operating system packages: syscall, os, io and time
+
+[Issue #40](https://github.com/pyrlyn/zgo/issues/40) · Areas: stdlib · Depends on: T36, T37, T38, T39
+
+Files, processes, environment and clocks.
+
+**Work**
+
+- Raw system calls on Linux, libSystem calls on macOS, and `internal/poll` integration.
+- Process start without unsafe work between fork and exec; time zones; `os/exec`, `path/filepath`, `bufio`, `io/fs`, `embed`.
+
+**Acceptance criteria**
+
+- Run-pass programs ported from the upstream tests of the listed packages match stock Go on both hosts.
+- File descriptors owned by dropped `os.File` values are closed.
+- Running 1,000 child processes concurrently with goroutine load neither hangs nor leaks descriptors.
+
+#### T41: Reflection core and fmt
+
+[Issue #41](https://github.com/pyrlyn/zgo/issues/41) · Areas: stdlib, reflection · Depends on: T16, T35, T40, T59
+
+`fmt`, and most programs, depend on `reflect`.
+
+**Work**
+
+- The `reflect` and `internal/reflectlite` overlays of §9.10, reading zgo descriptors, with correct ownership in every entry point.
+- Types, values, fields, tags, conversion, setting, map and slice operations, `DeepEqual`.
+- Emit metadata only for types that can reach `reflect`.
+
+**Acceptance criteria**
+
+- Run-pass programs covering every `fmt` verb, flag and scan function match stock Go.
+- Values created, set and dropped through `reflect` are leak-free under `-rcdebug`.
+- A program that does not use reflection does not pay for method metadata, shown by a binary-size test.
+
+#### T42: Reflective calls, methods and documented limits
+
+[Issue #42](https://github.com/pyrlyn/zgo/issues/42) · Areas: stdlib, reflection · Depends on: T41
+
+Calling a method through `reflect` needs a run-time call bridge, and the operations left out of 1.0 need clear errors.
+
+**Work**
+
+- `Value.Call`, `Method`, `MethodByName` and `Select`, plus `SliceOf`, `MapOf`, `ChanOf`, `ArrayOf` and `PointerTo` for types present in the program, and the `-reflect=full` flag.
+- Call bridges for x86_64 and arm64 following `docs/abi.md`.
+- `MakeFunc`, `FuncOf` and `StructOf` panic with a message that names the limit.
+
+**Acceptance criteria**
+
+- Random signatures called through `reflect` match direct calls, for at least 1,000 generated cases per architecture.
+- Every unsupported operation panics with its documented message, checked by tests.
+- `docs/reflection.md` lists the support level of each exported function.
+
+#### T43: Networking, crypto and HTTP
+
+[Issue #43](https://github.com/pyrlyn/zgo/issues/43) · Areas: stdlib · Depends on: T28, T42, T49
+
+The milestone program for real-world usefulness.
+
+**Work**
+
+- `net`, `crypto/*`, `crypto/tls`, `crypto/x509`, `net/http`, `context`, using pure-Go crypto paths first.
+- Find cycles in these packages with T28 and record each as fixed in the overlay, harmless or needing `-cycles=collect`.
+
+**Acceptance criteria**
+
+- An HTTPS server and client exchange HTTP/1.1 and HTTP/2 requests under load.
+- Memory is stable over one million requests, or each growing cycle is listed with its cause.
+- Generic crypto paths pass upstream vectors. The documentation says the result is not FIPS validated.
+
+#### T44: Encoding packages and a standard library test sweep
+
+[Issue #44](https://github.com/pyrlyn/zgo/issues/44) · Areas: stdlib, testing · Depends on: T42, T49
+
+Turns scattered package support into a measured table.
+
+**Work**
+
+- `encoding/*`, `text/*`, `html/*`, `regexp`, `compress/*`, `log/slog`, `go/*` and the rest.
+- A nightly job that runs the upstream tests of every supported package, including those enabled by earlier tasks, and generates `docs/stdlib.md`.
+
+**Acceptance criteria**
+
+- `docs/stdlib.md` lists each package as pass, partial or unsupported, with failing tests and reasons, and is never edited by hand.
+- `encoding/json` (v1 and v2) passes its upstream tests, with exclusions listed.
+- A package that regresses fails the job.
+
+#### T45: Public runtime and debug APIs without a collector
+
+[Issue #45](https://github.com/pyrlyn/zgo/issues/45) · Areas: stdlib, runtime · Depends on: T18, T31, T44
+
+Programs call GC-related functions that need an honest meaning here.
+
+**Work**
+
+- Implement or define each exported function of `runtime`, `runtime/debug`, `runtime/metrics`, `runtime/pprof` and `runtime/trace`.
+- `runtime.GC` behaves as in §10 for each `-cycles` mode; `MemStats` reports real allocator numbers; `SetGCPercent` is accepted and ignored.
+- CPU and heap profiles in pprof format.
+
+**Acceptance criteria**
+
+- `docs/semantics.md` has a table covering every exported identifier in these packages.
+- `go tool pprof` opens zgo CPU and heap profiles and shows correct function names.
+- No function silently returns invented data. Unsupported ones return an error or a documented zero value.
+
+#### T61: iter.Pull, unique and zgo directives
+
+[Issue #61](https://github.com/pyrlyn/zgo/issues/61) · Areas: stdlib, runtime, arc · Depends on: T27, T30, T39
+
+Small features from the design that no other task covers.
+
+**Work**
+
+- `iter.Pull` on a coroutine stack switched without the scheduler (§9.9).
+- `unique.Make` on weak pointers.
+- `//zgo:weak` and `//zgo:acyclic`, as in §6.8 and §7.2.
+
+**Acceptance criteria**
+
+- `iter.Pull` matches stock Go for early stop, panics in either side and repeated calls.
+- Unused `unique` values are released.
+- A wrong `//zgo:acyclic` assertion is reported under `-rcdebug`, and stock Go still compiles code that uses the directives.
+
+### Phase 6: Toolchain and C interop
+
+`zgo` is usable on ordinary modules, including ones with cgo.
+
+#### T46: Build driver and linking
+
+[Issue #46](https://github.com/pyrlyn/zgo/issues/46) · Areas: tooling · Depends on: T14, T18, T41
+
+`zgo` should feel familiar to a Go developer.
+
+**Work**
+
+- `zgo build`, `run` and `env` with `-o`, `-tags`, `-ldflags -X`, `-trimpath`, `-O`, `-rcdebug`, `-cycles`, `-m`; unknown flags are errors.
+- Parallel package compilation, system linker or LLD, static Linux binaries, and cross-compilation between supported targets.
+- Build information readable by `debug.ReadBuildInfo`.
+
+**Acceptance criteria**
+
+- A module with at least 20 third-party dependencies builds.
+- Two builds of the same input are byte-identical.
+- A binary cross-compiled from macOS to linux/amd64 runs on Linux.
+
+#### T47: Calling C through cgo
+
+[Issue #47](https://github.com/pyrlyn/zgo/issues/47) · Areas: interop · Depends on: T34, T38, T46
+
+Many Go programs wrap C libraries.
+
+**Work**
+
+- Use the output of `go tool cgo`; compile C with `zig cc` or a chosen compiler; honour `#cgo` flags and `pkg-config`.
+- Run C on a thread stack of normal size, release the worker during long calls, and support `errno`, `C.CString` and `C.GoBytes`.
+- Keep arguments alive for the whole call. Pointers to C memory are never counted.
+
+**Acceptance criteria**
+
+- A test suite covers structs, enums, callbacks by C function pointer, variadic wrappers and `errno`.
+- A SQLite binding based on cgo passes a read/write test.
+- `-rcdebug` reports C that keeps a Go pointer after the call without `runtime.Pinner`.
+
+#### T48: Calling Go from C and C-archive output
+
+[Issue #48](https://github.com/pyrlyn/zgo/issues/48) · Areas: interop · Depends on: T47
+
+Lets a C or Zig program embed Go code.
+
+**Work**
+
+- `//export`, callbacks from foreign threads, `cgo.Handle` and `runtime.Pinner`.
+- `-buildmode=c-archive` and `c-shared` with a generated header, and library initialization without `main`.
+- Ownership rules for values that cross the boundary.
+
+**Acceptance criteria**
+
+- A C program calls exported Go functions from several threads it created.
+- A panic that reaches a C frame terminates with a clear message instead of unwinding through C.
+- Repeated callbacks show no leak of worker or goroutine state.
+
+#### T49: Implement zgo test
+
+[Issue #49](https://github.com/pyrlyn/zgo/issues/49) · Areas: tooling, testing · Depends on: T41, T46
+
+Users and the standard library sweep both need `go test` semantics.
+
+**Work**
+
+- Generate the test main package; support tests, subtests, examples, benchmarks, `TestMain`, `-run`, `-bench`, `-count`, `-timeout` and `-json`.
+- External test packages and `testdata`.
+- Say clearly that `-race`, `-cover` and native fuzzing are unsupported until implemented.
+
+**Acceptance criteria**
+
+- Output of `zgo test -json` is accepted by tools that read `go test -json`.
+- `zgo test -rcdebug` fails a test that leaks.
+- Failing, skipping, panicking and timed-out tests give the same exit status as `go test`.
+
+#### T50: Compilation cache
+
+[Issue #50](https://github.com/pyrlyn/zgo/issues/50) · Areas: tooling, perf · Depends on: T25, T46
+
+Compiling the standard library from source on each build would be unusable.
+
+**Work**
+
+- A content-addressed cache keyed by GSIR, compiler version, flags, target and the escape summaries of dependencies.
+- Safe concurrent use, a size limit, and `zgo clean -cache`.
+
+**Acceptance criteria**
+
+- A no-change rebuild compiles no package.
+- A change to a function's body rebuilds dependents only if its exported summaries changed, shown by tests.
+- A corrupted cache entry is detected and rebuilt. Cold and warm build times are recorded.
+
+### Phase 7: Hardening and release
+
+Conformance, fuzzing, performance and a first release.
+
+#### T51: Run the Go conformance suite
+
+[Issue #51](https://github.com/pyrlyn/zgo/issues/51) · Areas: testing · Depends on: T33, T34, T35, T37, T46
+
+The Go repository's own `test/` directory is the best available check of language semantics.
+
+**Work**
+
+- A runner for the `run`, `rundir`, `runoutput`, `errorcheck`, `compile` and `build` directives, at the pinned Go version.
+- An expected-failures file that gives an issue link or a reason for each entry.
+
+**Acceptance criteria**
+
+- All `run` tests pass or are listed with a reason.
+- A listed test that starts to pass fails the job until it is removed from the list.
+- The pass rate by category is written to `docs/conformance.md`.
+
+#### T52: Differential fuzzing of the compiler
+
+[Issue #52](https://github.com/pyrlyn/zgo/issues/52) · Areas: testing · Depends on: T23, T34
+
+Generated programs reach combinations that nobody writes by hand.
+
+**Work**
+
+- A generator of well-typed, deterministic programs weighted toward ownership: aliasing, closures, defer, panics, maps and interfaces.
+- Compare stock Go with zgo at `-O0` and `-O2` under `-rcdebug`; reduce failures automatically.
+
+**Acceptance criteria**
+
+- A fixed seed gives a reproducible program, and CI runs a bounded number of seeds on every PR.
+- A seeded miscompile in the ownership pass is found and reduced to under 40 lines.
+- A run of at least 100,000 programs finishes with every finding fixed or filed.
+
+#### T53: Concurrency and memory stress testing
+
+[Issue #53](https://github.com/pyrlyn/zgo/issues/53) · Areas: testing, concurrency, arc · Depends on: T29, T33, T37
+
+Races between reference counting and scheduling show up rarely and unpredictably.
+
+**Work**
+
+- Runtime builds under ThreadSanitizer with fiber annotations, and a seeded scheduler mode that perturbs decisions.
+- Long runs that mix goroutines, channels, weak pointers, atomics, panics and the cycle collector.
+
+**Acceptance criteria**
+
+- A failing seed reproduces the same scheduling decisions at `GOMAXPROCS=1`.
+- A nightly job runs for at least one hour on x86_64 and arm64.
+- The job passes seven nights in a row before release.
+
+#### T54: Optimize generated code and link the runtime as bitcode
+
+[Issue #54](https://github.com/pyrlyn/zgo/issues/54) · Areas: perf, codegen · Depends on: T24, T25, T26
+
+Small runtime operations have to be inlined to be cheap.
+
+**Work**
+
+- Link the hot parts of the runtime as LLVM bitcode so retain, release and allocation fast paths inline.
+- Choose the pass pipeline by measurement; add alias and attribute information that is sound under Go semantics; devirtualize calls; consider ThinLTO.
+
+**Acceptance criteria**
+
+- Each change lands with before and after numbers for run time, compile time and binary size.
+- No LLVM attribute is added without a written argument for why it holds.
+- The conformance and fuzzing suites pass at the new default optimization level.
+
+#### T55: Benchmark against stock Go and TinyGo
+
+[Issue #55](https://github.com/pyrlyn/zgo/issues/55) · Areas: perf, testing · Depends on: T43, T54
+
+Claims about a Go without a garbage collector need numbers.
+
+**Work**
+
+- Micro and application benchmarks: run time, peak memory, tail latency, binary size and compile time.
+- Include workloads where ARC should lose, such as contended shared objects and pointer-heavy mutation.
+
+**Acceptance criteria**
+
+- One command reproduces the results, and raw data, hardware and versions are committed.
+- The report states losses as plainly as wins.
+- CI flags a regression above an agreed threshold.
+
+#### T56: User documentation and a migration checker
+
+[Issue #56](https://github.com/pyrlyn/zgo/issues/56) · Areas: docs, tooling · Depends on: T27, T28, T45, T46
+
+Users need to know what changes before they compile a program, not after it leaks.
+
+**Work**
+
+- `docs/semantics.md`, a guide to breaking cycles with `weak.Pointer`, and a troubleshooting page.
+- `zgo check`: reports types that can form cycles, dependence on finalizers, unsupported reflection and `.s` files without a pure-Go fallback.
+
+**Acceptance criteria**
+
+- Every row of §10 is covered with an example that runs in CI.
+- `zgo check` finds each known problem in a test corpus, and its false-positive rate on the standard library is recorded.
+- A reader can follow the guide to fix a leaking example.
+
+#### T57: First release
+
+[Issue #57](https://github.com/pyrlyn/zgo/issues/57) · Areas: infra · Depends on: T43, T44, T48, T49, T50, T51, T52, T53, T55, T56, T61
+
+Makes the result installable and states its limits.
+
+**Work**
+
+- Release builds for the targets in §1, with checksums, and a changelog.
+- An upgrade procedure for new Go, Zig and LLVM versions.
+- A statement of known limitations, and a security contact.
+
+**Acceptance criteria**
+
+- On a clean machine, following README.md installs zgo and builds a program.
+- Artifacts are produced by CI from a tag.
+- The owner has approved the license, the name and the release itself.

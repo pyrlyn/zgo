@@ -9,17 +9,30 @@ counting** instead of a tracing garbage collector.
 - **Backend (Zig):** lowers GSIR to its own mid-level IR, runs escape analysis
   and ARC insertion/optimization, and emits LLVM IR through the LLVM C API.
 - **Runtime (Zig):** M:N goroutine scheduler, channels, `select`, Swiss-table
-  maps, zero-cost `panic`/`recover`, epoch-deferred reclamation for memory
-  safety under races, and a scoped cycle collector for reference cycles.
+  maps, zero-cost `panic`/`recover`, and epoch-deferred reclamation for memory
+  safety under races.
+- **Cycles:** reference cycles leak by default. zgo will report them, support
+  `weak.Pointer` to break them, and offer an opt-in cycle collector.
 - **Standard library:** the real `GOROOT/src`, with overlays for the packages
   tied to the `gc` runtime.
 
 ## Status
 
-Planning. No code yet. See [PLAN.md](PLAN.md) for the architecture, the ARC
-memory model, runtime design, semantic differences from `gc`, testing
-strategy, milestones and risks.
+Planning. No code yet.
+
+- [PLAN.md](PLAN.md): architecture, the ARC memory model, runtime design,
+  semantic differences from `gc`, testing, risks, and every task with its
+  acceptance criteria.
+- [AGENT_PROMPT.md](AGENT_PROMPT.md): instructions for a coding agent that
+  works through the plan.
+- [Issues](https://github.com/pyrlyn/zgo/issues): one per task, with a
+  [milestone](https://github.com/pyrlyn/zgo/milestones) per phase.
 
 ## License
 
 Not yet chosen.
+
+## Disclaimer
+
+zgo is an independent project. It is not affiliated with or endorsed by the Go
+project or Google.
