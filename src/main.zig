@@ -18,9 +18,9 @@ pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
 
     var out_buffer: [1024]u8 = undefined;
-    var out: std.Io.File.Writer = .init(.stdout(), init.io, &out_buffer);
+    var out: std.Io.File.Writer = .initStreaming(.stdout(), init.io, &out_buffer);
     var err_buffer: [1024]u8 = undefined;
-    var err: std.Io.File.Writer = .init(.stderr(), init.io, &err_buffer);
+    var err: std.Io.File.Writer = .initStreaming(.stderr(), init.io, &err_buffer);
 
     const exit_code = try run(args[@min(1, args.len)..], &out.interface, &err.interface);
     try out.interface.flush();

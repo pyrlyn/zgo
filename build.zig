@@ -58,9 +58,14 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(unit_tests).step);
     test_step.dependOn(&goCommand(b, &.{ "test", "./..." }).step);
 
-    const version_test = b.addRunArtifact(exe);
-    version_test.addArg("version");
-    version_test.expectStdOutEqual(b.fmt("zgo {s}\nzig {s}\nllvm {s}\ngo {s}\n", .{
+    // Through a shared file, where zgo must not overwrite earlier output.
+    const version_test = b.addSystemCommand(&.{
+        "sh", "-c", "{ echo first; \"$0\" version; echo last; } > \"$1\" && cat \"$1\"",
+    });
+    version_test.setName("zgo version");
+    version_test.addArtifactArg(exe);
+    _ = version_test.addOutputFileArg("version.txt");
+    version_test.expectStdOutEqual(b.fmt("first\nzgo {s}\nzig {s}\nllvm {s}\ngo {s}\nlast\n", .{
         zgo_version, builtin.zig_version_string, llvm_version, go_version,
     }));
     test_step.dependOn(&version_test.step);
