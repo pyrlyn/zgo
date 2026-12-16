@@ -11,8 +11,9 @@ description = "Build zgo and zgo-front into zig-out/bin"
 run = "zig build"
 
 [tasks.test]
-description = "Run all tests"
-run = "zig build test"
+description = "Run all tests, or with a filter only the matching programs of test/run"
+usage = 'arg "[filter]" help="Name or part of the name of a program in test/run"'
+run = 'if [ -n "$usage_filter" ]; then zig build test-run -- "$usage_filter"; else zig build test; fi'
 
 [tasks.fmt]
 description = "Format Zig and Go sources in place"

@@ -70,6 +70,27 @@ pub fn build(b: *std.Build) void {
     }));
     test_step.dependOn(&version_test.step);
 
+    const harness_module = b.createModule(.{
+        .root_source_file = b.path("test/harness.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = harness_module })).step);
+    const run_programs = b.addRunArtifact(b.addExecutable(.{
+        .name = "harness",
+        .root_module = harness_module,
+    }));
+    // zgo looks for zgo-front next to itself, so test the installed pair.
+    run_programs.step.dependOn(b.getInstallStep());
+    run_programs.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
+    run_programs.addDirectoryArg2(b.graph.path(.install_prefix, "test-run"), .{ .make_absolute = true });
+    run_programs.addArg("test/run");
+    run_programs.addPassthruArgs();
+    run_programs.setCwd(b.path("."));
+    b.step("test-run", "Compare the programs in test/run with stock Go; -- <filter> selects some")
+        .dependOn(&run_programs.step);
+    test_step.dependOn(&run_programs.step);
+
     const fmt_step = b.step("fmt", "Format Zig and Go sources in place");
     fmt_step.dependOn(&b.addFmt(.{ .paths = b.pathList(zig_paths) }).step);
     fmt_step.dependOn(&gofmt(b, "-w").step);
