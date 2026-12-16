@@ -30,7 +30,7 @@ Planning. No code yet.
 
 ## License
 
-Not yet chosen.
+Apache License 2.0. See [LICENSE](LICENSE).
 
 ## Disclaimer
 
