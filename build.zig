@@ -1,0 +1,103 @@
+const std = @import("std");
+const builtin = @import("builtin");
+
+// Zig changes between releases, so building with another one would fail
+// later in a less obvious way.
+comptime {
+    const pinned = std.mem.trimEnd(u8, @embedFile(".zigversion"), "\n");
+    if (!std.mem.eql(u8, builtin.zig_version_string, pinned)) {
+        @compileError("zgo needs Zig " ++ pinned ++ ", but this is Zig " ++
+            builtin.zig_version_string ++ "; run `mise install`");
+    }
+}
+
+const zig_paths: []const []const u8 = &.{ "build.zig", "build.zig.zon", "src", "runtime", "test" };
+const go_paths: []const []const u8 = &.{ "frontend", "overlay", "test" };
+
+pub fn build(b: *std.Build) void {
+    // No -Dtarget: zgo-front and LLVM are built for, or found on, the host.
+    const target = b.graph.host;
+    const optimize = b.standardOptimizeOption(.{});
+
+    // The versions come from tools on PATH, which the build system cannot
+    // track, so the configuration must not be reused from its cache.
+    b.graph.poisonCache();
+    const zgo_version: []const u8 = @import("build.zig.zon").version;
+    const llvm_version = toolVersion(b, &.{ "llvm-config", "--version" }, "");
+    // go.mod can select another Go toolchain, so ask from inside the module.
+    const frontend_dir = b.root.joinString(b.graph.arena, "frontend") catch @panic("OOM");
+    const go_version = toolVersion(b, &.{ "go", "-C", frontend_dir, "env", "GOVERSION" }, "go");
+
+    const versions = b.addOptions();
+    versions.addOption([]const u8, "zgo", zgo_version);
+    versions.addOption([]const u8, "llvm", llvm_version);
+    versions.addOption([]const u8, "go", go_version);
+
+    const exe = b.addExecutable(.{
+        .name = "zgo",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "versions", .module = versions.createModule() }},
+        }),
+    });
+    b.installArtifact(exe);
+
+    const go_build = goCommand(b, &.{ "build", "-trimpath", "-o" });
+    // Go tracks its own inputs and caches its own output.
+    go_build.has_side_effects = true;
+    const front = go_build.addOutputFileArg2("zgo-front", .{ .make_absolute = true });
+    go_build.addArg(".");
+    // zgo-front ships next to zgo as a single static binary.
+    go_build.setEnvironmentVariable("CGO_ENABLED", "0");
+    b.getInstallStep().dependOn(&b.addInstallBinFile(front, "zgo-front").step);
+
+    const test_step = b.step("test", "Run all tests");
+    const unit_tests = b.addTest(.{ .root_module = exe.root_module });
+    test_step.dependOn(&b.addRunArtifact(unit_tests).step);
+    test_step.dependOn(&goCommand(b, &.{ "test", "./..." }).step);
+
+    const version_test = b.addRunArtifact(exe);
+    version_test.addArg("version");
+    version_test.expectStdOutEqual(b.fmt("zgo {s}\nzig {s}\nllvm {s}\ngo {s}\n", .{
+        zgo_version, builtin.zig_version_string, llvm_version, go_version,
+    }));
+    test_step.dependOn(&version_test.step);
+
+    const fmt_step = b.step("fmt", "Format Zig and Go sources in place");
+    fmt_step.dependOn(&b.addFmt(.{ .paths = b.pathList(zig_paths) }).step);
+    fmt_step.dependOn(&gofmt(b, "-w").step);
+
+    const fmt_check_step = b.step("fmt-check", "Fail if a Zig or Go source is not formatted");
+    fmt_check_step.dependOn(&b.addFmt(.{ .paths = b.pathList(zig_paths), .check = true }).step);
+    fmt_check_step.dependOn(&gofmt(b, "-d").step);
+
+    const ci_step = b.step("ci", "Run every check that CI runs");
+    ci_step.dependOn(fmt_check_step);
+    ci_step.dependOn(&goCommand(b, &.{ "vet", "./..." }).step);
+    ci_step.dependOn(b.getInstallStep());
+    ci_step.dependOn(test_step);
+}
+
+/// The version printed by a tool, without `prefix`.
+fn toolVersion(b: *std.Build, argv: []const []const u8, prefix: []const u8) []const u8 {
+    const version = std.mem.trim(u8, b.run(argv), " \r\n");
+    return std.mem.cutPrefix(u8, version, prefix) orelse version;
+}
+
+/// Runs `go` in the frontend module.
+fn goCommand(b: *std.Build, args: []const []const u8) *std.Build.Step.Run {
+    const run = b.addSystemCommand(&.{"go"});
+    run.addArgs(args);
+    run.setName(b.fmt("go {s}", .{args[0]}));
+    run.setCwd(b.path("frontend"));
+    return run;
+}
+
+fn gofmt(b: *std.Build, mode: []const u8) *std.Build.Step.Run {
+    const run = b.addSystemCommand(&.{ "gofmt", mode });
+    run.addArgs(go_paths);
+    run.setCwd(b.path("."));
+    return run;
+}

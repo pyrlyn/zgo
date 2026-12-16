@@ -1,0 +1,23 @@
+# The pinned toolchain. PLAN.md section 16 records the reasons; change the
+# versions there, here, in .zigversion and in frontend/go.mod together.
+[tools]
+zig = "0.17.1"
+go = "1.27.1"
+"conda:llvmdev" = "22.1.8"
+
+# build.zig owns the steps, so `zig build ci` and `mise run ci` are the same.
+[tasks.build]
+description = "Build zgo and zgo-front into zig-out/bin"
+run = "zig build"
+
+[tasks.test]
+description = "Run all tests"
+run = "zig build test"
+
+[tasks.fmt]
+description = "Format Zig and Go sources in place"
+run = "zig build fmt"
+
+[tasks.ci]
+description = "Check formatting, vet, build and test, as CI does"
+run = "zig build ci"

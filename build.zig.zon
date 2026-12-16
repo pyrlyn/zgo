@@ -1,0 +1,17 @@
+.{
+    .name = .zgo,
+    .version = "0.1.0-dev",
+    .fingerprint = 0x5196b53d484a7bd2, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        ".zigversion",
+        "frontend",
+        "runtime",
+        "src",
+        "LICENSE",
+        "README.md",
+    },
+}
