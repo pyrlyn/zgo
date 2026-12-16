@@ -142,6 +142,14 @@ large, risky, and it would diverge from `go/types` in subtle ways. It stays
 an option once the backend is stable, and GSIR is designed so a Zig
 frontend could emit it.
 
+**Checked** with Go 1.27.1 and `x/tools` v0.54.0 on macOS arm64
+(`CGO_ENABLED=0`): `net/http` and its dependencies load and build in
+`InstantiateGenerics` mode without errors. That is 187 packages, 16,139
+functions with bodies (1,037 of them generic instances) and 874,099
+instructions. Another 715 functions have no Go body, because assembly, the
+linker or the runtime provides them. Most are in `runtime`, `syscall`,
+`reflect` and `internal/*`. The overlays (§11.3) must supply or avoid them.
+
 ### 3.2 Backend in Zig
 
 Zig is a good fit for the backend and runtime:
@@ -159,6 +167,22 @@ Zig is a good fit for the backend and runtime:
 Zig is pre-1.0. We pin one Zig release in `build.zig.zon` and
 `.zigversion`, and upgrade deliberately (§15). We link a pinned LLVM major
 version directly; this is independent of Zig's own self-hosted backends.
+
+**Fallback for the LLVM C API:** emit textual LLVM IR and compile it with
+the pinned `zig cc`, which bundles LLVM 22.1.8. This needs no separate LLVM
+installation, but adds a process and a parsing step per module. The C API
+stays the plan. Checked with Zig 0.17.1 on macOS arm64:
+
+- A `.ll` file with `invoke` and a cleanup `landingpad` compiles at `-O2`.
+  When a C++ exception passes through, the cleanup runs and unwinding
+  continues to the caller.
+- `-mcpu=baseline+reserve_x28` lets the IR read `x28`, which is one way to
+  get the pinned goroutine register of §5 on arm64.
+- IR with the same unwinding code compiles to object files for
+  `aarch64-linux-gnu` and `x86_64-linux-gnu`. These were not linked or run.
+
+Not checked: zgo's own personality function, unwinding on goroutine stacks,
+and compile time compared with the C API.
 
 ### 3.3 Compilation units
 
