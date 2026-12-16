@@ -1059,7 +1059,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 **Phase 0: Foundations**
 
 - [x] [T01](#t01-scaffold-the-build-cli-and-ci) Scaffold the build, CLI and CI ([#1](https://github.com/pyrlyn/zgo/issues/1)). Depends on: none
-- [ ] [T02](#t02-bind-the-llvm-c-api-and-emit-a-native-object) Bind the LLVM C API and emit a native object ([#2](https://github.com/pyrlyn/zgo/issues/2)). Depends on: T01
+- [x] [T02](#t02-bind-the-llvm-c-api-and-emit-a-native-object) Bind the LLVM C API and emit a native object ([#2](https://github.com/pyrlyn/zgo/issues/2)). Depends on: T01
 - [ ] [T03](#t03-differential-run-pass-test-harness) Differential run-pass test harness ([#3](https://github.com/pyrlyn/zgo/issues/3)). Depends on: T01
 - [ ] [T04](#t04-spike-measure-the-cost-of-arc-on-go-shaped-workloads) Spike: measure the cost of ARC on Go-shaped workloads ([#4](https://github.com/pyrlyn/zgo/issues/4)). Depends on: T01
 
