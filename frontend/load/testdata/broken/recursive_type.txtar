@@ -1,0 +1,10 @@
+-- main.go --
+package main
+
+type T struct{ t T }
+
+type A [len(a)]int
+
+var a A
+
+func main() {}

@@ -1,0 +1,11 @@
+-- main.go --
+package main
+
+func main() {
+	var r <-chan int
+	close(r)
+	for i, j := range 10 {
+	}
+	for range func(int) {} {
+	}
+}

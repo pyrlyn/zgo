@@ -1,0 +1,10 @@
+-- main.go --
+package main
+
+func main() {
+	switch 1 {
+	case 1, 2:
+	case 2:
+	}
+	_ = map[string]int{"a": 1, "a": 2}
+}

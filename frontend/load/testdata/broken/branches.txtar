@@ -1,0 +1,14 @@
+-- main.go --
+package main
+
+func main() {
+	break
+L:
+	for {
+		continue M
+	}
+	goto N
+	x := 1
+	_ = x
+N:
+}

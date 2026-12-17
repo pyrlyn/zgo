@@ -1,0 +1,11 @@
+-- main.go --
+package main
+
+import (
+	"fmt"
+
+	"example.com/broken/missing"
+	"nosuchstd"
+)
+
+func main() { fmt.Println(missing.X, nosuchstd.Y) }

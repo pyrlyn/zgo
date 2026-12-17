@@ -1,0 +1,9 @@
+-- main.go --
+package main
+
+import _ "embed"
+
+//go:embed missing.txt
+var s string
+
+func main() { println(s) }

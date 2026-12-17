@@ -1,0 +1,9 @@
+Reference: go vet
+-- main.go --
+package main
+
+func conv[T, U any](t T) (u U) { return }
+
+func main() {
+	conv(1)
+}

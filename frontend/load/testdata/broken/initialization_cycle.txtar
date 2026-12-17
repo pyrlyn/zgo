@@ -1,0 +1,10 @@
+-- main.go --
+package main
+
+var x = f()
+
+func f() int { return y }
+
+var y = x
+
+func main() {}

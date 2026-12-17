@@ -1,0 +1,10 @@
+-- main.go --
+package main
+
+func main() {
+	var s string = 1
+	var n int
+	n = "a"
+	s += n
+	_ = s
+}

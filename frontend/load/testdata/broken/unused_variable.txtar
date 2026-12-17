@@ -1,0 +1,8 @@
+-- main.go --
+package main
+
+func main() {
+	x := 1
+	var y, z int
+	_ = z
+}

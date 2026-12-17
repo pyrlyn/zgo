@@ -1,0 +1,7 @@
+Reference: go vet
+-- main.go --
+package main
+
+func main() {
+	println(1 # 2)
+}

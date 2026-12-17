@@ -1,0 +1,8 @@
+-- main.go --
+package main
+
+func main() {}
+
+import "fmt"
+
+var _ = fmt.Sprint
