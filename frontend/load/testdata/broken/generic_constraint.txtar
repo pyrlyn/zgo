@@ -1,0 +1,9 @@
+Reference: go vet
+-- main.go --
+package main
+
+func sum[T ~int | ~float64](xs ...T) (t T) { return t }
+
+func main() {
+	sum("a")
+}

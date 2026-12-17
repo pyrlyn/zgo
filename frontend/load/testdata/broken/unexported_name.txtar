@@ -1,0 +1,10 @@
+-- main.go --
+package main
+
+import "strings"
+
+func main() {
+	strings.explode("", 1)
+	strings.NoSuch()
+	_ = strings.Builder{buf: nil}
+}

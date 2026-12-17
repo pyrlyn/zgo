@@ -1,0 +1,18 @@
+-- main.go --
+package main
+
+import "example.com/broken/a"
+
+func main() { a.A() }
+-- a/a.go --
+package a
+
+import "example.com/broken/b"
+
+func A() { b.B() }
+-- b/b.go --
+package b
+
+import "example.com/broken/a"
+
+func B() { a.A() }

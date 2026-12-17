@@ -1,0 +1,10 @@
+-- main.go --
+package main
+
+import "example.com/broken/dep"
+
+func main() { dep.F(dep.Missing) }
+-- dep/dep.go --
+package dep
+
+func F(int) string { return 1 }

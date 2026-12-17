@@ -1,0 +1,14 @@
+-- main.go --
+package main
+
+func f(b bool) int {
+	if b {
+		return 1
+	}
+}
+
+func g() (int, error) {
+	return 1
+}
+
+func main() { f(true); g() }

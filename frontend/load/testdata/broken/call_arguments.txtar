@@ -1,0 +1,11 @@
+-- main.go --
+package main
+
+func f(n int, s string) {}
+
+func main() {
+	f(1, "a", 2)
+	f("a", 1)
+	x := f(1, "a")
+	_ = x
+}

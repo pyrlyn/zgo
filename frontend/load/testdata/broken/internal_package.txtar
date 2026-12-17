@@ -1,0 +1,6 @@
+-- main.go --
+package main
+
+import "internal/abi"
+
+func main() { _ = abi.FuncPCABI0 }

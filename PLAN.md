@@ -132,10 +132,21 @@ program, **zgo-front**, that:
 4. Runs `go tool cgo` on files that `import "C"` (§11.1).
 5. Serializes everything the backend needs into **GSIR** (§4.1).
 
-zgo-front is a build dependency, not a runtime one. It requires a Go
-toolchain on the build machine only to build zgo-front itself; once built,
-it is a single static binary shipped alongside `zgo`. It needs `GOROOT/src`
-for the standard library sources, which zgo vendors at a pinned version.
+zgo-front is a build dependency, not a runtime one: a single static binary
+shipped alongside `zgo`. To load packages it runs the `go` command, which
+resolves modules (§11.4), and reads the standard library sources from that
+toolchain's `GOROOT/src`. That toolchain has to be the pinned minor version
+of Go, in any patch release; zgo-front rejects others before loading.
+Vendoring the sources (§12.2) would not remove the need for `go`.
+
+Type checking covers what `go/types` checks. The errors that only the Go
+compiler or linker reports, such as a function without a body or a `main`
+package without `main`, are left to the backend.
+
+Until cgo is supported (T47), packages load with `CGO_ENABLED=0`. A file
+outside the standard library that stock Go would have compiled with cgo is an
+error, unless the user sets `CGO_ENABLED=0` or the file has a `cgo` build
+constraint.
 
 **Alternative considered:** a Go frontend written in Zig. Rejected for 1.0:
 large, risky, and it would diverge from `go/types` in subtle ways. It stays
@@ -1065,7 +1076,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 
 **Phase 1: Frontend and GSIR**
 
-- [ ] [T05](#t05-frontend-driver-load-parse-and-type-check-go-packages) Frontend driver: load, parse and type-check Go packages ([#5](https://github.com/pyrlyn/zgo/issues/5)). Depends on: T01
+- [x] [T05](#t05-frontend-driver-load-parse-and-type-check-go-packages) Frontend driver: load, parse and type-check Go packages ([#5](https://github.com/pyrlyn/zgo/issues/5)). Depends on: T01
 - [ ] [T06](#t06-specify-gsir-version-1) Specify GSIR version 1 ([#6](https://github.com/pyrlyn/zgo/issues/6)). Depends on: T05
 - [ ] [T07](#t07-encode-gossa-into-gsir) Encode go/ssa into GSIR ([#7](https://github.com/pyrlyn/zgo/issues/7)). Depends on: T06
 - [ ] [T08](#t08-decode-verify-and-print-gsir-in-zig) Decode, verify and print GSIR in Zig ([#8](https://github.com/pyrlyn/zgo/issues/8)). Depends on: T06

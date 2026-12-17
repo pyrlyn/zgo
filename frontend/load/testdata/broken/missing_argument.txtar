@@ -1,0 +1,9 @@
+Reference: go vet
+-- main.go --
+package main
+
+func f(n int, s string) {}
+
+func main() {
+	f(1)
+}

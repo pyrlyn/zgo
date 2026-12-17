@@ -1,0 +1,8 @@
+-- main.go --
+package main
+
+func main() {
+//line gen.y:100
+	undefined1()
+/*line gen.y:7:3*/undefined2()
+}

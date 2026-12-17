@@ -1,0 +1,12 @@
+-- main.go --
+package main
+
+func main() { a(); b() }
+-- a.go --
+package main
+
+func a() { return 1 + }
+-- b.go --
+package main
+
+func b() { return 1 + }

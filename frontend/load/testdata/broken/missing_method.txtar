@@ -1,0 +1,16 @@
+-- main.go --
+package main
+
+type I interface{ M(int) }
+
+type T struct{}
+
+func (*T) M(int) {}
+
+var _ I = T{}
+
+func main() {
+	var i I
+	_ = i.(T)
+	i.N()
+}

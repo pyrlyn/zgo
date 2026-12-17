@@ -2,12 +2,25 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"runtime"
 	"testing"
 )
 
 func TestRun(t *testing.T) {
-	const usage = "usage: zgo-front version\n"
+	t.Chdir(t.TempDir())
+	for name, data := range map[string]string{
+		"go.mod":       "module example.com/app\n\ngo 1.27\n",
+		"main.go":      "package main\n\nfunc main() { println(value) }\n",
+		"good.go":      "//go:build good\n\npackage main\n\nconst value = 1\n",
+		"main_test.go": "package main\n\nvar _ = undefined\n",
+		"overlay.json": `{"Replace": {"main_test.go": ""}}`,
+	} {
+		if err := os.WriteFile(name, []byte(data), 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	tests := []struct {
 		args           []string
 		code           int
@@ -15,7 +28,12 @@ func TestRun(t *testing.T) {
 	}{
 		{[]string{"version"}, 0, "zgo-front built with " + runtime.Version() + "\n", ""},
 		{nil, 2, "", usage},
-		{[]string{"load", "fmt"}, 2, "", usage},
+		{[]string{"version", "fmt"}, 2, "", usage},
+		{[]string{"load", "-x"}, 2, "", "flag provided but not defined: -x\n" + usage},
+		{[]string{"load"}, 1, "", "main.go:3:23: undefined: value\n"},
+		{[]string{"load", "-tags", "other,good", "."}, 0, "", ""},
+		{[]string{"load", "-tags=good", "-test"}, 1, "", "main_test.go:3:9: undefined: undefined\n"},
+		{[]string{"load", "-tags=good", "-test", "-overlay=overlay.json"}, 0, "", ""},
 	}
 	for _, tt := range tests {
 		var stdout, stderr bytes.Buffer

@@ -1,0 +1,14 @@
+-- main.go --
+package main
+
+type Num interface{ ~int | ~float64 }
+
+func sum[T Num](xs ...T) (t T) { return t }
+
+type List[T any] struct{ next *List[T] }
+
+func main() {
+	sum[string]()
+	var l List
+	var n Num
+}

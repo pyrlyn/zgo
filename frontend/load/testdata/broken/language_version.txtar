@@ -1,0 +1,13 @@
+-- main.go --
+package main
+
+func id[T any](t T) T { return t }
+
+func main() {
+	for range 10 {
+	}
+}
+-- go.mod --
+module example.com/broken
+
+go 1.17
