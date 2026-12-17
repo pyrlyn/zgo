@@ -18,7 +18,8 @@ counting** instead of a tracing garbage collector.
 
 ## Status
 
-Planning. No code yet.
+Early development. The build and the command line exist, but zgo cannot compile
+Go programs yet.
 
 - [PLAN.md](PLAN.md): architecture, the ARC memory model, runtime design,
   semantic differences from `gc`, testing, risks, and every task with its
@@ -27,6 +28,19 @@ Planning. No code yet.
   works through the plan.
 - [Issues](https://github.com/pyrlyn/zgo/issues): one per task, with a
   [milestone](https://github.com/pyrlyn/zgo/milestones) per phase.
+
+## Building
+
+Install [mise](https://mise.jdx.dev), then:
+
+```
+mise install
+mise run build
+zig-out/bin/zgo version
+```
+
+`mise.toml` pins Zig, Go and LLVM. `mise run test` runs the tests, `mise run fmt`
+formats the sources, and `mise run ci` runs every check that CI runs.
 
 ## License
 
