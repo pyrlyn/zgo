@@ -330,7 +330,9 @@ point at an object's header. Resolution:
   the address space) gives the page's base and size class, so the object
   base is `page + ((p - page) / size) * size` (division by a
   per-class magic multiplier). Large objects get their own spans,
-  registered in the same map.
+  registered in the same map. Measured against a reserved range with a flat
+  table and against self-describing aligned slabs in
+  [the T04 spike](docs/spikes/arc-cost.md).
 - **Static fast path:** in most code the compiler knows a pointer is an
   object base (it came from `alloc`, or from a field load of a pointer
   type that only ever holds bases). MIR tracks a `base`/`maybe-interior`
@@ -424,6 +426,13 @@ Two problems Go's GC hides:
      atomic shared counter. Goroutine migration between threads is safe
      because a goroutine runs on one thread at a time and the scheduler
      fences on migration.
+
+   Phases 2 and 3 make uncontended counts cheaper, mostly on x86_64. They do
+   not help an object that many threads count at once: on an Apple M3 Max,
+   16 threads on one object were over 1000 times slower than borrowing it,
+   with or without biased counts ([the T04 spike](docs/spikes/arc-cost.md)).
+   Only removing the counts does, so borrow inference and loop hoisting
+   (§6.5) come first.
 
 2. **Racy pointer loads.** In `gc`, a data race on a single pointer word is
    a logic bug but memory-safe. With naive ARC, thread A loads `p.f`,
@@ -1047,6 +1056,10 @@ assumes until decided.
    `//zgo:extern`): accept language extensions, or keep zgo strictly
    source-compatible with `gc` (accept, as comment directives that `gc`
    ignores).
+8. **Object header size:** the 16 bytes of §6.1, or 8 bytes with a 32-bit
+   count and a 32-bit type number, as
+   [the T04 spike](docs/spikes/arc-cost.md) proposes (16 bytes; decide
+   before T19).
 
 ---
 
@@ -1061,7 +1074,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 - [x] [T01](#t01-scaffold-the-build-cli-and-ci) Scaffold the build, CLI and CI ([#1](https://github.com/pyrlyn/zgo/issues/1)). Depends on: none
 - [ ] [T02](#t02-bind-the-llvm-c-api-and-emit-a-native-object) Bind the LLVM C API and emit a native object ([#2](https://github.com/pyrlyn/zgo/issues/2)). Depends on: T01
 - [ ] [T03](#t03-differential-run-pass-test-harness) Differential run-pass test harness ([#3](https://github.com/pyrlyn/zgo/issues/3)). Depends on: T01
-- [ ] [T04](#t04-spike-measure-the-cost-of-arc-on-go-shaped-workloads) Spike: measure the cost of ARC on Go-shaped workloads ([#4](https://github.com/pyrlyn/zgo/issues/4)). Depends on: T01
+- [x] [T04](#t04-spike-measure-the-cost-of-arc-on-go-shaped-workloads) Spike: measure the cost of ARC on Go-shaped workloads ([#4](https://github.com/pyrlyn/zgo/issues/4)). Depends on: T01
 
 **Phase 1: Frontend and GSIR**
 

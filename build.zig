@@ -93,6 +93,11 @@ pub fn build(b: *std.Build) void {
     b.step("bench-arc-cost", "Measure the cost of ARC and print the samples (about 15 minutes)")
         .dependOn(&arc_cost_run.step);
 
+    const arc_cost_other = b.addRunArtifact(arc_cost);
+    arc_cost_other.addPassthruArgs();
+    b.step("arc-cost", "Run the ARC benchmark with arguments, such as `report samples.tsv`")
+        .dependOn(&arc_cost_other.step);
+
     const arc_cost_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("test/bench/arc-cost/workloads.zig"),
         .target = target,
