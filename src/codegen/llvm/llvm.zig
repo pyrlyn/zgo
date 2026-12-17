@@ -1,0 +1,436 @@
+//! Typed wrapper around the LLVM C API in `c.zig`.
+//!
+//! Every type with a `deinit` owns an LLVM handle. Release them in reverse
+//! order: builders and modules, then the target machine, then the context.
+//!
+//! When LLVM rejects something, the call returns `error.Llvm` and
+//! `Context.message` holds LLVM's explanation.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Writer = std.Io.Writer;
+
+const c = @import("c.zig");
+
+pub const BasicBlock = c.BasicBlock;
+pub const Type = c.Type;
+pub const Value = c.Value;
+
+pub const Error = error{Llvm};
+
+/// The version of the LLVM library that this process runs with.
+pub fn version() std.SemanticVersion {
+    var major: c_uint = undefined;
+    var minor: c_uint = undefined;
+    var patch: c_uint = undefined;
+    c.LLVMGetVersion(&major, &minor, &patch);
+    return .{ .major = major, .minor = minor, .patch = patch };
+}
+
+/// One per worker thread: an LLVM context must not be shared between threads.
+pub const Context = struct {
+    gpa: Allocator,
+    handle: *c.Context,
+    /// Why the last call that returned `error.Llvm` failed.
+    message: []const u8 = "",
+    /// LLVM reported an error through the diagnostic handler.
+    failed: bool = false,
+
+    /// The context lives on the heap because LLVM keeps a pointer to it.
+    pub fn create(gpa: Allocator) Allocator.Error!*Context {
+        const context = try gpa.create(Context);
+        context.* = .{ .gpa = gpa, .handle = c.LLVMContextCreate() };
+        // Without a handler, LLVM ends the process on an error diagnostic.
+        c.LLVMContextSetDiagnosticHandler(context.handle, onDiagnostic, context);
+        return context;
+    }
+
+    pub fn destroy(context: *Context) void {
+        c.LLVMContextDispose(context.handle);
+        context.gpa.free(context.message);
+        context.gpa.destroy(context);
+    }
+
+    pub fn intType(context: *Context, bits: u16) *Type {
+        return c.LLVMIntTypeInContext(context.handle, bits);
+    }
+
+    fn onDiagnostic(info: *c.DiagnosticInfo, userdata: ?*anyopaque) callconv(.c) void {
+        if (c.LLVMGetDiagInfoSeverity(info) != .@"error") return;
+        const context: *Context = @ptrCast(@alignCast(userdata.?));
+        // The first error is the cause; later ones tend to follow from it.
+        if (context.failed) return;
+        context.failed = true;
+        const text = c.LLVMGetDiagInfoDescription(info);
+        defer c.LLVMDisposeMessage(text);
+        context.setMessage(std.mem.span(text));
+    }
+
+    fn setMessage(context: *Context, text: []const u8) void {
+        context.gpa.free(context.message);
+        // Losing the text is better than hiding LLVM's error behind another.
+        context.message = context.gpa.dupe(u8, std.mem.trimEnd(u8, text, "\n")) catch "";
+    }
+
+    /// Records and releases a message that LLVM allocated.
+    fn fail(context: *Context, text: ?[*:0]u8) Error {
+        if (text) |t| {
+            defer c.LLVMDisposeMessage(t);
+            context.setMessage(std.mem.span(t));
+        } else context.setMessage("LLVM gave no reason");
+        return error.Llvm;
+    }
+
+    /// Fails if the diagnostic handler saw an error since the last check.
+    fn checkDiagnostics(context: *Context) Error!void {
+        defer context.failed = false;
+        if (context.failed) return error.Llvm;
+    }
+};
+
+pub const TargetMachine = struct {
+    context: *Context,
+    handle: *c.TargetMachine,
+    triple: [:0]const u8,
+
+    pub const Options = struct {
+        /// Null selects the host.
+        triple: ?[:0]const u8 = null,
+        cpu: [:0]const u8 = "generic",
+        features: [:0]const u8 = "",
+        level: c.CodeGenOptLevel = .default,
+    };
+
+    pub fn init(context: *Context, options: Options) (Allocator.Error || Error)!TargetMachine {
+        initializeTargets();
+
+        const triple = if (options.triple) |t| try context.gpa.dupeSentinel(u8, t, 0) else host: {
+            const t = c.LLVMGetDefaultTargetTriple();
+            defer c.LLVMDisposeMessage(t);
+            break :host try context.gpa.dupeSentinel(u8, std.mem.span(t), 0);
+        };
+        errdefer context.gpa.free(triple);
+
+        var target: ?*c.Target = null;
+        var message: ?[*:0]u8 = null;
+        if (c.LLVMGetTargetFromTriple(triple, &target, &message) != 0) return context.fail(message);
+
+        // macOS and Linux both produce position-independent executables.
+        const handle = c.LLVMCreateTargetMachine(target.?, triple, options.cpu, options.features, options.level, .pic, .default) orelse {
+            context.setMessage("the target does not support code generation");
+            return error.Llvm;
+        };
+        return .{ .context = context, .handle = handle, .triple = triple };
+    }
+
+    pub fn deinit(machine: *TargetMachine) void {
+        c.LLVMDisposeTargetMachine(machine.handle);
+        machine.context.gpa.free(machine.triple);
+        machine.* = undefined;
+    }
+
+    /// Registers the architectures that zgo supports. Repeating it is harmless.
+    fn initializeTargets() void {
+        c.LLVMInitializeAArch64TargetInfo();
+        c.LLVMInitializeAArch64Target();
+        c.LLVMInitializeAArch64TargetMC();
+        c.LLVMInitializeAArch64AsmParser();
+        c.LLVMInitializeAArch64AsmPrinter();
+        c.LLVMInitializeX86TargetInfo();
+        c.LLVMInitializeX86Target();
+        c.LLVMInitializeX86TargetMC();
+        c.LLVMInitializeX86AsmParser();
+        c.LLVMInitializeX86AsmPrinter();
+    }
+};
+
+pub const Module = struct {
+    context: *Context,
+    machine: *const TargetMachine,
+    handle: *c.Module,
+
+    /// The target is fixed up front because alignments depend on its layout.
+    pub fn init(machine: *const TargetMachine, name: [:0]const u8) Module {
+        const handle = c.LLVMModuleCreateWithNameInContext(name, machine.context.handle);
+        c.LLVMSetTarget(handle, machine.triple);
+        const layout = c.LLVMCreateTargetDataLayout(machine.handle);
+        defer c.LLVMDisposeTargetData(layout);
+        c.LLVMSetModuleDataLayout(handle, layout);
+        return .{ .context = machine.context, .machine = machine, .handle = handle };
+    }
+
+    pub fn deinit(module: *Module) void {
+        c.LLVMDisposeModule(module.handle);
+        module.* = undefined;
+    }
+
+    pub fn addFunction(module: Module, name: [:0]const u8, function_type: *Type) *Value {
+        return c.LLVMAddFunction(module.handle, name, function_type);
+    }
+
+    pub fn verify(module: Module) Error!void {
+        var message: ?[*:0]u8 = null;
+        if (c.LLVMVerifyModule(module.handle, .return_status, &message) != 0) return module.context.fail(message);
+        // LLVM allocates an empty message even for a valid module.
+        if (message) |text| c.LLVMDisposeMessage(text);
+    }
+
+    /// Runs a pass pipeline in the syntax of `opt -passes`, such as `default<O2>`.
+    pub fn runPasses(module: Module, passes: [:0]const u8) Error!void {
+        // Passes and code generation may crash on invalid IR.
+        try module.verify();
+        const options = c.LLVMCreatePassBuilderOptions();
+        defer c.LLVMDisposePassBuilderOptions(options);
+        if (c.LLVMRunPasses(module.handle, passes, module.machine.handle, options)) |err| {
+            const text = c.LLVMGetErrorMessage(err);
+            defer c.LLVMDisposeErrorMessage(text);
+            module.context.setMessage(std.mem.span(text));
+            return error.Llvm;
+        }
+        try module.context.checkDiagnostics();
+    }
+
+    /// Writes an object file. Code generation changes the module, so write
+    /// its text or bitcode first.
+    pub fn writeObject(module: Module, writer: *Writer) (Writer.Error || Error)!void {
+        try module.verify();
+        var message: ?[*:0]u8 = null;
+        var buffer: ?*c.MemoryBuffer = null;
+        const status = c.LLVMTargetMachineEmitToMemoryBuffer(module.machine.handle, module.handle, .object, &message, &buffer);
+        defer if (buffer) |b| c.LLVMDisposeMemoryBuffer(b);
+        if (status != 0) return module.context.fail(message);
+        // Errors in inline assembly arrive only as diagnostics.
+        try module.context.checkDiagnostics();
+        try writer.writeAll(contents(buffer.?));
+    }
+
+    pub fn writeBitcode(module: Module, writer: *Writer) (Writer.Error || Error)!void {
+        try module.verify();
+        const buffer = c.LLVMWriteBitcodeToMemoryBuffer(module.handle);
+        defer c.LLVMDisposeMemoryBuffer(buffer);
+        try writer.writeAll(contents(buffer));
+    }
+
+    /// Writes textual IR. This also works for an invalid module.
+    pub fn writeText(module: Module, writer: *Writer) Writer.Error!void {
+        const text = c.LLVMPrintModuleToString(module.handle);
+        defer c.LLVMDisposeMessage(text);
+        try writer.writeAll(std.mem.span(text));
+    }
+
+    fn contents(buffer: *c.MemoryBuffer) []const u8 {
+        return c.LLVMGetBufferStart(buffer)[0..c.LLVMGetBufferSize(buffer)];
+    }
+};
+
+pub const Builder = struct {
+    context: *Context,
+    handle: *c.Builder,
+
+    pub fn init(context: *Context) Builder {
+        return .{ .context = context, .handle = c.LLVMCreateBuilderInContext(context.handle) };
+    }
+
+    pub fn deinit(builder: *Builder) void {
+        c.LLVMDisposeBuilder(builder.handle);
+        builder.* = undefined;
+    }
+
+    /// Adds a block to `function` and continues building at its end.
+    pub fn startBlock(builder: Builder, function: *Value, name: [:0]const u8) *BasicBlock {
+        const block = c.LLVMAppendBasicBlockInContext(builder.context.handle, function, name);
+        c.LLVMPositionBuilderAtEnd(builder.handle, block);
+        return block;
+    }
+
+    pub fn ret(builder: Builder, value: *Value) void {
+        _ = c.LLVMBuildRet(builder.handle, value);
+    }
+
+    pub fn alloca(builder: Builder, value_type: *Type, name: [:0]const u8) *Value {
+        return c.LLVMBuildAlloca(builder.handle, value_type, name);
+    }
+
+    pub fn load(builder: Builder, value_type: *Type, pointer: *Value, name: [:0]const u8) *Value {
+        return c.LLVMBuildLoad2(builder.handle, value_type, pointer, name);
+    }
+
+    pub fn store(builder: Builder, value: *Value, pointer: *Value) void {
+        _ = c.LLVMBuildStore(builder.handle, value, pointer);
+    }
+};
+
+pub fn functionType(return_type: *Type, params: []const *Type) *Type {
+    return c.LLVMFunctionType(return_type, params.ptr, @intCast(params.len), 0);
+}
+
+/// `value` holds the bits of the constant; LLVM drops those above the width.
+pub fn constInt(int_type: *Type, value: u64) *Value {
+    return c.LLVMConstInt(int_type, value, 0);
+}
+
+const testing = std.testing;
+
+/// A module whose `main` stores 42 in a variable and returns it as an integer
+/// of `value_bits` bits. `main` returns an i32, so other widths are invalid.
+const TestModule = struct {
+    context: *Context,
+    machine: *TargetMachine,
+    module: Module,
+
+    fn init(value_bits: u16, options: TargetMachine.Options) !TestModule {
+        const context = try Context.create(testing.allocator);
+        errdefer context.destroy();
+        const machine = try testing.allocator.create(TargetMachine);
+        errdefer testing.allocator.destroy(machine);
+        machine.* = try .init(context, options);
+
+        const module: Module = .init(machine, "test");
+        const function = module.addFunction("main", functionType(context.intType(32), &.{}));
+        var builder: Builder = .init(context);
+        defer builder.deinit();
+        _ = builder.startBlock(function, "entry");
+        const value_type = context.intType(value_bits);
+        const variable = builder.alloca(value_type, "x");
+        builder.store(constInt(value_type, 42), variable);
+        builder.ret(builder.load(value_type, variable, "value"));
+        return .{ .context = context, .machine = machine, .module = module };
+    }
+
+    fn deinit(t: *TestModule) void {
+        t.module.deinit();
+        t.machine.deinit();
+        testing.allocator.destroy(t.machine);
+        t.context.destroy();
+    }
+
+    fn text(t: TestModule) ![]u8 {
+        var out: Writer.Allocating = .init(testing.allocator);
+        errdefer out.deinit();
+        try t.module.writeText(&out.writer);
+        return out.toOwnedSlice();
+    }
+};
+
+fn expectContains(haystack: []const u8, needle: []const u8) !void {
+    if (std.mem.find(u8, haystack, needle) != null) return;
+    std.debug.print("expected to find \"{s}\" in:\n{s}\n", .{ needle, haystack });
+    return error.TestExpectedContains;
+}
+
+test "a module that returns 42 links and runs" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var t: TestModule = try .init(32, .{});
+    defer t.deinit();
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    {
+        var file = try tmp.dir.createFile(io, "main.o", .{});
+        defer file.close(io);
+        var buffer: [4096]u8 = undefined;
+        var writer = file.writer(io, &buffer);
+        try t.module.writeObject(&writer.interface);
+        try writer.interface.flush();
+    }
+    const dir = try tmp.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(dir);
+    const exe = try std.fs.path.join(gpa, &.{ dir, "main" });
+    defer gpa.free(exe);
+
+    const link = try std.process.run(gpa, io, .{
+        .argv = &.{ @import("test_options").zig_exe, "cc", "main.o", "-o", "main" },
+        .cwd = .{ .path = dir },
+    });
+    defer gpa.free(link.stdout);
+    defer gpa.free(link.stderr);
+    errdefer std.debug.print("{s}", .{link.stderr});
+    try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, link.term);
+
+    const result = try std.process.run(gpa, io, .{ .argv = &.{exe} });
+    defer gpa.free(result.stdout);
+    defer gpa.free(result.stderr);
+    try testing.expectEqual(std.process.Child.Term{ .exited = 42 }, result.term);
+}
+
+test "invalid IR is an error with LLVM's message" {
+    var t: TestModule = try .init(64, .{});
+    defer t.deinit();
+    var out: Writer.Discarding = .init(&.{});
+
+    const expected = "Function return type does not match operand type of return inst!";
+    try testing.expectError(error.Llvm, t.module.verify());
+    try expectContains(t.context.message, expected);
+    try testing.expectError(error.Llvm, t.module.runPasses("default<O2>"));
+    try testing.expectError(error.Llvm, t.module.writeBitcode(&out.writer));
+    try testing.expectError(error.Llvm, t.module.writeObject(&out.writer));
+    try expectContains(t.context.message, expected);
+    try testing.expectEqual(0, out.fullCount());
+
+    const text = try t.text();
+    defer testing.allocator.free(text);
+    try expectContains(text, "ret i64 %value");
+}
+
+test "invalid assembly is an error, not an exit" {
+    var t: TestModule = try .init(32, .{});
+    defer t.deinit();
+    const assembly = "not_an_instruction";
+    c.LLVMSetModuleInlineAsm2(t.module.handle, assembly, assembly.len);
+    var out: Writer.Discarding = .init(&.{});
+    try testing.expectError(error.Llvm, t.module.writeObject(&out.writer));
+    try testing.expect(t.context.message.len > 0);
+    try testing.expectEqual(0, out.fullCount());
+}
+
+test "pass pipelines change the module, unknown ones are errors" {
+    var t: TestModule = try .init(32, .{});
+    defer t.deinit();
+    const before = try t.text();
+    defer testing.allocator.free(before);
+    try expectContains(before, "alloca i32");
+
+    try testing.expectError(error.Llvm, t.module.runPasses("no-such-pass"));
+    try expectContains(t.context.message, "no-such-pass");
+
+    try t.module.runPasses("default<O2>");
+    const after = try t.text();
+    defer testing.allocator.free(after);
+    try expectContains(after, "ret i32 42");
+    try testing.expectEqual(null, std.mem.find(u8, after, "alloca"));
+}
+
+test "bitcode starts with its magic number" {
+    // For Darwin targets LLVM puts a wrapper header in front of it.
+    var t: TestModule = try .init(32, .{ .triple = "x86_64-linux-gnu" });
+    defer t.deinit();
+    var out: Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try t.module.writeBitcode(&out.writer);
+    try testing.expectStringStartsWith(out.written(), "BC\xc0\xde");
+}
+
+test "objects for every supported target, and an unknown one" {
+    const targets: []const struct { [:0]const u8, []const u8 } = &.{
+        // Mach-O magic with CPU type, and the ELF header up to its class.
+        .{ "arm64-apple-macosx", "\xcf\xfa\xed\xfe\x0c\x00\x00\x01" },
+        .{ "x86_64-apple-macosx", "\xcf\xfa\xed\xfe\x07\x00\x00\x01" },
+        .{ "aarch64-linux-gnu", "\x7fELF\x02" },
+        .{ "x86_64-linux-gnu", "\x7fELF\x02" },
+    };
+    for (targets) |target| {
+        const triple, const magic = target;
+        var t: TestModule = try .init(32, .{ .triple = triple });
+        defer t.deinit();
+        var out: Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        try t.module.writeObject(&out.writer);
+        try testing.expectStringStartsWith(out.written(), magic);
+    }
+
+    const context = try Context.create(testing.allocator);
+    defer context.destroy();
+    try testing.expectError(error.Llvm, TargetMachine.init(context, .{ .triple = "pdp11-dec-unix" }));
+    try expectContains(context.message, "pdp11");
+}
