@@ -11,6 +11,8 @@ comptime {
     }
 }
 
+const llvm_major = "22";
+
 const zig_paths: []const []const u8 = &.{ "build.zig", "build.zig.zon", "src", "runtime", "test" };
 const go_paths: []const []const u8 = &.{ "frontend", "overlay", "test" };
 
@@ -23,14 +25,12 @@ pub fn build(b: *std.Build) void {
     // track, so the configuration must not be reused from its cache.
     b.graph.poisonCache();
     const zgo_version: []const u8 = @import("build.zig.zon").version;
-    const llvm_version = toolVersion(b, &.{ "llvm-config", "--version" }, "");
     // go.mod can select another Go toolchain, so ask from inside the module.
     const frontend_dir = b.root.joinString(b.graph.arena, "frontend") catch @panic("OOM");
-    const go_version = toolVersion(b, &.{ "go", "-C", frontend_dir, "env", "GOVERSION" }, "go");
+    const go_version = toolOutput(b, &.{ "go", "-C", frontend_dir, "env", "GOVERSION" }, "go");
 
     const versions = b.addOptions();
     versions.addOption([]const u8, "zgo", zgo_version);
-    versions.addOption([]const u8, "llvm", llvm_version);
     versions.addOption([]const u8, "go", go_version);
 
     const exe = b.addExecutable(.{
@@ -42,6 +42,7 @@ pub fn build(b: *std.Build) void {
             .imports = &.{.{ .name = "versions", .module = versions.createModule() }},
         }),
     });
+    const llvm_version = linkLlvm(b, exe.root_module);
     b.installArtifact(exe);
 
     const go_build = goCommand(b, &.{ "build", "-trimpath", "-o" });
@@ -55,6 +56,9 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run all tests");
     const unit_tests = b.addTest(.{ .root_module = exe.root_module });
+    const test_options = b.addOptions();
+    test_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
+    unit_tests.root_module.addOptions("test_options", test_options);
     test_step.dependOn(&b.addRunArtifact(unit_tests).step);
     test_step.dependOn(&goCommand(b, &.{ "test", "./..." }).step);
 
@@ -106,10 +110,36 @@ pub fn build(b: *std.Build) void {
     ci_step.dependOn(test_step);
 }
 
-/// The version printed by a tool, without `prefix`.
-fn toolVersion(b: *std.Build, argv: []const []const u8, prefix: []const u8) []const u8 {
-    const version = std.mem.trim(u8, b.run(argv), " \r\n");
-    return std.mem.cutPrefix(u8, version, prefix) orelse version;
+/// Links the LLVM that `llvm-config` describes and returns its version.
+fn linkLlvm(b: *std.Build, module: *std.Build.Module) []const u8 {
+    const llvm_config = b.option([]const u8, "llvm-config", "Path of llvm-config (default: the one on PATH)") orelse "llvm-config";
+
+    const version = toolOutput(b, &.{ llvm_config, "--version" }, "");
+    // The C API changes between major versions, and src/codegen/llvm/c.zig
+    // declares it by hand, so a mismatch would not be a compile error.
+    if (!std.mem.startsWith(u8, version, llvm_major ++ ".")) {
+        std.process.fatal("zgo needs LLVM {s}, but {s} is version {s}; run `mise install` or pass -Dllvm-config=<path>", .{
+            llvm_major, llvm_config, version,
+        });
+    }
+
+    const lib_dir = b.graph.cwdRelativePath(toolOutput(b, &.{ llvm_config, "--libdir" }, ""));
+    module.link_libc = true;
+    module.addLibraryPath(lib_dir);
+    module.addRPath(lib_dir);
+    var libs = std.mem.tokenizeAny(u8, b.run(&.{ llvm_config, "--link-shared", "--libs" }), " \r\n");
+    while (libs.next()) |flag| {
+        const name = std.mem.cutPrefix(u8, flag, "-l") orelse
+            std.process.fatal("unexpected flag \"{s}\" from {s} --libs", .{ flag, llvm_config });
+        module.linkSystemLibrary(name, .{ .use_pkg_config = .no });
+    }
+    return version;
+}
+
+/// The trimmed output of a tool, without `prefix`.
+fn toolOutput(b: *std.Build, argv: []const []const u8, prefix: []const u8) []const u8 {
+    const output = std.mem.trim(u8, b.run(argv), " \r\n");
+    return std.mem.cutPrefix(u8, output, prefix) orelse output;
 }
 
 /// Runs `go` in the frontend module.

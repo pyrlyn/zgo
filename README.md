@@ -39,7 +39,8 @@ mise run build
 zig-out/bin/zgo version
 ```
 
-`mise.toml` pins Zig, Go and LLVM. `mise run test` runs the tests, `mise run fmt`
+`mise.toml` pins Zig, Go and LLVM. To use another LLVM 22, pass
+`-Dllvm-config=<path>` to `zig build`. `mise run test` runs the tests, `mise run fmt`
 formats the sources, and `mise run ci` runs every check that CI runs.
 [test/README.md](test/README.md) describes the tests that compare zgo with Go.
 

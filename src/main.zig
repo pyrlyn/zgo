@@ -1,6 +1,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const versions = @import("versions");
+const llvm = @import("codegen/llvm/llvm.zig");
 const Writer = std.Io.Writer;
 
 const usage =
@@ -44,8 +45,8 @@ fn run(args: []const []const u8, out: *Writer, err: *Writer) Writer.Error!u8 {
     }
     switch (command) {
         .help => try out.writeAll(usage),
-        .version => try out.print("zgo {s}\nzig {s}\nllvm {s}\ngo {s}\n", .{
-            versions.zgo, builtin.zig_version_string, versions.llvm, versions.go,
+        .version => try out.print("zgo {s}\nzig {s}\nllvm {f}\ngo {s}\n", .{
+            versions.zgo, builtin.zig_version_string, llvm.version(), versions.go,
         }),
     }
     return 0;
@@ -69,4 +70,8 @@ test "help goes to stdout, missing command is a usage error" {
 test "unknown commands and extra arguments are errors" {
     try expectRun(&.{"frob"}, 2, "", "zgo: unknown command \"frob\"; run \"zgo help\" for the list\n");
     try expectRun(&.{ "version", "-x" }, 2, "", "zgo version: unexpected argument \"-x\"\n");
+}
+
+test {
+    _ = llvm;
 }
