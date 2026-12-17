@@ -1,0 +1,49 @@
+# Tests
+
+`test/run` holds Go programs that stock Go and zgo must run alike. The harness,
+`test/harness.zig`, builds each one with `go` and with zgo at every optimization
+level, runs the results, and compares the exit code and stdout.
+
+```
+mise run test                 # all tests
+mise run test -- map          # map.go, or every program with "map" in its name
+mise run test -- test/run/map.go
+```
+
+A failure comes with a command that repeats it. The built programs stay in
+`zig-out/test-run`.
+
+## Programs
+
+A program is a Go file, or a directory that is a module with a `main.go`. It
+gets no arguments and an empty stdin, has 10 seconds to finish, and runs at the
+same time as others, so it must not depend on timing or on shared files.
+
+## Directives
+
+Comments above the package clause of the file, or of `main.go`, can hold one
+directive per line:
+
+| Directive | Meaning |
+| --- | --- |
+| `// exit: 2` | The expected exit code. The default is 0. |
+| `// opt: 0 2` | The optimization levels, from 0 to 3. The default is `0 2`. |
+| `// stderr` | Compare stderr too. |
+| `// cyclic` | The program leaks reference cycles. For the leak gate, which does not exist yet. |
+| `// unsupported: <reason>` | `zgo build` must refuse the program with a message. |
+| `// differs: <reason>` | zgo behaves differently on purpose (`PLAN.md`, section 10). Its output must match `<program>.stdout` and, with `// stderr`, `<program>.stderr`; for example, `map.go.stdout`. |
+
+An unknown `// word:` line and a malformed directive are errors, so that a typo
+cannot weaken a test. For the same reason, a line of prose there must not start
+with the name of a directive.
+
+## Failures
+
+| Failure | Meaning |
+| --- | --- |
+| build failed | zgo refused the program, or wrote nothing that runs. |
+| wrong output, wrong stderr, wrong exit code | The program ended, but not as it does with Go. |
+| hang | zgo or the program did not end before the timeout. |
+| crash | A signal ended zgo or the program. |
+| stale marker | An `unsupported` program builds, or a `differs` program behaves like Go. Remove the marker. |
+| bad test | The directives are wrong, or stock Go does not do what they say. |

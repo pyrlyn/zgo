@@ -865,7 +865,7 @@ fail with a clear error naming the file.
 ### 12.1 Driver
 
 ```
-zgo build [-o out] [-cycles=off|detect|collect] [-rcdebug] [-m]
+zgo build [-o out] [-O0|-O1|-O2|-O3] [-cycles=off|detect|collect] [-rcdebug] [-m]
           [-buildmode=exe|c-archive|c-shared] [-tags ...] [packages]
 zgo run   [packages] [args]
 zgo test  [packages] [-run ...] [-bench ...]
@@ -924,7 +924,8 @@ zgo/
 
 ### 13.3 Execution tests
 
-- `test/run/`: Go programs with expected stdout/stderr/exit code.
+- `test/run/`: Go programs that must behave as they do with stock Go
+  (`test/README.md`).
 - **Go's own `$GOROOT/test` suite** (thousands of `// run` / `// errorcheck`
   programs): run the `run` and `runoutput` cases; track pass rate per
   milestone with a checked-in expected-failure list that may only shrink.
@@ -1084,7 +1085,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 
 - [x] [T01](#t01-scaffold-the-build-cli-and-ci) Scaffold the build, CLI and CI ([#1](https://github.com/pyrlyn/zgo/issues/1)). Depends on: none
 - [x] [T02](#t02-bind-the-llvm-c-api-and-emit-a-native-object) Bind the LLVM C API and emit a native object ([#2](https://github.com/pyrlyn/zgo/issues/2)). Depends on: T01
-- [ ] [T03](#t03-differential-run-pass-test-harness) Differential run-pass test harness ([#3](https://github.com/pyrlyn/zgo/issues/3)). Depends on: T01
+- [x] [T03](#t03-differential-run-pass-test-harness) Differential run-pass test harness ([#3](https://github.com/pyrlyn/zgo/issues/3)). Depends on: T01
 - [x] [T04](#t04-spike-measure-the-cost-of-arc-on-go-shaped-workloads) Spike: measure the cost of ARC on Go-shaped workloads ([#4](https://github.com/pyrlyn/zgo/issues/4)). Depends on: T01
 
 **Phase 1: Frontend and GSIR**
