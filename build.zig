@@ -74,6 +74,49 @@ pub fn build(b: *std.Build) void {
     }));
     test_step.dependOn(&version_test.step);
 
+    // Measurements need the same optimization whatever the rest is built with.
+    const arc_cost = b.addExecutable(.{
+        .name = "arc-cost",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("test/bench/arc-cost/main.zig"),
+            .target = target,
+            .optimize = .ReleaseFast,
+            .link_libc = true,
+        }),
+    });
+    const arc_cost_go_build = b.addSystemCommand(&.{ "go", "build", "-o" });
+    arc_cost_go_build.setName("go build arc-cost");
+    const arc_cost_go = arc_cost_go_build.addOutputFileArg2("arc-cost-go", .{ .make_absolute = true });
+    arc_cost_go_build.addFileArg(b.path("test/bench/arc-cost/main.go"));
+
+    const arc_cost_run = b.addRunArtifact(arc_cost);
+    arc_cost_run.addArg("bench");
+    arc_cost_run.addFileArg(arc_cost_go);
+    arc_cost_run.addArgs(&.{ "10", "full" });
+    arc_cost_run.has_side_effects = true;
+    b.step("bench-arc-cost", "Measure the cost of ARC and print the samples (about 15 minutes)")
+        .dependOn(&arc_cost_run.step);
+
+    const arc_cost_other = b.addRunArtifact(arc_cost);
+    arc_cost_other.addPassthruArgs();
+    b.step("arc-cost", "Run the ARC benchmark with arguments, such as `report samples.tsv`")
+        .dependOn(&arc_cost_other.step);
+
+    const arc_cost_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("test/bench/arc-cost/workloads.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    test_step.dependOn(&b.addRunArtifact(arc_cost_tests).step);
+    // A short run, which compares the checksums of the Zig and Go programs.
+    const arc_cost_check = b.addRunArtifact(arc_cost);
+    arc_cost_check.addArg("bench");
+    arc_cost_check.addFileArg(arc_cost_go);
+    arc_cost_check.addArgs(&.{ "1", "small" });
+    _ = arc_cost_check.captureStdOut(.{});
+    test_step.dependOn(&arc_cost_check.step);
+
     const fmt_step = b.step("fmt", "Format Zig and Go sources in place");
     fmt_step.dependOn(&b.addFmt(.{ .paths = b.pathList(zig_paths) }).step);
     fmt_step.dependOn(&gofmt(b, "-w").step);
