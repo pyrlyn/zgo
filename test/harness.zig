@@ -278,14 +278,37 @@ const Harness = struct {
     build_timeout: Io.Duration = .fromSeconds(180),
     run_timeout: Io.Duration = .fromSeconds(10),
 
+    fn resolvePath(arena: Allocator, io: Io, path: []const u8) ![]const u8 {
+        if (std.fs.path.isAbsolute(path)) return path;
+        return Io.Dir.cwd().realPathFileAlloc(io, path, arena) catch |err| switch (err) {
+            error.FileNotFound => blk: {
+                const cwd = try Io.Dir.cwd().realPathFileAlloc(io, ".", arena);
+                break :blk try std.fs.path.resolve(arena, &.{ cwd, path });
+            },
+            else => |e| return e,
+        };
+    }
+
+    fn resolveCommand(arena: Allocator, io: Io, cmd: []const []const u8) ![]const []const u8 {
+        if (cmd.len == 0 or std.mem.indexOfScalar(u8, cmd[0], std.fs.path.sep) == null) return cmd;
+        const resolved = try arena.dupe([]const u8, cmd);
+        resolved[0] = try resolvePath(arena, io, cmd[0]);
+        return resolved;
+    }
+
     fn checkAll(h: Harness, programs: []const []const u8) ![]const Result {
+        var resolved = h;
+        resolved.work = try resolvePath(h.arena, h.io, h.work);
+        resolved.go = try resolveCommand(h.arena, h.io, h.go);
+        resolved.zgo = try resolveCommand(h.arena, h.io, h.zgo);
+
         const results = try h.arena.alloc(Result, programs.len);
         const cpus = std.Thread.getCpuCount() catch 1;
         var next: std.atomic.Value(usize) = .init(0);
         var workers: Io.Group = .init;
         errdefer workers.cancel(h.io);
         for (running[0..@min(cpus, max_jobs, programs.len)]) |*slot| {
-            try workers.concurrent(h.io, work_, .{ h, slot, programs, results, &next });
+            try workers.concurrent(h.io, work_, .{ resolved, slot, programs, results, &next });
         }
         try workers.await(h.io);
         return results;
@@ -891,4 +914,44 @@ test "the report has the failing command and a summary" {
         \\test/run: 3 programs, 1 passed, 1 unsupported, 1 failed
         \\
     , w.buffered());
+}
+
+test "relative work and zgo paths work for directory programs" {
+    const io = std.testing.io;
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "programs/pkg");
+    try tmp.dir.createDirPath(io, "work");
+    try tmp.dir.writeFile(io, .{ .sub_path = "programs/pkg/go.mod", .data = "module example.com/pkg\n\ngo 1.27\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "programs/pkg/main.go", .data = "// opt: 0\n\npackage main\n\nfunc main() { println(\"hello\") }\n" });
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "fake-zgo",
+        .data = "#!/bin/sh\nout=$4\ncat > \"$out\" <<'EOF'\n#!/bin/sh\necho hello >&2\nEOF\nchmod +x \"$out\"\n",
+    });
+    const fake_zgo_file = try tmp.dir.openFile(io, "fake-zgo", .{});
+    defer fake_zgo_file.close(io);
+    try fake_zgo_file.setPermissions(io, .fromMode(0o755));
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", arena);
+    const cwd = try Io.Dir.cwd().realPathFileAlloc(io, ".", arena);
+    const rel_root = try std.fs.path.relative(arena, "/", null, cwd, root);
+    const rel_work = try std.fs.path.join(arena, &.{ rel_root, "work" });
+    const rel_zgo = try std.fs.path.join(arena, &.{ rel_root, "fake-zgo" });
+    const rel_programs = try std.fs.path.join(arena, &.{ rel_root, "programs" });
+
+    const harness: Harness = .{
+        .io = io,
+        .arena = arena,
+        .environ = null,
+        .go = &.{"go"},
+        .zgo = &.{rel_zgo},
+        .work = rel_work,
+        .programs = rel_programs,
+    };
+    const results = try harness.checkAll(&.{"pkg"});
+    try std.testing.expectEqual(@as(usize, 0), results[0].failures.len);
 }
