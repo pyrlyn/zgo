@@ -651,3 +651,28 @@ func TestSSA(t *testing.T) {
 		t.Error("no generic function was instantiated")
 	}
 }
+
+func TestCgoRawImport(t *testing.T) {
+	t.Parallel()
+	dir := writeFiles(t, `
+-- go.mod --
+module example.com/app
+
+go 1.27
+-- main.go --
+package main
+
+func main() {}
+-- raw.go --
+package main
+
+import `+"`C`"+`
+
+func init() { println("raw cgo") }
+`)
+	_, diags, err := Load(Config{Dir: dir, Env: testEnv("CGO_ENABLED=1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkDiags(t, diags, "raw.go:3:8: cgo is not supported yet; set CGO_ENABLED=0 to build without this file")
+}

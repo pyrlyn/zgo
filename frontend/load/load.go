@@ -270,7 +270,7 @@ func cgoFiles(pkgs []*packages.Package, goenv goEnv, tags []string, overlay map[
 				continue // the go command reports it
 			}
 			for _, imp := range f.Imports {
-				if imp.Path.Value == `"C"` {
+				if path, err := strconv.Unquote(imp.Path.Value); err == nil && path == "C" {
 					diags = append(diags, Diagnostic{
 						Pos: fset.Position(imp.Pos()),
 						Msg: "cgo is not supported yet; set CGO_ENABLED=0 to build without this file",

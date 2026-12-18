@@ -74,6 +74,7 @@ pub const Context = struct {
 
     /// Records and releases a message that LLVM allocated.
     fn fail(context: *Context, text: ?[*:0]u8) Error {
+        context.failed = false;
         if (text) |t| {
             defer c.LLVMDisposeMessage(t);
             context.setMessage(std.mem.span(t));
@@ -179,9 +180,11 @@ pub const Module = struct {
     pub fn runPasses(module: Module, passes: [:0]const u8) Error!void {
         // Passes and code generation may crash on invalid IR.
         try module.verify();
+        module.context.failed = false;
         const options = c.LLVMCreatePassBuilderOptions();
         defer c.LLVMDisposePassBuilderOptions(options);
         if (c.LLVMRunPasses(module.handle, passes, module.machine.handle, options)) |err| {
+            module.context.failed = false;
             const text = c.LLVMGetErrorMessage(err);
             defer c.LLVMDisposeErrorMessage(text);
             module.context.setMessage(std.mem.span(text));
@@ -194,6 +197,7 @@ pub const Module = struct {
     /// its text or bitcode first.
     pub fn writeObject(module: Module, writer: *Writer) (Writer.Error || Error)!void {
         try module.verify();
+        module.context.failed = false;
         var message: ?[*:0]u8 = null;
         var buffer: ?*c.MemoryBuffer = null;
         const status = c.LLVMTargetMachineEmitToMemoryBuffer(module.machine.handle, module.handle, .object, &message, &buffer);
@@ -433,4 +437,20 @@ test "objects for every supported target, and an unknown one" {
     defer context.destroy();
     try testing.expectError(error.Llvm, TargetMachine.init(context, .{ .triple = "pdp11-dec-unix" }));
     try expectContains(context.message, "pdp11");
+}
+
+test "a failed call does not leave a stale diagnostic error on the context" {
+    var t: TestModule = try .init(32, .{});
+    defer t.deinit();
+
+    // Simulate a diagnostic firing before an LLVM call fails via its error return.
+    t.context.failed = true;
+    try testing.expectError(error.Llvm, t.module.runPasses("no-such-pass"));
+
+    // A subsequent valid operation on the same context must succeed.
+    try t.module.runPasses("default<O2>");
+    var out: Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try t.module.writeObject(&out.writer);
+    try testing.expect(out.written().len > 0);
 }
