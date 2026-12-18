@@ -1,0 +1,111 @@
+---
+title: Modules
+tags:
+  - zgo
+  - module
+---
+
+# Modules
+
+One section per part of the repository that holds code. The last section lists the directories
+that are placeholders. [[Architecture]] shows how the parts are meant to fit together.
+
+## zgo driver
+
+- **Path:** [src/main.zig](../src/main.zig)
+- **Purpose:** the `zgo` command line. It has two commands, `help` and `version`.
+- **Entry points:** `main` sets up buffered stdout and stderr; `run` handles one command line and
+  returns the exit code, which keeps it testable without a process.
+- **Depends on:** the LLVM binding, for the LLVM version, and the `versions` options module that
+  [build.zig](../build.zig) generates with the zgo version (from
+  [build.zig.zon](../build.zig.zon)) and the Go version (from `go env GOVERSION` in `frontend`).
+
+## LLVM binding
+
+- **Path:** [src/codegen/llvm](../src/codegen/llvm)
+- **Purpose:** access to the LLVM 22 C API.
+- **Files:** `c.zig` declares the subset of the C API that zgo uses, by hand. `llvm.zig` is the
+  typed wrapper that other files use.
+- **Entry points in `llvm.zig`:**
+  - `version()`: the version of the LLVM library the process runs with.
+  - `Context`: one per worker thread; records LLVM's message when a call fails.
+  - `TargetMachine`: a target triple (the host by default), CPU, features and optimization level.
+  - `Module`: `addFunction`, `verify`, `runPasses` (a pipeline in the syntax of `opt -passes`),
+    `writeObject`, `writeBitcode`, `writeText`.
+  - `Builder`: `startBlock`, `ret`, `alloca`, `load`, `store`.
+  - `functionType`, `constInt`.
+- **Ownership:** every type with a `deinit` owns an LLVM handle. Release builders and modules
+  first, then the target machine, then the context.
+- **Depends on:** the LLVM shared libraries that `llvm-config` describes, and libc.
+- **Tests:** in `llvm.zig`. One builds a module that returns 42, links it with `zig cc` and runs
+  it. Others cover invalid IR, invalid inline assembly, pass pipelines, bitcode and object files
+  for `arm64-apple-macosx`, `x86_64-apple-macosx`, `aarch64-linux-gnu` and `x86_64-linux-gnu`.
+
+## zgo-front
+
+- **Path:** [frontend](../frontend), a Go module (`github.com/pyrlyn/zgo/frontend`).
+- **Purpose:** loads and type-checks Go packages for the backend.
+- **Entry points:**
+  - [frontend/main.go](../frontend/main.go): the commands `load` and `version`; see [[Usage]].
+  - [frontend/load/load.go](../frontend/load/load.go): package `load`.
+    - `Config`: directory, environment, build tags, test variants and an overlay file.
+    - `Load(cfg, patterns...)`: returns the packages, with the syntax and types of everything
+      they import, and a sorted list of `Diagnostic` values. The packages are complete only if
+      there are no diagnostics.
+    - `SSA(pkgs)`: builds the SSA form of the packages and of everything they import.
+- **Behaviour worth knowing:**
+  - Type errors are reported only in a package that was found and parsed and whose imports have
+    no errors, as `go build` does. One syntax error is reported for each file.
+  - The overlay file has the format of `go build -overlay`. An empty replacement deletes a file,
+    which is supported for `.go` and `.s` files only.
+  - Tags and the overlay come from `GOFLAGS` when the configuration does not set them. Quotes in
+    `GOFLAGS` are not supported.
+- **Depends on:** `golang.org/x/tools` (`go/packages`, `go/ssa`) and the `go` command at run time.
+- **Tests:** [frontend/load/load_test.go](../frontend/load/load_test.go) and
+  [frontend/main_test.go](../frontend/main_test.go). The `txtar` files in
+  [frontend/load/testdata/broken](../frontend/load/testdata/broken) are programs with errors.
+- `frontend/emit` is a placeholder for the GSIR writer.
+
+## Run-pass harness
+
+- **Path:** [test/harness.zig](../test/harness.zig), with the programs in
+  [test/run](../test/run).
+- **Purpose:** builds each program with stock Go and with `zgo build -O<level> -o <exe>`, runs
+  the results and compares exit code, stdout and, on request, stderr.
+- **Entry point:** `main`, called as `harness <zgo> <work directory> <programs directory>
+  [filter]`. The build runs it through the `test-run` step.
+- **Details:** it checks the programs in parallel, each in its own process group. A build has 180
+  seconds and a run 10 seconds. It clears `GOFLAGS` and sets `GOWORK=off` and
+  `GOTOOLCHAIN=local`, so that the caller's settings do not change the reference build.
+- **Depends on:** the Zig standard library only, and the `go` command at run time.
+- [[test/README|Tests]] describes the programs, the directives and the failure kinds.
+
+## ARC cost benchmark
+
+- **Path:** [test/bench/arc-cost](../test/bench/arc-cost)
+- **Purpose:** the measurements of task T04. It is not the runtime's allocator.
+- **Files:** `heap.zig` holds the run-time part (size-class slabs, three ways to find an object
+  from an interior pointer, the object header, counts and an iterative drop). `workloads.zig`
+  holds the workloads, `main.go` the same algorithms on the stock Go runtime, and `main.zig` the
+  driver with the commands `bench`, `report`, `one` and `counts`.
+- **Depends on:** the Zig standard library and libc; `main.go` on the Go standard library.
+- [[arc-cost]] explains the method and the results. [[Usage#arc-cost]] shows how to run it.
+
+## Placeholders
+
+These directories hold only a `.gitkeep` file. Their intended contents are in
+[PLAN.md, section 12.2](../PLAN.md#122-planned-layout).
+
+| Directory | Planned contents |
+| --- | --- |
+| `src/gsir` | GSIR reader and schema |
+| `src/mir` | Mid-level IR, builder, verifier, printer |
+| `src/lower` | GSIR to MIR |
+| `src/analysis` | Call graph, escape analysis, cycle types, summaries |
+| `src/arc` | Retain and release insertion, optimizer, balance checker |
+| `src/link` | Linking |
+| `frontend/emit` | GSIR writer |
+| `runtime/{alloc,rc,cycle,sched,chan,select,map,str,iface,panic,defer,reflect,netpoll,timer,os}` | The Zig runtime |
+| `overlay` | Go sources that replace `GOROOT` packages |
+| `third_party/goroot` | A pinned `GOROOT/src` snapshot, or a fetched one |
+| `test/{golden,diff,gotest,fuzz}` | Further test suites |
