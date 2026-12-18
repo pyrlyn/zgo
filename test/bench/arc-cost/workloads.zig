@@ -387,6 +387,8 @@ pub fn shared(
     context: anytype,
     comptime started: fn (@TypeOf(context)) void,
 ) !u64 {
+    var workers: [256]std.Thread = undefined;
+    if (threads > workers.len) return error.TooManyThreads;
     const R = Rc(.{ .count = .atomic });
     var heap: Heap = .{};
     const block = R.alloc(&heap, .block, Block);
@@ -401,7 +403,6 @@ pub fn shared(
         .iterations = iterations,
         .whole = whole,
     };
-    var workers: [256]std.Thread = undefined;
     for (workers[0..threads], 0..) |*worker, i| {
         worker.* = try .spawn(.{}, SharedRun.worker, .{ &run, sharing, @as(u16, @intCast(i)) });
     }
@@ -532,6 +533,14 @@ test "threads that share an object leave its count balanced" {
         const sum = try shared(sharing, 4, 6400, false, {}, Nothing.started);
         try std.testing.expectEqual(4 * 100 * (64 * 63 / 2), sum);
     }
+}
+
+test "more threads than the workload has room for are refused" {
+    heap_zig.init();
+    const Nothing = struct {
+        fn started(_: void) void {}
+    };
+    try std.testing.expectError(error.TooManyThreads, shared(.none, 257, 1, false, {}, Nothing.started));
 }
 
 test "lookups agree on random interior pointers" {

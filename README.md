@@ -26,6 +26,7 @@ Go programs yet.
   acceptance criteria.
 - [AGENT_PROMPT.md](AGENT_PROMPT.md): instructions for a coding agent that
   works through the plan.
+- [docs/Home.md](docs/Home.md): the documentation, kept as an Obsidian vault.
 - [Issues](https://github.com/pyrlyn/zgo/issues): one per task, with a
   [milestone](https://github.com/pyrlyn/zgo/milestones) per phase.
 
