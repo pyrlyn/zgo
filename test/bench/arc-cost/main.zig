@@ -238,6 +238,11 @@ fn one(
     variant: []const u8,
     out: *Writer,
 ) !void {
+    // The number of keys and the number of slabs are divisors.
+    switch (workload.kind) {
+        .map, .lookup, .@"lookup-chain" => if (workload.a == 0) usage(),
+        else => {},
+    }
     heap_zig.init();
     var clock: Clock = .{ .io = io };
     switch (workload.kind) {
