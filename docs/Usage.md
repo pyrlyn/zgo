@@ -1,0 +1,104 @@
+---
+title: Usage
+tags:
+  - zgo
+  - guide
+---
+
+# Usage
+
+> [!warning]
+> zgo cannot compile Go programs yet. The commands below are all that exist. The planned command
+> line (`zgo build`, `zgo run`, `zgo test`, `zgo dump`, `zgo env`) is in
+> [PLAN.md, section 12.1](../PLAN.md#121-driver).
+
+There are no releases and no install step. Build from source as [[Build]] describes; the
+programs are then in `zig-out/bin`.
+
+## zgo
+
+```
+Usage: zgo <command>
+
+Commands:
+  help     print this help
+  version  print the versions of zgo and of the toolchain that built it
+```
+
+`zgo version` prints four lines: `zgo`, `zig`, `llvm` and `go`, each followed by a version. The
+LLVM version is that of the library the process runs with.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | The command ran. |
+| 2 | No command, an unknown command, or an unexpected argument. The message goes to stderr. |
+
+## zgo-front
+
+```
+usage: zgo-front <command>
+
+Commands:
+  load [-tags list] [-test] [-overlay file] [packages]
+           load packages and everything they import, and report errors;
+           GOOS and GOARCH select the target, as for the go command
+  version  print the version of Go that built zgo-front
+```
+
+`zgo-front load` loads and type-checks the packages, prints one line per error to stderr and
+builds the SSA form if there are none. It writes no output file.
+
+| Flag | Meaning |
+| --- | --- |
+| `-tags list` | Build tags, separated by commas. Without it they come from `GOFLAGS`. The tags `zgo`, `purego` and `noasm` are always set. |
+| `-test` | Also load the test variants of the packages. |
+| `-overlay file` | A file in the format of `go build -overlay`. Without it, it comes from `GOFLAGS`. |
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | The packages loaded without errors. |
+| 1 | The source has errors, or nothing could be loaded. |
+| 2 | Wrong usage. |
+
+It needs the `go` command of Go 1.27 on `PATH`, in any patch version. With cgo enabled in the
+environment, a file that stock Go would compile with cgo is an error with the message
+`cgo is not supported yet; set CGO_ENABLED=0 to build without this file`.
+
+## Run-pass tests
+
+```
+mise run test                 # all tests
+mise run test -- map          # map.go, or every program with "map" in its name
+mise run test -- test/run/map.go
+```
+
+[[test/README|Tests]] explains how to write a program for `test/run`, the directives it can
+carry and what each kind of failure means.
+
+## arc-cost
+
+The benchmark of [[arc-cost|the T04 spike]]. Run it through the build:
+
+```
+zig build bench-arc-cost
+zig build arc-cost -- report samples.tsv
+```
+
+`bench-arc-cost` runs the full benchmark with 10 samples and prints them as tab-separated
+values. `arc-cost -- <arguments>` passes the arguments to the program:
+
+```
+usage: arc-cost bench <go program> <samples> <small|full>
+       arc-cost report <samples.tsv>
+       arc-cost one <workload> <variant> <a> <b>
+       arc-cost counts
+```
+
+| Command | What it does |
+| --- | --- |
+| `bench` | Runs every workload in every variant, each in its own process, and prints the raw samples. |
+| `report` | Prints such samples as Markdown tables. |
+| `one` | Runs one variant: prints its checksum, wall and CPU nanoseconds, and peak resident bytes. |
+| `counts` | Prints allocations and count operations for each workload. |
+
+The samples behind the published results are in [docs/spikes/arc-cost](spikes/arc-cost).

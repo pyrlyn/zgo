@@ -1,3 +1,13 @@
+---
+title: "Spike: the cost of ARC on Go-shaped workloads"
+tags:
+  - zgo
+  - research
+aliases:
+  - T04 spike
+  - arc-cost
+---
+
 # Spike: the cost of ARC on Go-shaped workloads
 
 Task T04, [issue #4](https://github.com/pyrlyn/zgo/issues/4). Measured on 2026-12-17.

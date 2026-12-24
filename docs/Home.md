@@ -1,0 +1,40 @@
+---
+title: zgo documentation
+tags:
+  - zgo
+  - moc
+---
+
+# zgo documentation
+
+zgo is an ahead-of-time Go compiler with a backend written in Zig. This vault describes the
+repository as it is today; the design and the task list live in the plan.
+
+## Start here
+
+- [[Overview]]: what zgo is, what exists today and what is planned.
+- [[Architecture]]: the planned pipeline and the parts of it that exist.
+- [[Modules]]: every source directory, its entry points and its dependencies.
+
+## Guides
+
+- [[Build]]: the pinned toolchain, build steps, tests, formatting and CI.
+- [[Usage]]: the `zgo`, `zgo-front` and `arc-cost` command lines.
+- [[test/README|Tests]]: the run-pass programs, their directives and the failure kinds.
+
+## Research
+
+- [[arc-cost|Spike: the cost of ARC on Go-shaped workloads]]: the measurements of task T04 and
+  what they mean for later tasks. The raw samples are in
+  [docs/spikes/arc-cost](spikes/arc-cost).
+
+## Root files
+
+- [README.md](../README.md): summary, status and build instructions.
+- [PLAN.md](../PLAN.md): architecture, the ARC memory model, the runtime design, semantic
+  differences from `gc`, testing, risks, open questions and every task with its acceptance
+  criteria.
+- [AGENT_PROMPT.md](../AGENT_PROMPT.md): instructions for a coding agent that works through the
+  plan.
+- [AGENTS.md](../AGENTS.md): rules for working in this repository.
+- [LICENSE](../LICENSE): Apache License 2.0.
