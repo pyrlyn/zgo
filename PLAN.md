@@ -982,6 +982,9 @@ zgo/
 - A single entry point, `mise run ci`, which calls `zig build ci` with the
   pinned tools, runs the same steps locally and on hosted runners, so the
   project can gate merges on local runs if hosted CI is unavailable.
+- Hosted CI runs the formatting check and `go vet`, then Linux, then macOS.
+  It starts once per pull request, when it is opened or marked ready for
+  review; comment `/ci` to run it again for the last commit.
 
 ---
 
