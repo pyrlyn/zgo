@@ -1,11 +1,4 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img src="assets/logo.svg" alt="zgo logo" width="96" height="96">
-  </picture>
-</p>
-
-# zgo
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg"><img src="assets/logo.svg" width="32" height="32" align="absmiddle" alt=""></picture> zgo</h1>
 
 An ahead-of-time Go compiler with a backend written in Zig. zgo compiles Go
 through LLVM to native code and manages memory with **automatic reference
