@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" alt="zgo logo" width="96" height="96">
+  </picture>
+</p>
+
 # zgo
 
 An ahead-of-time Go compiler with a backend written in Zig. zgo compiles Go
