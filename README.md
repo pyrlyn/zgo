@@ -1,3 +1,6 @@
+> [!WARNING]
+> **In development.** This project has no stable release yet.
+
 # zgo
 
 An ahead-of-time Go compiler with a backend written in Zig. zgo compiles Go
