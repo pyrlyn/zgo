@@ -173,6 +173,7 @@ func Slices(out *Text, n, i, j int64) int64 {
 		text = number(text, int64(copy(none, s)))
 		text = number(text, int64(copy(s, none)))
 		clear(none)
+		text = boolean(boolean(text, none != nil), s[i:i] != nil)
 	case 8:
 		raw := []byte("0123456789")
 		text = number(text, int64(copy(raw[i:], "abcde"[:j%5])))
@@ -189,6 +190,16 @@ func Slices(out *Text, n, i, j int64) int64 {
 			if x.p != nil {
 				text = number(text, *x.p)
 			}
+		}
+		// Go adds bytes behind a last field without a size.
+		tails := [3]struct {
+			a   int64
+			end struct{}
+		}{{a: i}, {a: j}, {a: i + j}}
+		same := tails
+		same[j%3].a++
+		for k := range tails {
+			text = number(number(text, tails[k].a), same[k].a)
 		}
 	case 10:
 		var first *node
