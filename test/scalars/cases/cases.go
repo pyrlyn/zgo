@@ -212,10 +212,17 @@ func Float(single, op, x, y uint64) float64 {
 func complexes(single, op, a, b, c, d uint64) (float64, float64) {
 	x := complex(ops.ComplexPart(a), ops.ComplexPart(b))
 	y := complex(ops.ComplexPart(c), ops.ComplexPart(d))
+	r, i := ops.ComplexArithmetic(op, x, y)
 	if single != 0 {
-		return ops.ComplexArithmetic(op, complex64(x), complex64(y))
+		r, i = ops.ComplexArithmetic(op, complex64(x), complex64(y))
 	}
-	return ops.ComplexArithmetic(op, x, y)
+	if y != y {
+		// A division can give zeros with the sign of the NaN, which depends on
+		// the processor.
+		r += 0
+		i += 0
+	}
+	return r, i
 }
 
 func ComplexReal(single, op, a, b, c, d uint64) float64 {
