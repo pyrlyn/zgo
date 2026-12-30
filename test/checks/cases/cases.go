@@ -316,3 +316,68 @@ func Assert(in *Input, n, i int64) int64 {
 	}
 	return 0
 }
+
+func (p Point) Sum(n int64) int64 { return int64(p.X)*10 + int64(p.Y) + n }
+
+func (p *Point) Move(n int64) int64 {
+	p.X += int32(n)
+	return int64(p.X)
+}
+
+type Holder struct {
+	*Point
+	f func(int64) int64
+}
+
+type pairOf[T any] struct{ a, b T }
+
+func (p pairOf[T]) First(n int64) T { return p.a }
+
+// Call calls function values. Three pointers in it are nil if i is not 0.
+func Call(in *Input, n, i int64) int64 {
+	point := &Point{X: 1, Y: 2}
+	pair := &pairOf[int64]{a: 5}
+	holder := &Holder{point, func(n int64) int64 { return in.Ints[n] }}
+	var f func(int64) int64
+	if i != 0 {
+		point, pair, holder.Point = nil, nil, nil
+	} else {
+		f = point.Sum
+	}
+	switch n {
+	case 0:
+		return f(i)
+	case 1:
+		// The bound of the slice is found in the closure.
+		return holder.f(i * 4)
+	case 2:
+		return (*Point).Sum(point, 4)
+	case 3:
+		method := (*Point).Sum
+		return method(point, 4)
+	case 4:
+		return point.Sum(4)
+	case 5:
+		f = point.Sum
+		return f(4)
+	case 6:
+		// The method gets the nil pointer.
+		f = point.Move
+		return f(4)
+	case 7:
+		return Holder.Sum(*holder, 4)
+	case 8:
+		return (*Holder).Sum(holder, 4)
+	case 9:
+		return (*Holder).Move(holder, 4)
+	case 10:
+		return (*pairOf[int64]).First(pair, 4)
+	case 11:
+		var none *Holder
+		if i == 0 {
+			none = holder
+		}
+		return none.f(1)
+	}
+	return 0
+}

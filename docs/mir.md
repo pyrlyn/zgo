@@ -47,9 +47,10 @@ b5:
 
 A **module** has the names of source files, functions and data. **Data** is memory that exists for the whole run of the
 program, such as a package-level variable, with its size and alignment. Its parts have values from the start: integers,
-the addresses of functions or data plus a distance, or the addresses of constant bytes. The rest is zero. A **function** has a signature and blocks, or no blocks if it
-is somewhere else. Block 0 is the entry, and its parameters are those of the function. A **block** has parameters and
-operations. The last operation, and only that, leaves the block.
+the addresses of functions or of data plus a distance, or the addresses of constant bytes. The rest is zero. A
+**function** has a signature and blocks, or no blocks if it is somewhere else. Block 0 is the entry, and its parameters
+are those of the function. A **block** has parameters and operations. The last operation, and only that, leaves the
+block.
 
 Values are in SSA form: each has one definition, on every way to its uses. There are no phis. An operation that goes to
 a block gives it the values of its parameters.
@@ -223,8 +224,10 @@ reading it gives the same module.
 
 - `//` starts a comment, up to the end of the line. Each operation is in one line.
 - `func shared` is a function that other modules can have too, such as an instance. The linker keeps one.
+- `data shared` is the same for data, which nothing changes then.
 - `data @"main.table" size 24 align 8 [0: i32 -5, 8: @"main.other" + 16, 16: "text"]` has an integer at 0, the address 16
-  bytes into `main.other` at 8, and the address of the bytes of `text` at 16.
+  bytes into `main.other` at 8, and the address of the bytes of `text` at 16. `function @"main.f"` is the address of
+  the code of a function.
 - Names are strings with Zig's escape sequences, behind an `@`.
 - Files, blocks and values have numbers. Files and blocks are in order; values can have any, but a new one for each.
 - `!FILE:LINE:COLUMN` behind an operation is its position in the source.

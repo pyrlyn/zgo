@@ -25,6 +25,11 @@ export fn zgo_panic_nil() callconv(.c) noreturn {
     fail("runtime error: invalid memory address or nil pointer dereference", .{});
 }
 
+/// `text` has `len` bytes.
+export fn zgo_panic_text(text: [*]const u8, len: u64) callconv(.c) noreturn {
+    fail("{s}", .{text[0..@intCast(len)]});
+}
+
 /// `index` is not in range because of `limit`, which is a length, a capacity
 /// or another index.
 export fn zgo_panic_bounds(index: u64, limit: u64, check: abi.BoundsCheck) callconv(.c) noreturn {

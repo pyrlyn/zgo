@@ -728,7 +728,7 @@ overlays that call into it (§11.3).
 ### 9.9 Closures and method values
 
 - Closures are heap (or stack, if non-escaping) objects
-  `{header, fn, captured...}`; captured variables that are mutated are
+  `{header, fn, captured...}`, and functions that capture nothing are data; captured variables that are mutated are
   boxed per Go semantics (`ssa.Alloc` heap cells).
 - Method values bind the receiver in a closure; method expressions are
   plain functions.

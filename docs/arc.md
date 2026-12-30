@@ -29,6 +29,9 @@ frontend has already computed `unsafe.Sizeof` with them.
 - A type has less than 2^50 bytes. Larger ones are an error, and so is a descriptor with references behind 4 GiB of
   something that is not an array.
 
+**Closure objects.** A function value is the address of a struct with the address of the code, which is no reference,
+and the captured values. [[abi#Function values]] describes it.
+
 **References.** A word is a reference if it can keep an object alive: pointers, `unsafe.Pointer`, maps, channels,
 functions, the first word of strings and slices, and the second word of interfaces. The first word of an interface is a
 descriptor or an `Itab`, and those are not on the heap. A `uintptr` is never a reference. Neither is a pointer to a type

@@ -20,7 +20,7 @@ It is licensed under the Apache License 2.0.
 
 > [!warning]
 > zgo compiles a small part of Go so far: `zgo build` works for programs of numbers, strings, slices, structs and
-> direct calls that print with `println`. Interfaces, closures, maps, `defer` and goroutines are missing, and with them
+> closures that print with `println`. Interfaces, maps, `defer` and goroutines are missing, and with them
 > `fmt`, `os` and most of the standard library. Memory is never freed.
 
 Fifteen tasks of the plan are done (T01 to T14 and T58 in
@@ -36,7 +36,7 @@ Fifteen tasks of the plan are done (T01 to T14 and T58 in
 | GSIR reader | [src/gsir](../src/gsir), [[gsir]] | Decodes, checks and prints the files that `zgo-front` writes. The note specifies them. |
 | Type descriptors | [src/lower/layout.zig](../src/lower/layout.zig), [src/codegen/llvm/descriptor.zig](../src/codegen/llvm/descriptor.zig), [runtime](../runtime), [[arc]] | Computes the memory layout of Go types and writes the descriptors that the runtime reads. The runtime can compare and hash values with them. |
 | MIR | [src/mir](../src/mir), [[mir]] | The form in which references are counted: data structures, text form, verifier and analyses. |
-| Code generation | [src/lower/lower.zig](../src/lower/lower.zig), [src/codegen/llvm/function.zig](../src/codegen/llvm/function.zig), [[abi]] | Compiles functions with numbers, control flow, direct calls, memory, strings, slices and type assertions, by way of MIR, the checks that panic, and package-level variables. |
+| Code generation | [src/lower/lower.zig](../src/lower/lower.zig), [src/codegen/llvm/function.zig](../src/codegen/llvm/function.zig), [[abi]] | Compiles functions with numbers, control flow, calls, closures, memory, strings, slices and type assertions, by way of MIR, the checks that panic, and package-level variables. |
 | Runtime | [runtime](../runtime), [[abi]] | `libzgort.a`: the start of a program, `print`, new objects, slices, strings, comparisons and the messages of panics. |
 | ARC cost spike | [test/bench/arc-cost](../test/bench/arc-cost), [[arc-cost]] | Measures what reference counting costs on Go-shaped workloads, with a go/no-go recommendation. |
 

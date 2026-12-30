@@ -55,7 +55,7 @@ fn addWrappers(m: *mir.Module, package: []const u8) !void {
 /// Makes an object, and returns it.
 fn compile(arena: Allocator, m: *const mir.Module, package: ?*const Package, options: object.Options) ![]const u8 {
     var problem: []const u8 = "";
-    const types: ?object.Types = if (package) |p| .{ .file = &p.file, .used = p.lowered.descriptors } else null;
+    const types: ?object.Types = if (package) |p| .{ .file = p.lowered.file, .used = p.lowered.descriptors } else null;
     return object.make(arena, testing.allocator, m, types, options, &problem) catch |err| {
         std.debug.print("{s}\n", .{problem});
         return err;
@@ -200,7 +200,7 @@ test "compiled programs do the same as those of stock Go" {
 
         const checks_exe = try checks.build(level, null);
         try expectSameLines(results, try programs.run(arena, checks.dir, &.{checks_exe}, null));
-        for ([_][]const u8{ "Index", "Slice", "Pointer", "Assert" }) |name| try checks.expectSamePanic(checks_exe, name);
+        for ([_][]const u8{ "Index", "Slice", "Pointer", "Assert", "Call" }) |name| try checks.expectSamePanic(checks_exe, name);
 
         const data_exe = try data.build(level, null);
         try expectSameLines(texts, try programs.run(arena, data.dir, &.{data_exe}, null));

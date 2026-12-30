@@ -45,16 +45,17 @@ pub fn generate(module: llvm.Module, gpa: Allocator, m: *const mir.Module, probl
         };
     }
     _ = scratch.reset(.retain_capacity);
-    // One can have the address of another.
-    const variables = try scratch.allocator().alloc(*llvm.Value, m.data.items.len);
-    for (m.data.items, variables) |data, *variable| variable.* = try g.addData(scratch.allocator(), data);
-    for (m.data.items, variables) |data, variable| try g.fill(scratch.allocator(), data, variable);
     g.functions = try gpa.alloc(*llvm.Value, m.functions.items.len);
     defer gpa.free(g.functions);
     for (m.functions.items, g.functions) |*f, *function| {
         _ = scratch.reset(.retain_capacity);
         function.* = try g.declare(scratch.allocator(), f);
     }
+    _ = scratch.reset(.retain_capacity);
+    // One can have the address of another.
+    const variables = try scratch.allocator().alloc(*llvm.Value, m.data.items.len);
+    for (m.data.items, variables) |data, *variable| variable.* = try g.addData(scratch.allocator(), data);
+    for (m.data.items, variables) |data, variable| try g.fill(scratch.allocator(), data, variable);
     for (m.functions.items, g.functions) |*f, function| {
         if (f.blocks.items.len == 0) continue;
         _ = scratch.reset(.retain_capacity);
@@ -72,11 +73,10 @@ pub fn isSupported(op: std.meta.Tag(mir.Op)) bool {
         .feq, .fne, .flt, .fle, .fgt, .fge => true,
         .trunc, .zext, .sext, .fptrunc, .fpext, .fptosi, .fptoui, .sitofp, .uitofp, .ptrtoint, .inttoptr => true,
         .select, .make, .extract, .insert, .unpack => true,
-        .call, .br, .cond_br, .@"switch", .ret, .@"unreachable" => true,
-        .address, .bytes, .stack, .alloc, .offset, .load, .store, .ref_store, .move, .clear => true,
-        .function => false,
+        .call, .call_indirect, .br, .cond_br, .@"switch", .ret, .@"unreachable" => true,
+        .address, .bytes, .function, .stack, .alloc, .offset, .load, .store, .ref_store, .move, .clear => true,
         .retain, .retain_n, .release => false,
-        .call_indirect, .defer_push, .yield => false,
+        .defer_push, .yield => false,
         .@"resume", .invoke, .invoke_indirect, .nil_check, .bounds_check, .defer_run => false,
     };
 }
@@ -153,12 +153,14 @@ const Generator = struct {
             types[2 * i] = g.gap(last, part.offset);
             types[2 * i + 1] = switch (part.value) {
                 .int => |int| g.typeOf(int.type),
-                .address, .bytes => g.context.pointerType(),
+                .address, .bytes, .function => g.context.pointerType(),
             };
             last = part;
         }
         types[2 * data.parts.len] = g.gap(last, data.size);
-        return g.module.addVariable(try arena.dupeSentinel(u8, data.name, 0), g.context.packedType(types), data.alignment);
+        const name = try arena.dupeSentinel(u8, data.name, 0);
+        const value_type = g.context.packedType(types);
+        return if (data.shared) g.module.addShared(name, value_type, data.alignment) else g.module.addVariable(name, value_type, data.alignment);
     }
 
     fn fill(g: *Generator, arena: Allocator, data: mir.Data, variable: *llvm.Value) Allocator.Error!void {
@@ -173,6 +175,7 @@ const Generator = struct {
                     address.offset,
                 ),
                 .bytes => |bytes| g.module.addBytes(bytes.text),
+                .function => |function| g.functions[@backingInt(function)],
             };
             last = part;
         }
@@ -182,9 +185,6 @@ const Generator = struct {
 
     fn declare(g: *Generator, arena: Allocator, f: *const mir.Function) Error!*llvm.Value {
         const signature = f.signature;
-        var params: std.ArrayList(*llvm.Type) = .empty;
-        for (signature.results) |r| if (g.isLarge(r.type)) try params.append(arena, g.context.pointerType());
-        for (signature.params) |p| try params.append(arena, g.valueType(p.type));
         if (signature.c_abi) {
             // LLVM leaves the rest of C's convention to the frontend.
             if (signature.results.len > 2) return g.unsupported(f, "a C function with {d} results", .{signature.results.len});
@@ -194,7 +194,7 @@ const Generator = struct {
             };
         }
         const name = try arena.dupeSentinel(u8, f.name, 0);
-        const function = g.module.addFunction(name, llvm.functionType(try g.resultType(arena, f), params.items));
+        const function = g.module.addFunction(name, try g.functionType(arena, signature));
         if (!signature.c_abi) {
             llvm.setConvention(function, .fast);
             llvm.hide(function);
@@ -212,11 +212,18 @@ const Generator = struct {
         return function;
     }
 
+    fn functionType(g: *const Generator, arena: Allocator, signature: mir.Signature) Allocator.Error!*llvm.Type {
+        var params: std.ArrayList(*llvm.Type) = .empty;
+        for (signature.results) |r| if (g.isLarge(r.type)) try params.append(arena, g.context.pointerType());
+        for (signature.params) |p| try params.append(arena, g.valueType(p.type));
+        return llvm.functionType(try g.resultType(arena, signature), params.items);
+    }
+
     /// Large results are not in it. The function writes them to memory of the
     /// caller, whose addresses are its first parameters.
-    fn resultType(g: *const Generator, arena: Allocator, f: *const mir.Function) Allocator.Error!*llvm.Type {
+    fn resultType(g: *const Generator, arena: Allocator, signature: mir.Signature) Allocator.Error!*llvm.Type {
         var types: std.ArrayList(*llvm.Type) = .empty;
-        for (f.signature.results) |r| if (!g.isLarge(r.type)) try types.append(arena, g.typeOf(r.type));
+        for (signature.results) |r| if (!g.isLarge(r.type)) try types.append(arena, g.typeOf(r.type));
         return switch (types.items.len) {
             0 => g.context.voidType(),
             1 => types.items[0],
@@ -270,7 +277,7 @@ const Generator = struct {
             }
             for (block.instructions.items) |in| switch (in.op) {
                 .stack => |o| body.values[@backingInt(in.results[0])] = body.b.alloca(g.typeOf(o.type), ""),
-                .load, .zero, .make, .insert, .call => for (in.results) |r| body.makeRoom(r),
+                .load, .zero, .make, .insert, .call, .call_indirect => for (in.results) |r| body.makeRoom(r),
                 else => {},
             };
         }
@@ -366,6 +373,24 @@ const Body = struct {
         }
     }
 
+    /// The arguments of a call, with the addresses for the large results first.
+    fn arguments(body: *Body, results: []const mir.Value, args: []const mir.Value) Error![]const *llvm.Value {
+        var all: std.ArrayList(*llvm.Value) = .empty;
+        for (results) |r| if (body.isLarge(r)) try all.append(body.arena, body.value(r));
+        try all.appendSlice(body.arena, try body.valuesOf(args));
+        return all.items;
+    }
+
+    fn setResults(body: *Body, results: []const mir.Value, result: *llvm.Value) void {
+        var small: u32 = 0;
+        for (results) |r| small += @intFromBool(!body.isLarge(r));
+        var i: u32 = 0;
+        for (results) |r| if (!body.isLarge(r)) {
+            body.values[@backingInt(r)] = if (small == 1) result else body.b.extract(result, i);
+            i += 1;
+        };
+    }
+
     fn instruction(body: *Body, in: *const mir.Instruction) Error!void {
         const b = body.b;
         switch (in.op) {
@@ -374,15 +399,14 @@ const Body = struct {
                 return;
             },
             .call => |o| {
-                var args: std.ArrayList(*llvm.Value) = .empty;
-                var small: std.ArrayList(mir.Value) = .empty;
-                for (in.results) |r| if (body.isLarge(r)) try args.append(body.arena, body.value(r)) else try small.append(body.arena, r);
-                try args.appendSlice(body.arena, try body.valuesOf(o.args));
-                const result = b.call(body.g.functions[@backingInt(o.function)], args.items);
-                for (small.items, 0..) |r, i| {
-                    body.values[@backingInt(r)] = if (small.items.len == 1) result else b.extract(result, @intCast(i));
-                }
-                return;
+                const args = try body.arguments(in.results, o.args);
+                return body.setResults(in.results, b.call(body.g.functions[@backingInt(o.function)], args));
+            },
+            .call_indirect => |o| {
+                if (o.signature.c_abi) return body.g.unsupported(body.f, "a call of a C function at an address", .{});
+                const args = try body.arguments(in.results, o.args);
+                const function_type = try body.g.functionType(body.arena, o.signature);
+                return body.setResults(in.results, b.callAddress(function_type, body.value(o.callee), args, .fast));
             },
             .zero, .load, .make, .insert => if (body.isLarge(in.results[0])) return body.largeInstruction(in),
             // Nothing counts references yet, so there is nothing to release.
@@ -408,6 +432,7 @@ const Body = struct {
             .zero => llvm.constZero(t),
             .address => |o| body.g.module.external(try body.arena.dupeSentinel(u8, o.symbol.name, 0)),
             .bytes => |o| body.g.module.addBytes(o.content.text),
+            .function => |o| body.g.functions[@backingInt(o.function)],
 
             // Without `nsw` or `nuw`, because integers wrap in Go.
             inline .add,
@@ -548,7 +573,7 @@ const Body = struct {
                 switch (small.items.len) {
                     0 => b.retVoid(),
                     1 => b.ret(small.items[0]),
-                    else => b.ret(b.make(try body.g.resultType(body.arena, body.f), small.items)),
+                    else => b.ret(b.make(try body.g.resultType(body.arena, body.f.signature), small.items)),
                 }
             },
             .@"unreachable" => b.@"unreachable"(),

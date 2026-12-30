@@ -139,6 +139,7 @@ const Evaluator = struct {
             .zero => {},
             .address => |o| known.parts = try e.one(.{ .address = .{ .symbol = o.symbol } }),
             .bytes => |o| known.parts = try e.one(.{ .bytes = o.content }),
+            .function => |o| known.parts = try e.one(.{ .function = o.function }),
             .offset => |o| {
                 const base = e.addressOf(o.base) orelse return false;
                 const bytes = e.integerOf(o.bytes) orelse return false;

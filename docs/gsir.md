@@ -409,7 +409,7 @@ A callee is a byte and its content, then the count of arguments and the argument
 | 19 | `slicedata(s)` | `unsafe.SliceData` | |
 | 20 | `stringfrom(p, n)` | `unsafe.String` | as `slicefrom` |
 | 21 | `stringdata(s)` | `unsafe.StringData` | |
-| 22 | `wrapnilchk(p, "T", "M")` | `ssa:wrapnilchk`: `p`, in the wrapper that calls a value method through a pointer | nil |
+| 22 | `wrapnilchk(p, "T", "M")` | `ssa:wrapnilchk`: `p`, in the wrapper that calls a value method through a pointer. `T` is a declared type, and both texts are constants | nil |
 | 23 | `deferstack()` | `ssa:deferstack`: this function's defer stack, which its loop bodies use | |
 
 These never reach the file as builtins:

@@ -42,6 +42,8 @@ func main() {
 			cases.Pointer(input(), 0, 0)
 		case "Assert":
 			cases.Assert(input(), 0, 2)
+		case "Call":
+			cases.Call(input(), 3, 1)
 		}
 	}
 	out := bufio.NewWriter(os.Stdout)
@@ -86,6 +88,11 @@ func main() {
 	for n := range int64(20) {
 		for i := range int64(9) {
 			try("Assert", func(in *cases.Input, n int64) int64 { return cases.Assert(in, n, i) }, n, i)
+		}
+	}
+	for n := range int64(12) {
+		for i := range int64(2) {
+			try("Call", func(in *cases.Input, n int64) int64 { return cases.Call(in, n, i) }, n, i)
 		}
 	}
 }

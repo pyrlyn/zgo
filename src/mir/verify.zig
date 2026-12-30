@@ -17,7 +17,7 @@ pub fn verify(gpa: Allocator, m: *const Module, problem: *mir.Problem) Error!voi
     var names: std.StringHashMapUnmanaged(void) = .empty;
     defer names.deinit(gpa);
     for (m.data.items) |data| {
-        if (try wrong(&names, gpa, data)) |what| {
+        if (try wrong(m, &names, gpa, data)) |what| {
             problem.* = .{ .text = try std.fmt.allocPrint(m.arena, "@\"{f}\": {s}", .{ std.zig.fmtString(data.name), what }) };
             return error.BadMir;
         }
@@ -31,7 +31,7 @@ pub fn verify(gpa: Allocator, m: *const Module, problem: *mir.Problem) Error!voi
     }
 }
 
-fn wrong(names: *std.StringHashMapUnmanaged(void), gpa: Allocator, data: mir.Data) Allocator.Error!?[]const u8 {
+fn wrong(m: *const Module, names: *std.StringHashMapUnmanaged(void), gpa: Allocator, data: mir.Data) Allocator.Error!?[]const u8 {
     if ((try names.getOrPut(gpa, data.name)).found_existing) return "something else has the name";
     if (@popCount(data.alignment) != 1) return "the alignment is not a power of two";
     var end: u64 = 0;
@@ -44,6 +44,7 @@ fn wrong(names: *std.StringHashMapUnmanaged(void), gpa: Allocator, data: mir.Dat
                 if (int.value << spare >> spare != int.value) return "a part does not fit into its type";
             },
             .address, .bytes => {},
+            .function => |function| if (@backingInt(function) >= m.functions.items.len) return "there is no such function",
         }
         if (part.offset < end) return "the parts overlap";
         end = std.math.add(u64, part.offset, part.value.size()) catch return "a part is outside";
