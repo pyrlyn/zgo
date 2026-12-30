@@ -21,6 +21,7 @@ extern fn zgo_test_Rune(*Text, i64) i64;
 extern fn zgo_test_Extremes(*Text, i64, i64, i64) i64;
 extern fn zgo_test_Equal(*Text, i64, i64) i64;
 extern fn zgo_test_End(*Text, i64, i64, i64) i64;
+extern fn zgo_test_Large(*Text, i64, i64) i64;
 
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
@@ -47,6 +48,7 @@ pub fn main(init: std.process.Init) !void {
     try each("Extremes", zgo_test_Extremes, 8, 8, 4);
     for (0..7) |n| for (0..8) |i| try show("Equal", zgo_test_Equal, .{ @as(i64, @intCast(n)), @as(i64, @intCast(i)) });
     try each("End", zgo_test_End, 8, 9, 9);
+    for (0..6) |n| for (0..8) |i| try show("Large", zgo_test_Large, .{ @as(i64, @intCast(n)), @as(i64, @intCast(i)) });
 }
 
 fn each(name: []const u8, function: *const Function, a: i64, b: i64, c: i64) !void {

@@ -614,3 +614,138 @@ func End(out *Text, n, i, j int64) int64 {
 	}
 	return out.set(number(nil, int64(at-start)))
 }
+
+type table struct {
+	name  string
+	cells [6000]int32
+	last  *int64
+}
+
+type grid [5][5]int64
+
+//go:noinline
+func filled(seed int32) (t table) {
+	t.name = "table"
+	for i := range t.cells {
+		t.cells[i] = seed + int32(i)
+	}
+	return t
+}
+
+// The large values are in memory, and the other results in registers.
+//
+//go:noinline
+func exchange(a table, n int64, b grid, c table) (table, int64, table, string, grid) {
+	n += int64(a.cells[n])
+	a.cells[0] = -1
+	b[1][n%5] = 7
+	return c, n, a, b2s(c.last == nil), b
+}
+
+func b2s(x bool) string {
+	if x {
+		return "yes"
+	}
+	return "no"
+}
+
+func sumTable(t table) (sum int64) {
+	for _, x := range t.cells {
+		sum = sum*3 + int64(x)
+	}
+	return sum + int64(len(t.name))
+}
+
+func sumGrid(g grid) (sum int64) {
+	for _, row := range g {
+		for _, x := range row {
+			sum = sum*3 + x
+		}
+	}
+	return sum
+}
+
+// Large passes, returns, swaps and compares values with many parts.
+func Large(out *Text, n, i int64) int64 {
+	var text []byte
+	switch n {
+	case 0:
+		a, b := filled(int32(i)), filled(1)
+		last := i
+		a.last = &last
+		var g grid
+		for k := range i {
+			g[k%5][k%3] = k
+		}
+		c, m, d, s, h := exchange(a, i, g, b)
+		text = append(text, s...)
+		for _, x := range []int64{sumTable(a), sumTable(b), sumTable(c), sumTable(d), sumGrid(g), sumGrid(h), m, *d.last} {
+			text = number(text, x)
+		}
+		text = boolean(text, a == d)
+		text = boolean(text, b == c)
+		text = boolean(text, g == h)
+	case 1: // The values change places, and one is still in use behind the loop.
+		var x, y, z grid
+		for k := range 25 {
+			x[k/5][k%5], y[k/5][k%5], z[k/5][k%5] = int64(k), int64(k*k), int64(-k)
+		}
+		before := x
+		for k := range i {
+			before = x
+			x, y, z = y, z, x
+			x[k%5][0]++
+		}
+		for _, g := range []grid{before, x, y, z} {
+			text = number(text, sumGrid(g))
+		}
+	case 2:
+		var rows [7]grid
+		p := &rows[i%7]
+		p[1] = [5]int64{1, 2, 3, 4, 5}
+		row := p[1]
+		p[1][2] = i
+		whole := rows
+		p[2] = row
+		rows[(i+1)%7] = *p
+		text = number(text, row[2])
+		for k := range rows {
+			text = number(text, sumGrid(rows[k]))
+			text = number(text, sumGrid(whole[k]))
+			text = boolean(text, rows[k] == whole[k])
+		}
+	case 3:
+		s := []table{filled(3)}
+		s = append(s, s[0], filled(int32(i)))
+		s[0].cells[i] = 100
+		x := s[1]
+		s[1] = s[0]
+		clear(s[2:])
+		text = number(text, sumTable(x))
+		for _, t := range s {
+			text = number(text, sumTable(t))
+		}
+		text = boolean(text, s[2] == table{})
+	case 4: // So many elements, but without a size.
+		var a, b [1 << 40]struct{}
+		c := a
+		a[i] = struct{}{}
+		text = boolean(text, a == b)
+		text = number(text, int64(len(c)))
+	case 5:
+		var last grid
+		var g grid
+		for k := range i + 1 {
+			if k%2 == 0 {
+				last = g
+				g = grid{0: {k, 1}, 4: {4: k}}
+			} else if k%3 == 0 {
+				g, last = last, g
+			}
+			g[2][2] += k
+		}
+		text = number(text, sumGrid(g))
+		text = number(text, sumGrid(last))
+	}
+	return out.set(text)
+}

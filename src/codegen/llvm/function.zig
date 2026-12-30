@@ -22,15 +22,26 @@ pub fn generate(module: llvm.Module, gpa: Allocator, m: *const mir.Module, probl
         .m = m,
         .problem = problem,
         .aggregates = try gpa.alloc(*llvm.Type, m.aggregates.items.len),
+        .sizes = &.{},
         .functions = &.{},
     };
     defer gpa.free(g.aggregates);
+    g.sizes = try gpa.alloc(u64, m.aggregates.items.len);
+    defer gpa.free(g.sizes);
     // An aggregate comes after the types of its parts.
-    for (m.aggregates.items, g.aggregates) |info, *t| {
+    for (m.aggregates.items, g.aggregates, g.sizes) |info, *t, *size| {
         _ = scratch.reset(.retain_capacity);
         t.* = switch (info.aggregate) {
             .@"struct" => |parts| g.context.structType(try g.typesOf(scratch.allocator(), parts)),
             .array => |array| llvm.arrayType(g.typeOf(array.elem), array.len),
+        };
+        size.* = switch (info.aggregate) {
+            .@"struct" => |parts| sum: {
+                var sum: u64 = 0;
+                for (parts) |part| sum +|= g.scalars(part);
+                break :sum sum;
+            },
+            .array => |array| array.len *| g.scalars(array.elem),
         };
     }
     g.functions = try gpa.alloc(*llvm.Value, m.functions.items.len);
@@ -72,6 +83,8 @@ const Generator = struct {
     problem: *mir.Problem,
     /// By the number of the type from `mir.Type.first` on.
     aggregates: []*llvm.Type,
+    /// How many scalars each aggregate has.
+    sizes: []u64,
     /// By `mir.FunctionIndex`.
     functions: []*llvm.Value,
 
@@ -88,6 +101,23 @@ const Generator = struct {
             .ptr, .ref => g.context.pointerType(),
             _ => g.aggregates[@backingInt(t) - mir.Type.first],
         };
+    }
+
+    /// Not 0 for an empty aggregate, since LLVM looks at each of them.
+    fn scalars(g: *const Generator, t: mir.Type) u64 {
+        return if (@backingInt(t) < mir.Type.first) 1 else @max(1, g.sizes[@backingInt(t) - mir.Type.first]);
+    }
+
+    /// Whether a value is the address of memory with it, which does not change
+    /// as long as something uses the value. LLVM splits its own aggregates into
+    /// scalars, which gets slow for many of them, and then crashes.
+    fn isLarge(g: *const Generator, t: mir.Type) bool {
+        return g.scalars(t) > 16;
+    }
+
+    /// How functions pass and keep a value.
+    fn valueType(g: *const Generator, t: mir.Type) *llvm.Type {
+        return if (g.isLarge(t)) g.context.pointerType() else g.typeOf(t);
     }
 
     fn typesOf(g: *const Generator, arena: Allocator, types: []const mir.Type) Allocator.Error![]const *llvm.Type {
@@ -107,8 +137,9 @@ const Generator = struct {
 
     fn declare(g: *Generator, arena: Allocator, f: *const mir.Function) Error!*llvm.Value {
         const signature = f.signature;
-        const params = try arena.alloc(*llvm.Type, signature.params.len);
-        for (signature.params, params) |p, *t| t.* = g.typeOf(p.type);
+        var params: std.ArrayList(*llvm.Type) = .empty;
+        for (signature.results) |r| if (g.isLarge(r.type)) try params.append(arena, g.context.pointerType());
+        for (signature.params) |p| try params.append(arena, g.valueType(p.type));
         if (signature.c_abi) {
             // LLVM leaves the rest of C's convention to the frontend.
             if (signature.results.len > 2) return g.unsupported(f, "a C function with {d} results", .{signature.results.len});
@@ -118,7 +149,7 @@ const Generator = struct {
             };
         }
         const name = try arena.dupeSentinel(u8, f.name, 0);
-        const function = g.module.addFunction(name, llvm.functionType(try g.resultType(arena, f), params));
+        const function = g.module.addFunction(name, llvm.functionType(try g.resultType(arena, f), params.items));
         if (!signature.c_abi) {
             llvm.setConvention(function, .fast);
             llvm.hide(function);
@@ -136,13 +167,16 @@ const Generator = struct {
         return function;
     }
 
+    /// Large results are not in it. The function writes them to memory of the
+    /// caller, whose addresses are its first parameters.
     fn resultType(g: *const Generator, arena: Allocator, f: *const mir.Function) Allocator.Error!*llvm.Type {
-        const results = f.signature.results;
-        if (results.len == 0) return g.context.voidType();
-        if (results.len == 1) return g.typeOf(results[0].type);
-        const types = try arena.alloc(*llvm.Type, results.len);
-        for (results, types) |r, *t| t.* = g.typeOf(r.type);
-        return g.context.structType(types);
+        var types: std.ArrayList(*llvm.Type) = .empty;
+        for (f.signature.results) |r| if (!g.isLarge(r.type)) try types.append(arena, g.typeOf(r.type));
+        return switch (types.items.len) {
+            0 => g.context.voidType(),
+            1 => types.items[0],
+            else => g.context.structType(types.items),
+        };
     }
 
     fn define(g: *Generator, arena: Allocator, f: *const mir.Function, function: *llvm.Value) Error!void {
@@ -160,19 +194,41 @@ const Generator = struct {
         };
         defer body.b.deinit();
 
+        var results: usize = 0;
+        for (f.signature.results) |r| results += @intFromBool(g.isLarge(r.type));
         // In this order, a value is defined before its uses in other blocks.
         const graph: Graph = try .init(arena, try f.successors(arena));
         for (graph.order) |i| {
             body.blocks[i] = body.b.startBlock(function, "");
             for (f.blocks.items[i].params, 0..) |param, p| {
-                body.values[@backingInt(param)] = if (i == 0) llvm.param(function, p) else body.b.phi(g.typeOf(f.typeOf(param).type));
+                const t = f.typeOf(param).type;
+                if (i == 0) {
+                    body.values[@backingInt(param)] = llvm.param(function, results + p);
+                } else if (!g.isLarge(t)) {
+                    body.values[@backingInt(param)] = body.b.phi(g.typeOf(t));
+                }
             }
         }
         // In the entry block, so that a loop does not make room again.
-        for (graph.order) |i| for (f.blocks.items[i].instructions.items) |in| if (in.op == .stack) {
-            body.b.moveTo(body.blocks[0]);
-            body.values[@backingInt(in.results[0])] = body.b.alloca(g.typeOf(in.op.stack.type), "");
-        };
+        body.b.moveTo(body.blocks[0]);
+        for (graph.order) |i| {
+            const block = f.blocks.items[i];
+            if (i != 0) {
+                var large: usize = 0;
+                for (block.params) |param| {
+                    body.makeRoom(param);
+                    large += @intFromBool(body.isLarge(param));
+                }
+                if (large > 1) for (block.params) |param| if (body.isLarge(param)) {
+                    try body.temporaries.put(arena, param, body.b.alloca(body.typeOf(param), ""));
+                };
+            }
+            for (block.instructions.items) |in| switch (in.op) {
+                .stack => |o| body.values[@backingInt(in.results[0])] = body.b.alloca(g.typeOf(o.type), ""),
+                .load, .zero, .make, .insert, .call => for (in.results) |r| body.makeRoom(r),
+                else => {},
+            };
+        }
         for (graph.order) |i| {
             body.b.moveTo(body.blocks[i]);
             for (f.blocks.items[i].instructions.items) |*in| {
@@ -191,6 +247,8 @@ const Body = struct {
     b: llvm.Builder,
     values: []*llvm.Value,
     blocks: []*llvm.BasicBlock,
+    /// More memory for the large parameters of blocks that have several.
+    temporaries: std.AutoHashMapUnmanaged(mir.Value, *llvm.Value) = .empty,
 
     fn value(body: *const Body, v: mir.Value) *llvm.Value {
         return body.values[@backingInt(v)];
@@ -206,23 +264,84 @@ const Body = struct {
         return body.g.typeOf(body.f.typeOf(v).type);
     }
 
+    fn isLarge(body: *const Body, v: mir.Value) bool {
+        return body.g.isLarge(body.f.typeOf(v).type);
+    }
+
+    /// Makes the memory of a value if it is large. When a loop defines the value
+    /// again, only parameters of blocks can still have the old one, and those
+    /// have their own memory.
+    fn makeRoom(body: *Body, v: mir.Value) void {
+        if (body.isLarge(v)) body.values[@backingInt(v)] = body.b.alloca(body.typeOf(v), "");
+    }
+
+    /// Writes a value to memory.
+    fn store(body: *Body, v: mir.Value, address: *llvm.Value) void {
+        if (!body.isLarge(v)) return body.b.store(body.value(v), address);
+        const layout = body.g.module.layoutOf(body.typeOf(v));
+        body.b.copy(address, body.value(v), layout, llvm.constInt(body.g.context.intType(64), layout.size));
+    }
+
+    /// Reads a value from memory that does not change as long as it is used.
+    fn read(body: *Body, v: mir.Value, address: *llvm.Value) *llvm.Value {
+        return if (body.isLarge(v)) address else body.b.load(body.typeOf(v), address, "");
+    }
+
+    fn partAddress(body: *Body, aggregate: mir.Value, index: u32) *llvm.Value {
+        return body.b.partAddress(body.g.context.intType(32), body.typeOf(aggregate), body.value(aggregate), index);
+    }
+
+    /// `v` is part `index` of the aggregate.
+    fn extract(body: *Body, v: mir.Value, aggregate: mir.Value, index: u32) *llvm.Value {
+        if (!body.isLarge(aggregate)) return body.b.extract(body.value(aggregate), index);
+        return body.read(v, body.partAddress(aggregate, index));
+    }
+
+    fn clear(body: *Body, address: *llvm.Value, address_type: *llvm.Type, bytes: *llvm.Value) void {
+        const g = body.g;
+        const set = g.module.intrinsic("llvm.memset", &.{ address_type, g.context.intType(64) });
+        _ = body.b.call(set, &.{ address, llvm.constInt(g.context.intType(8), 0), bytes, llvm.constInt(g.context.intType(1), 0) });
+    }
+
+    /// An operation whose result has memory.
+    fn largeInstruction(body: *Body, in: *const mir.Instruction) void {
+        const result = in.results[0];
+        const memory = body.value(result);
+        const layout = body.g.module.layoutOf(body.typeOf(result));
+        const size = llvm.constInt(body.g.context.intType(64), layout.size);
+        switch (in.op) {
+            .zero => body.clear(memory, body.g.context.pointerType(), size),
+            .load => |o| body.b.copy(memory, body.value(o.address), layout, size),
+            .make => |o| for (o.parts, 0..) |part, i| body.store(part, body.partAddress(result, @intCast(i))),
+            .insert => |o| {
+                body.store(o.aggregate, memory);
+                body.store(o.part, body.partAddress(result, o.index));
+            },
+            else => unreachable,
+        }
+    }
+
     fn instruction(body: *Body, in: *const mir.Instruction) Error!void {
         const b = body.b;
         switch (in.op) {
             .unpack => |o| {
-                for (in.results, 0..) |r, i| body.values[@backingInt(r)] = b.extract(body.value(o.aggregate), @intCast(i));
+                for (in.results, 0..) |r, i| body.values[@backingInt(r)] = body.extract(r, o.aggregate, @intCast(i));
                 return;
             },
             .call => |o| {
-                const result = b.call(body.g.functions[@backingInt(o.function)], try body.valuesOf(o.args));
-                if (in.results.len == 1) body.values[@backingInt(in.results[0])] = result;
-                if (in.results.len > 1) for (in.results, 0..) |r, i| {
-                    body.values[@backingInt(r)] = b.extract(result, @intCast(i));
-                };
+                var args: std.ArrayList(*llvm.Value) = .empty;
+                var small: std.ArrayList(mir.Value) = .empty;
+                for (in.results) |r| if (body.isLarge(r)) try args.append(body.arena, body.value(r)) else try small.append(body.arena, r);
+                try args.appendSlice(body.arena, try body.valuesOf(o.args));
+                const result = b.call(body.g.functions[@backingInt(o.function)], args.items);
+                for (small.items, 0..) |r, i| {
+                    body.values[@backingInt(r)] = if (small.items.len == 1) result else b.extract(result, @intCast(i));
+                }
                 return;
             },
+            .zero, .load, .make, .insert => if (body.isLarge(in.results[0])) return body.largeInstruction(in),
             // Nothing counts references yet, so there is nothing to release.
-            inline .store, .ref_store => |o| return b.store(body.value(o.value), body.value(o.address)),
+            inline .store, .ref_store => |o| return body.store(o.value, body.value(o.address)),
             // Already in the entry block.
             .stack => return,
             // The two pieces of memory can overlap.
@@ -231,12 +350,7 @@ const Body = struct {
                 _ = b.call(move, &.{ body.value(o.to), body.value(o.from), body.value(o.bytes), llvm.constInt(body.g.context.intType(1), 0) });
                 return;
             },
-            .clear => |o| {
-                const set = body.g.module.intrinsic("llvm.memset", &.{ body.typeOf(o.address), body.typeOf(o.bytes) });
-                const zero = llvm.constInt(body.g.context.intType(8), 0);
-                _ = b.call(set, &.{ body.value(o.address), zero, body.value(o.bytes), llvm.constInt(body.g.context.intType(1), 0) });
-                return;
-            },
+            .clear => |o| return body.clear(body.value(o.address), body.typeOf(o.address), body.value(o.bytes)),
             else => {},
         }
         const t = body.typeOf(in.results[0]);
@@ -315,7 +429,7 @@ const Body = struct {
 
             .select => |o| b.select(body.value(o.condition), body.value(o.then), body.value(o.@"else")),
             .make => |o| b.make(t, try body.valuesOf(o.parts)),
-            .extract => |o| b.extract(body.value(o.aggregate), o.index),
+            .extract => |o| body.extract(in.results[0], o.aggregate, o.index),
             .insert => |o| b.insert(body.value(o.aggregate), body.value(o.part), o.index),
 
             .alloc => |o| b.call(body.g.alloc(), &.{
@@ -328,6 +442,19 @@ const Body = struct {
         };
     }
 
+    /// Copies large values to the parameters of a block.
+    fn passLarge(body: *Body, params: []const mir.Value, args: []const mir.Value) void {
+        // An argument can be in the memory of another parameter.
+        for (params, args) |param, arg| if (body.temporaries.get(param)) |temporary| body.store(arg, temporary);
+        for (params, args) |param, arg| {
+            if (!body.isLarge(param)) continue;
+            if (body.temporaries.get(param)) |temporary| {
+                const layout = body.g.module.layoutOf(body.typeOf(param));
+                body.b.copy(body.value(param), temporary, layout, llvm.constInt(body.g.context.intType(64), layout.size));
+            } else body.store(arg, body.value(param));
+        }
+    }
+
     fn terminator(body: *Body, in: *const mir.Instruction) Error!void {
         const b = body.b;
         var edges: std.ArrayList(mir.Edge) = .empty;
@@ -335,12 +462,25 @@ const Body = struct {
         const targets = try body.arena.alloc(*llvm.BasicBlock, edges.items.len);
         // Two edges to one block have the same arguments. A phi has a value for
         // each of them.
+        const from = b.currentBlock();
         for (edges.items, targets) |edge, *target| {
+            const params = body.f.blocks.items[@backingInt(edge.block)].params;
             target.* = body.blocks[@backingInt(edge.block)];
-            for (body.f.blocks.items[@backingInt(edge.block)].params, edge.args) |param, arg| {
-                llvm.addIncoming(body.value(param), body.value(arg), b.currentBlock());
+            var last = from;
+            for (params) |param| if (body.isLarge(param)) {
+                // In a block that only this edge uses, as the old values of the
+                // parameters can still be in use behind the others.
+                last = b.startBlock(body.function, "");
+                body.passLarge(params, edge.args);
+                b.br(target.*);
+                target.* = last;
+                break;
+            };
+            for (params, edge.args) |param, arg| {
+                if (!body.isLarge(param)) llvm.addIncoming(body.value(param), body.value(arg), last);
             }
         }
+        b.moveTo(from);
         switch (in.op) {
             .br => b.br(targets[0]),
             .cond_br => |o| b.condBr(body.value(o.condition), targets[0], targets[1]),
@@ -349,10 +489,22 @@ const Body = struct {
                 for (o.cases, values) |case, *v| v.* = llvm.constInt(body.typeOf(o.value), @bitCast(case.value));
                 b.@"switch"(body.value(o.value), targets[o.cases.len], values, targets[0..o.cases.len]);
             },
-            .ret => |o| switch (o.values.len) {
-                0 => b.retVoid(),
-                1 => b.ret(body.value(o.values[0])),
-                else => b.ret(b.make(try body.g.resultType(body.arena, body.f), try body.valuesOf(o.values))),
+            .ret => |o| {
+                var small: std.ArrayList(*llvm.Value) = .empty;
+                var large: usize = 0;
+                for (o.values) |v| {
+                    if (!body.isLarge(v)) {
+                        try small.append(body.arena, body.value(v));
+                        continue;
+                    }
+                    body.store(v, llvm.param(body.function, large));
+                    large += 1;
+                }
+                switch (small.items.len) {
+                    0 => b.retVoid(),
+                    1 => b.ret(small.items[0]),
+                    else => b.ret(b.make(try body.g.resultType(body.arena, body.f), small.items)),
+                }
             },
             .@"unreachable" => b.@"unreachable"(),
             else => unreachable,

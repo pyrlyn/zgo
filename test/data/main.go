@@ -71,4 +71,9 @@ func main() {
 		}
 	}
 	each("End", cases.End, 8, 9, 9)
+	for n := range int64(6) {
+		for i := range int64(8) {
+			try("Large", func(out *cases.Text) int64 { return cases.Large(out, n, i) }, n, i)
+		}
+	}
 }
