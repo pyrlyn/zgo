@@ -140,6 +140,9 @@ func Load(cfg Config, patterns ...string) (*Program, []Diagnostic, error) {
 	if len(diags) == 0 { // the compiler checks directives after the types
 		diags = directiveErrors(pkgs, goenv.GOROOT)
 	}
+	if len(diags) == 0 {
+		diags = prepare(pkgs)
+	}
 	for i := range diags {
 		d := &diags[i]
 		d.Pos.Filename = shortPath(dir, d.Pos.Filename)

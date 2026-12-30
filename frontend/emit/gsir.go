@@ -146,6 +146,7 @@ const (
 	flagNoEscape = 1 << iota
 	flagUintptrEscapes
 	flagLoopBody
+	flagWrapper
 )
 
 type Function struct {

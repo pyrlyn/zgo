@@ -97,7 +97,7 @@ methods struct{embed T example.com/m.T; example.com/m.other example.com/m/other.
   Value = @(struct{embed T example.com/m.T; example.com/m.other example.com/m/other.T}).Value
   example.com/m.hidden = @(struct{embed T example.com/m.T; example.com/m.other example.com/m/other.T}).example.com/m.hidden
 
-func @(*example.com/m.Outer).Error(t0 *example.com/m.Outer "") (string) shared {
+func @(*example.com/m.Outer).Error(t0 *example.com/m.Outer "") (string) shared wrapper {
 b0:
   t1 = fieldaddr t0, #2 : *error
   t2 = load t1 : error
@@ -105,7 +105,7 @@ b0:
   return t3
 }
 
-func @(*example.com/m.Outer).Exported(t0 *example.com/m.Outer "") shared {  @other.go:6:11
+func @(*example.com/m.Outer).Exported(t0 *example.com/m.Outer "") shared wrapper {  @other.go:6:11
 b0:
   t1 = fieldaddr t0, #1 : **example.com/m/other.T
   t2 = load t1 : *example.com/m/other.T
@@ -113,14 +113,14 @@ b0:
   return
 }
 
-func @(*example.com/m.Outer).Pointer(t0 *example.com/m.Outer "t") (int) shared {  @methods.go:8:13
+func @(*example.com/m.Outer).Pointer(t0 *example.com/m.Outer "t") (int) shared wrapper {  @methods.go:8:13
 b0:
   t1 = fieldaddr t0, #0 : *example.com/m.T
   t2 = call @(*example.com/m.T).Pointer(t1) : int
   return t2
 }
 
-func @(*example.com/m.Outer).Value(t0 *example.com/m.Outer "t") (int) shared {  @methods.go:7:12
+func @(*example.com/m.Outer).Value(t0 *example.com/m.Outer "t") (int) shared wrapper {  @methods.go:7:12
 b0:
   t1 = fieldaddr t0, #0 : *example.com/m.T
   t2 = load t1 : example.com/m.T
@@ -128,7 +128,7 @@ b0:
   return t3
 }
 
-func @(*example.com/m.Outer).example.com/m/other.hidden(t0 *example.com/m.Outer "") shared {  @other.go:5:10
+func @(*example.com/m.Outer).example.com/m/other.hidden(t0 *example.com/m.Outer "") shared wrapper {  @other.go:5:10
 b0:
   t1 = fieldaddr t0, #1 : **example.com/m/other.T
   t2 = load t1 : *example.com/m/other.T
@@ -137,7 +137,7 @@ b0:
   return
 }
 
-func @(*example.com/m.Outer).hidden(t0 *example.com/m.Outer "t") shared {  @methods.go:9:12
+func @(*example.com/m.Outer).hidden(t0 *example.com/m.Outer "t") shared wrapper {  @methods.go:9:12
 b0:
   t1 = fieldaddr t0, #0 : *example.com/m.T
   t2 = load t1 : example.com/m.T
@@ -152,13 +152,13 @@ b0:
   return t2  @8:29
 }
 
-func @(*example.com/m.T).Pointer$thunk(t0 *example.com/m.T "t") (int) shared {  @methods.go:8:13
+func @(*example.com/m.T).Pointer$thunk(t0 *example.com/m.T "t") (int) shared wrapper {  @methods.go:8:13
 b0:
   t1 = call @(*example.com/m.T).Pointer(t0) : int
   return t1
 }
 
-func @(*example.com/m.T).Value(t0 *example.com/m.T "t") (int) shared {  @methods.go:7:12
+func @(*example.com/m.T).Value(t0 *example.com/m.T "t") (int) shared wrapper {  @methods.go:7:12
 b0:
   t1 = call builtin wrapnilchk(t0, "example.com/m.T", "Value") : *example.com/m.T
   t2 = load t1 : example.com/m.T
@@ -166,7 +166,7 @@ b0:
   return t3
 }
 
-func @(*example.com/m.T).hidden(t0 *example.com/m.T "t") shared {  @methods.go:9:12
+func @(*example.com/m.T).hidden(t0 *example.com/m.T "t") shared wrapper {  @methods.go:9:12
 b0:
   t1 = call builtin wrapnilchk(t0, "example.com/m.T", "hidden") : *example.com/m.T
   t2 = load t1 : example.com/m.T
@@ -174,7 +174,7 @@ b0:
   return
 }
 
-func @(example.com/m.Outer).Error(t0 example.com/m.Outer "") (string) shared {
+func @(example.com/m.Outer).Error(t0 example.com/m.Outer "") (string) shared wrapper {
 b0:
   t1 = local example.com/m.Outer "" : *example.com/m.Outer
   store t1, t0
@@ -184,7 +184,7 @@ b0:
   return t4
 }
 
-func @(example.com/m.Outer).Exported(t0 example.com/m.Outer "") shared {  @other.go:6:11
+func @(example.com/m.Outer).Exported(t0 example.com/m.Outer "") shared wrapper {  @other.go:6:11
 b0:
   t1 = local example.com/m.Outer "" : *example.com/m.Outer  @6:7
   store t1, t0
@@ -194,7 +194,7 @@ b0:
   return
 }
 
-func @(example.com/m.Outer).Value(t0 example.com/m.Outer "t") (int) shared {  @methods.go:7:12
+func @(example.com/m.Outer).Value(t0 example.com/m.Outer "t") (int) shared wrapper {  @methods.go:7:12
 b0:
   t1 = local example.com/m.Outer "t" : *example.com/m.Outer  @7:7
   store t1, t0
@@ -204,7 +204,7 @@ b0:
   return t4
 }
 
-func @(example.com/m.Outer).example.com/m/other.hidden(t0 example.com/m.Outer "") shared {  @other.go:5:10
+func @(example.com/m.Outer).example.com/m/other.hidden(t0 example.com/m.Outer "") shared wrapper {  @other.go:5:10
 b0:
   t1 = local example.com/m.Outer "" : *example.com/m.Outer  @5:7
   store t1, t0
@@ -215,7 +215,7 @@ b0:
   return
 }
 
-func @(example.com/m.Outer).hidden(t0 example.com/m.Outer "t") shared {  @methods.go:9:12
+func @(example.com/m.Outer).hidden(t0 example.com/m.Outer "t") shared wrapper {  @methods.go:9:12
 b0:
   t1 = local example.com/m.Outer "t" : *example.com/m.Outer  @9:7
   store t1, t0
@@ -234,13 +234,13 @@ b0:
   return t3  @7:29
 }
 
-func @(example.com/m.T).Value$bound() (int) free [t0 example.com/m.T "recv"] shared {  @methods.go:7:12
+func @(example.com/m.T).Value$bound() (int) free [t0 example.com/m.T "recv"] shared wrapper {  @methods.go:7:12
 b0:
   t1 = call @(example.com/m.T).Value(t0) : int
   return t1
 }
 
-func @(example.com/m.T).Value$thunk(t0 example.com/m.T "t") (int) shared {  @methods.go:7:12
+func @(example.com/m.T).Value$thunk(t0 example.com/m.T "t") (int) shared wrapper {  @methods.go:7:12
 b0:
   t1 = call @(example.com/m.T).Value(t0) : int
   return t1
@@ -251,13 +251,13 @@ b0:
   return
 }
 
-func @(example.com/m.hider).hidden$thunk(t0 example.com/m.hider "") shared {  @methods.go:22:23
+func @(example.com/m.hider).hidden$thunk(t0 example.com/m.hider "") shared wrapper {  @methods.go:22:23
 b0:
   call invoke t0.example.com/m.hidden()
   return
 }
 
-func @(struct{embed T *example.com/m.T}).Pointer(t0 struct{embed T *example.com/m.T} "t") (int) shared {  @methods.go:8:13
+func @(struct{embed T *example.com/m.T}).Pointer(t0 struct{embed T *example.com/m.T} "t") (int) shared wrapper {  @methods.go:8:13
 b0:
   t1 = local struct{embed T *example.com/m.T} "t" : *struct{embed T *example.com/m.T}  @8:7
   store t1, t0
@@ -267,7 +267,7 @@ b0:
   return t4
 }
 
-func @(struct{embed T *example.com/m.T}).Value(t0 struct{embed T *example.com/m.T} "t") (int) shared {  @methods.go:7:12
+func @(struct{embed T *example.com/m.T}).Value(t0 struct{embed T *example.com/m.T} "t") (int) shared wrapper {  @methods.go:7:12
 b0:
   t1 = local struct{embed T *example.com/m.T} "t" : *struct{embed T *example.com/m.T}  @7:7
   store t1, t0
@@ -278,7 +278,7 @@ b0:
   return t5
 }
 
-func @(struct{embed T *example.com/m.T}).example.com/m.hidden(t0 struct{embed T *example.com/m.T} "t") shared {  @methods.go:9:12
+func @(struct{embed T *example.com/m.T}).example.com/m.hidden(t0 struct{embed T *example.com/m.T} "t") shared wrapper {  @methods.go:9:12
 b0:
   t1 = local struct{embed T *example.com/m.T} "t" : *struct{embed T *example.com/m.T}  @9:7
   store t1, t0
@@ -289,7 +289,7 @@ b0:
   return
 }
 
-func @(struct{embed T example.com/m.T; example.com/m.other example.com/m/other.T}).Value(t0 struct{embed T example.com/m.T; example.com/m.other example.com/m/other.T} "t") (int) shared {  @methods.go:7:12
+func @(struct{embed T example.com/m.T; example.com/m.other example.com/m/other.T}).Value(t0 struct{embed T example.com/m.T; example.com/m.other example.com/m/other.T} "t") (int) shared wrapper {  @methods.go:7:12
 b0:
   t1 = local struct{embed T example.com/m.T; example.com/m.other example.com/m/other.T} "t" : *struct{embed T example.com/m.T; example.com/m.other example.com/m/other.T}  @7:7
   store t1, t0
@@ -299,7 +299,7 @@ b0:
   return t4
 }
 
-func @(struct{embed T example.com/m.T; example.com/m.other example.com/m/other.T}).example.com/m.hidden(t0 struct{embed T example.com/m.T; example.com/m.other example.com/m/other.T} "t") shared {  @methods.go:9:12
+func @(struct{embed T example.com/m.T; example.com/m.other example.com/m/other.T}).example.com/m.hidden(t0 struct{embed T example.com/m.T; example.com/m.other example.com/m/other.T} "t") shared wrapper {  @methods.go:9:12
 b0:
   t1 = local struct{embed T example.com/m.T; example.com/m.other example.com/m/other.T} "t" : *struct{embed T example.com/m.T; example.com/m.other example.com/m/other.T}  @9:7
   store t1, t0

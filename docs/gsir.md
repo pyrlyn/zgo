@@ -191,6 +191,7 @@ of free variables and per free variable its name and type, parent (function inde
 | 1 | `//go:noescape`: no argument escapes. Only with kinds 0 and 3 |
 | 2 | `//go:uintptrescapes` or `//go:uintptrkeepalive`: a `uintptr` argument made from a pointer keeps its object alive during the call |
 | 4 | the body of a range-over-func loop. `parent` is the function that contains the loop |
+| 8 | a wrapper, bound method or thunk, which only calls a method. `recover` looks through it. Only with kind 2 |
 
 - The function type of a method starts with the receiver. An operand has this type.
 - A symbol is unique in the program:
@@ -397,7 +398,7 @@ A callee is a byte and its content, then the count of arguments and the argument
 | 13 | `print(x, ...)` | writes to standard error in Go's format | |
 | 14 | `println(x, ...)` | | |
 | 15 | `real(x)` | | |
-| 16 | `recover()` | stops the panic if a deferred call called this function directly, otherwise nil. A loop body (flag 4) counts as its parent. `defer builtin recover()` stops nothing | |
+| 16 | `recover()` | stops the panic if a deferred call called this function directly, otherwise nil. A loop body (flag 4) counts as its parent, and a wrapper (flag 8) that is deferred as the function that it calls. `defer builtin recover()` stops nothing | |
 | 17 | `add(p, n)` | `unsafe.Add` | |
 | 18 | `slicefrom(p, n)` | `unsafe.Slice` | `n` negative or too large, nil `p` with `n` not 0 |
 | 19 | `slicedata(s)` | `unsafe.SliceData` | |
@@ -411,7 +412,7 @@ These never reach the file as builtins:
 - `new` is `ssa.Alloc`, and `make` is `ssa.MakeSlice`, `ssa.MakeMap` or `ssa.MakeChan`. With a constant capacity it is
   `new` of an array and `slice`.
 - `len` and `cap` of arrays and their addresses are constants.
-- `unsafe.Sizeof` and `unsafe.Alignof` are constants. In an instance `go/ssa` still calls them, and the encoder computes
+- `unsafe.Sizeof`, `unsafe.Alignof` and `unsafe.Offsetof` are constants. In an instance `go/ssa` still calls them, and the encoder computes
   the constant from the type of the argument with the target's `types.Sizes`. It leaves out the instructions that
   compute the argument, because Go does not evaluate it: `unsafe.Sizeof(*(*T)(nil))` does not trap.
 
@@ -427,15 +428,13 @@ These never reach the file as builtins:
 
 ## Rejected
 
-The encoder reports each of these as an error with its position. None can occur in a program that the modes above build,
-except the last one.
+The encoder reports each of these as an error with its position. None can occur in a program that the modes above build.
 
 | What | Reason |
 |---|---|
 | `ssa.MultiConvert`, `ssa.TypeAssert` on a type parameter, generic functions and types | they depend on type parameters, and instances have none |
 | `ssa.DebugRef` | only with `ssa.GlobalDebug`; positions and names do the same job |
 | the constant kind `Unknown` | only after a type error |
-| `unsafe.Offsetof` that is not a constant | it needs a field whose offset depends on a type parameter. `go/ssa` passes the field's value and forgets which field it was |
 
 ## Method sets
 
@@ -560,7 +559,7 @@ b2:
 The wrapper for the pointer is shared. A nil pointer in an interface has to panic with the names of type and method:
 
 ```
-func @(*ex.Square).Area(t0 *ex.Square "s") (float64) shared {  @ex.go:14:17
+func @(*ex.Square).Area(t0 *ex.Square "s") (float64) shared wrapper {  @ex.go:14:17
 b0:
   t1 = call builtin wrapnilchk(t0, "ex.Square", "Area") : *ex.Square
   t2 = load t1 : ex.Square
