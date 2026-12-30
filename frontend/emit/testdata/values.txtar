@@ -66,11 +66,19 @@ func Complex() float64 { return complexToFloat[float64]() }
 gsir 1 linux/amd64
 package example.com/m values
 
+type error = interface{Error() (string)}
+
+type example.com/m.Channels = struct{example.com/m.both chan (int); example.com/m.send chan<- (<-chan (int)); example.com/m.recv <-chan (func())}  @values.go:13:2
+
 type example.com/m.Float = float32  @values.go:7:2
 
 type example.com/m.Int8 = int8  @values.go:6:2
 
+type example.com/m.Interface = interface{M(int, ...string) (int, error); example.com/m.m()}  @values.go:18:2
+
 type example.com/m.Tagged = struct{A int "json:\"a\""; example.com/m.b *example.com/m.Tagged; example.com/m._ int}  @values.go:8:2
+
+type example.com/m.float = interface{}  @values.go:53:6
 
 func @example.com/m.Complex() (float64) {  @values.go:58:6
 b0:

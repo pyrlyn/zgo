@@ -22,7 +22,7 @@ test {
 /// Runs `zgo-front encode -text`, and checks that each file is right and has
 /// the text that the frontend printed. Returns the files, without those of
 /// the standard library.
-fn encode(arena: Allocator, dir: std.Io.Dir, package: []const u8, goos: []const u8, goarch: []const u8) ![]const []const u8 {
+pub fn encode(arena: Allocator, dir: std.Io.Dir, package: []const u8, goos: []const u8, goarch: []const u8) ![]const []const u8 {
     var environ = try testing.environ.createMap(arena);
     const settings = [_][2][]const u8{
         .{ "GOOS", goos },    .{ "GOARCH", goarch }, .{ "CGO_ENABLED", "0" },
@@ -65,7 +65,7 @@ fn encode(arena: Allocator, dir: std.Io.Dir, package: []const u8, goos: []const 
     return files.items;
 }
 
-fn read(arena: Allocator, bytes: []const u8, problem: *gsir.Problem) gsir.Error!gsir.File {
+pub fn read(arena: Allocator, bytes: []const u8, problem: *gsir.Problem) gsir.Error!gsir.File {
     const file = try gsir.decode(arena, bytes, problem);
     try gsir.verify(arena, testing.allocator, &file, problem);
     return file;

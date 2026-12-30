@@ -89,4 +89,6 @@ test "unknown commands and extra arguments are errors" {
 test {
     _ = llvm;
     _ = @import("gsir/test.zig");
+    _ = @import("lower/layout.zig");
+    _ = @import("codegen/llvm/descriptor_test.zig");
 }

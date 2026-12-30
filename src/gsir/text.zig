@@ -20,6 +20,21 @@ pub fn write(gpa: Allocator, file: *const gsir.File, w: *Writer) Error!void {
     try p.print();
 }
 
+/// The text of each type, which is different for different types. Files that
+/// use the same type have the same text for it.
+pub fn typeTexts(arena: Allocator, file: *const gsir.File) Allocator.Error![]const []const u8 {
+    var p: Printer = .{
+        .arena = arena,
+        .file = file,
+        .w = undefined, // only for whole files
+        .names = try arena.alloc(?[]const u8, file.types.len),
+    };
+    @memset(p.names, null);
+    const texts = try arena.alloc([]const u8, file.types.len);
+    for (texts, 0..) |*text, i| text.* = try p.typ(@fromBackingInt(@intCast(i)));
+    return texts;
+}
+
 const Printer = struct {
     arena: Allocator,
     file: *const gsir.File,

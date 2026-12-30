@@ -9,6 +9,7 @@ const std = @import("std");
 pub const decode = @import("decode.zig").decode;
 pub const verify = @import("verify.zig").verify;
 pub const writeText = @import("text.zig").write;
+pub const typeTexts = @import("text.zig").typeTexts;
 
 pub const version = 1;
 
