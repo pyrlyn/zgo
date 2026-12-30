@@ -228,8 +228,11 @@ func (e *encoder) members() {
 	for _, name := range names {
 		if obj, ok := e.pkg.Scope().Lookup(name).(*types.TypeName); ok && !obj.IsAlias() {
 			if t, ok := obj.Type().(*types.Named); ok && t.TypeParams().Len() == 0 {
-				e.methodSet(t)
-				e.methodSet(types.NewPointer(t))
+				// Other packages use the descriptors that this one makes.
+				for _, t := range []types.Type{t, types.NewPointer(t)} {
+					e.typ(t)
+					e.methodSet(t)
+				}
 			}
 		}
 	}
