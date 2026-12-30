@@ -4,6 +4,7 @@ const std = @import("std");
 const gsir = @import("../../gsir/gsir.zig");
 const mir = @import("../../mir/mir.zig");
 const Descriptors = @import("descriptor.zig").Descriptors;
+const Types = @import("../../lower/symbol.zig").Types;
 const function = @import("function.zig");
 const llvm = @import("llvm.zig");
 const Allocator = std.mem.Allocator;
@@ -13,13 +14,6 @@ pub const Options = struct {
     triple: ?[:0]const u8 = null,
     /// From 0 to 3.
     level: u2 = 0,
-};
-
-/// The types that a module of a package uses.
-pub const Types = struct {
-    file: *const gsir.File,
-    /// Those whose descriptors the functions need.
-    used: []const gsir.TypeIndex,
 };
 
 pub const Error = Allocator.Error || error{Failed};
@@ -60,10 +54,9 @@ fn generate(
     defer module.deinit();
     var descriptors: ?Descriptors = null;
     if (types) |t| {
-        // Nothing calls methods through a descriptor before T16, which makes
-        // the functions for it.
-        descriptors = try .init(arena, module, t.file, .{ .reflection = false, .methods = false }, bad_type);
-        for (t.used) |used| _ = try descriptors.?.get(used);
+        descriptors = try .init(arena, module, t.file, .{ .reflection = false }, bad_type);
+        for (t.descriptors) |used| _ = try descriptors.?.get(used);
+        for (t.itabs) |itab| try descriptors.?.addItab(itab);
     }
     try function.generate(module, gpa, m, bad_function);
     if (descriptors) |*d| try d.finish();

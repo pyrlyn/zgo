@@ -716,10 +716,10 @@ overlays that call into it (§11.3).
 
 - Empty interface: `{type descriptor, data}`; non-empty: `{itab, data}`.
 - **Itabs are generated at compile time** for every (concrete type,
-  interface) pair the whole-program analysis finds; a runtime fallback
-  builds missing itabs (e.g. assertions to interfaces of types created
-  only through reflection) from method tables in type descriptors and
-  caches them in a concurrent hash map.
+  interface) pair of a conversion in the program; for assertions and
+  conversions between interfaces, the runtime builds them from method
+  tables in type descriptors and caches them in a concurrent hash map.
+  Whole-program analysis (T59) can add pairs at compile time.
 - Pointer-shaped values are stored directly; other values are boxed in a
   heap object (stack-allocated when the interface does not escape).
 - Type switches compile to descriptor-pointer comparisons (and hashed
@@ -1126,7 +1126,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 - [x] [T13](#t13-arrays-structs-strings-and-slices) Arrays, structs, strings and slices ([#13](https://github.com/pyrlyn/zgo/issues/13)). Depends on: T11, T12
 - [x] [T14](#t14-program-entry-package-initialization-and-the-minimal-runtime) Program entry, package initialization and the minimal runtime ([#14](https://github.com/pyrlyn/zgo/issues/14)). Depends on: T11
 - [x] [T15](#t15-closures-function-values-and-method-values) Closures, function values and method values ([#15](https://github.com/pyrlyn/zgo/issues/15)). Depends on: T13, T14
-- [ ] [T16](#t16-interfaces-type-assertions-and-dynamic-dispatch) Interfaces, type assertions and dynamic dispatch ([#16](https://github.com/pyrlyn/zgo/issues/16)). Depends on: T10, T15
+- [x] [T16](#t16-interfaces-type-assertions-and-dynamic-dispatch) Interfaces, type assertions and dynamic dispatch ([#16](https://github.com/pyrlyn/zgo/issues/16)). Depends on: T10, T15
 - [ ] [T17](#t17-defer-on-normal-return) Defer on normal return ([#17](https://github.com/pyrlyn/zgo/issues/17)). Depends on: T15
 - [ ] [T18](#t18-debug-information-and-symbolized-stack-traces) Debug information and symbolized stack traces ([#18](https://github.com/pyrlyn/zgo/issues/18)). Depends on: T11, T14
 

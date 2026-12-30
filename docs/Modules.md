@@ -104,12 +104,14 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 
 ## Layouts and type descriptors
 
-- **Path:** [src/lower/layout.zig](../src/lower/layout.zig),
+- **Path:** [src/lower/layout.zig](../src/lower/layout.zig), [src/lower/symbol.zig](../src/lower/symbol.zig),
   [src/codegen/llvm/descriptor.zig](../src/codegen/llvm/descriptor.zig)
-- **Purpose:** size, alignment, offsets and references of Go types as stock Go has them, and the descriptors that the
+- **Purpose:** size, alignment, offsets and references of Go types as stock Go has them, and the descriptors and itabs that the
   runtime reads. [[arc]] specifies both.
 - **Entry points:** `Layouts.init` computes those of a verified GSIR file; `of` and `pointers` return them.
-  `Descriptors.get` returns the address of a descriptor in an LLVM module, and `finish` writes the contents.
+  `Symbols` has the names of descriptors and itabs, and says which module writes them.
+  `Descriptors.get` returns the address of a descriptor in an LLVM module, `addItab` writes an itab, and `finish` the
+  contents of the descriptors.
 - **Depends on:** the GSIR reader, the LLVM binding and `runtime/abi.zig`.
 - **Tests:** in `layout.zig`, and `descriptor_test.zig` with the programs in [test/layout](../test/layout), which compares
   1,200 generated types with stock Go for four targets.
@@ -123,12 +125,12 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 - **Purpose:** the functions and variables of a package, from GSIR to [[mir|MIR]] and from there to LLVM IR. [[abi]] specifies how
   they call each other.
 - **Entry points:** `lower(arena, gpa, file, problem)` returns the MIR module of a verified GSIR file, the types whose
-  descriptors it needs, and whether `path.init` has something to do. For that function it calls `static.evaluate`, which
+  descriptors and itabs it needs, and whether `path.init` has something to do. For that function it calls `static.evaluate`, which
   moves the values of package-level variables to [[mir#Static data|static data]].
   `generate(module, gpa, mir_module, problem)` adds the functions and data of a verified MIR module to an LLVM module.
   `object.make` does all that LLVM has to do for a MIR module, and returns the bytes of the object file.
-- **Behaviour worth knowing:** both support numbers, control flow, direct calls, memory, package-level variables, `print`, arrays, structs, strings, slices
-  closures, function values and type assertions to types without methods so far. Anything else is `error.Unsupported`, and `problem` names it, in lowering with the
+- **Behaviour worth knowing:** both support numbers, control flow, direct calls, memory, package-level variables, `print`, arrays, structs, strings, slices,
+  closures, function values and interfaces so far. Anything else is `error.Unsupported`, and `problem` names it, in lowering with the
   position in the source. Nothing counts references yet.
 - **Depends on:** the GSIR reader, type layouts, MIR and the LLVM binding.
 - **Tests:** in `lower.zig`, and `function_test.zig`, which compiles the packages of three programs, runs them with and
@@ -143,7 +145,7 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 - **Purpose:** the part of a compiled program that is not Go. It has no scheduler yet, and never frees memory.
 - **Files:** `entry.zig` is the root of the static library `libzgort.a`, with the function `main` and the arguments of the
   program. `runtime.zig` has everything else, and is the root of the tests. `abi.zig` declares what the compiler and the runtime share, and is also a module
-  of the compiler. `compare.zig` has the comparisons and hashes to which type descriptors refer, `arithmetic.zig` the
+  of the compiler. `compare.zig` has the comparisons and hashes to which type descriptors refer, `interface.zig` finds and keeps itabs, `arithmetic.zig` has the
   division of complex numbers, `memory.zig` new objects, `slice.zig` and `string.zig` what Go does with slices and
   strings, `print.zig` the builtins `print` and `println`, and `panic.zig` the end of a program after a panic.
 - **Depends on:** the Zig standard library, and libc for the start of the program.

@@ -7,6 +7,7 @@ const static = @import("../mir/static.zig");
 const abi = @import("abi");
 const Graph = @import("../graph.zig").Graph;
 const layout = @import("layout.zig");
+const symbols = @import("symbol.zig");
 const Closures = @import("closure.zig").Closures;
 const Allocator = std.mem.Allocator;
 const Code = gsir.Op.Code;
@@ -18,10 +19,7 @@ pub const Error = gsir.Error || error{Unsupported};
 
 pub const Result = struct {
     module: mir.Module,
-    /// The file, with the types that lowering has added.
-    file: *const gsir.File,
-    /// The types whose descriptors the module needs.
-    descriptors: []const TypeIndex,
+    types: symbols.Types,
     /// Whether the function `init` of the package has something to do. The
     /// other variables are in static data with their values.
     has_init: bool,
@@ -38,7 +36,7 @@ pub fn lower(arena: Allocator, gpa: Allocator, verified: *const gsir.File, probl
         .closures = closures.types,
         .module = .{ .arena = arena },
         .layouts = try .init(arena, file, problem),
-        .texts = try gsir.typeTexts(arena, file),
+        .symbols = try .init(arena, file),
         .types = try arena.alloc(?mir.Type, file.types.len),
         .functions = try arena.alloc(?mir.FunctionIndex, file.functions.len),
         .problem = problem,
@@ -52,6 +50,8 @@ pub fn lower(arena: Allocator, gpa: Allocator, verified: *const gsir.File, probl
         const of = l.layouts.of(file.typ(g.type).pointer);
         try l.module.data.append(arena, .{ .name = try l.variable(g), .size = of.size, .alignment = of.alignment });
     }
+
+    try l.wordFunctions();
 
     const init_name = try std.fmt.allocPrint(arena, "{s}.init", .{file.string(file.packages[0].path)});
     var has_init = false;
@@ -72,9 +72,9 @@ pub fn lower(arena: Allocator, gpa: Allocator, verified: *const gsir.File, probl
         if (std.mem.eql(u8, file.string(f.symbol), init_name)) {
             // It runs once, before everything else in the package.
             var objects: static.Layouts = .empty;
-            for (l.descriptors.keys()) |t| {
-                const of = l.layouts.of(t);
-                try objects.put(scratch.allocator(), try layout.descriptorSymbol(scratch.allocator(), l.texts[@backingInt(t)]), .{ .size = of.size, .alignment = of.alignment });
+            for (l.descriptors.keys()) |d| {
+                const of = l.layouts.of(d.type);
+                try objects.put(scratch.allocator(), try l.symbols.descriptor(scratch.allocator(), d), .{ .size = of.size, .alignment = of.alignment });
             }
             try static.evaluate(gpa, &l.module, body.b.function, &objects);
             const blocks = &l.module.functionAt(body.b.function).blocks;
@@ -83,7 +83,11 @@ pub fn lower(arena: Allocator, gpa: Allocator, verified: *const gsir.File, probl
             if (!has_init) blocks.* = .empty;
         }
     }
-    return .{ .module = l.module, .file = file, .descriptors = l.descriptors.keys(), .has_init = has_init };
+    return .{
+        .module = l.module,
+        .types = .{ .file = file, .descriptors = l.descriptors.keys(), .itabs = l.itabs.keys() },
+        .has_init = has_init,
+    };
 }
 
 /// Whether there is code for an instruction, for some types at least.
@@ -94,7 +98,7 @@ fn isSupported(code: Code) bool {
         .local, .load, .store, .slicetoarray, .slice, .fieldaddr, .field, .indexaddr, .index => true,
         .new, .makeclosure, .makeslice, .range, .next, .typeassert, .typeassertok => true,
         .extract, .call, .jump, .@"if", .@"return", .panicrange => true,
-        .changeinterface, .makeinterface => false,
+        .changeinterface, .makeinterface => true,
         .makemap, .makechan => false,
         .lookup, .lookupok, .mapupdate => false,
         .recv, .recvok, .send, .select, .trysel => false,
@@ -112,6 +116,7 @@ const Runtime = enum {
     zgo_panic_range,
     zgo_panic_bounds,
     zgo_panic_assertion,
+    zgo_itab,
     zgo_make_slice,
     zgo_grow,
     zgo_copy,
@@ -144,6 +149,7 @@ const Runtime = enum {
             .zgo_panic_text => panic(&.{ address, size }),
             .zgo_panic_range => panic(&.{.{ .type = .i64 }}),
             .zgo_panic_assertion => panic(&.{ descriptor, descriptor, descriptor }),
+            .zgo_itab => known(&.{ descriptor, descriptor }, &.{descriptor}),
             .zgo_make_slice => known(&.{ descriptor, size, size }, &.{object}),
             .zgo_grow => known(&.{ descriptor, address, size, size, size }, &.{ object, size }),
             .zgo_copy => known(&.{ descriptor, address, address, size }, &.{}),
@@ -178,18 +184,19 @@ const Lowering = struct {
     file: *const gsir.File,
     module: mir.Module,
     layouts: layout.Layouts,
-    /// The following are for each type. Null for those without values in MIR.
-    texts: []const []const u8,
+    symbols: symbols.Symbols,
+    /// For each type. Null for those without values in MIR.
     types: []?mir.Type,
-    descriptors: std.AutoArrayHashMapUnmanaged(TypeIndex, void) = .empty,
+    descriptors: std.AutoArrayHashMapUnmanaged(symbols.Descriptor, void) = .empty,
+    itabs: std.AutoArrayHashMapUnmanaged(symbols.Itab, void) = .empty,
     /// The types of closure objects, by the number of the function.
     closures: []const TypeIndex,
     /// By the number in the file. Null for those that nothing has used yet.
     functions: []?mir.FunctionIndex,
     /// The same by name. A program can have two names for one function.
     names: std.StringHashMapUnmanaged(mir.FunctionIndex) = .empty,
-    /// The data that `functionValue` has made.
-    function_values: std.StringHashMapUnmanaged(void) = .empty,
+    /// The shared data of the module.
+    shared: std.StringHashMapUnmanaged(void) = .empty,
     problem: *gsir.Problem,
     /// How many places make objects.
     sites: u32 = 0,
@@ -207,7 +214,7 @@ const Lowering = struct {
 
     /// The type of a value in MIR.
     fn typeOf(l: *Lowering, t: TypeIndex) Error!mir.Type {
-        return l.types[@backingInt(t)] orelse l.unsupported("a value of type {s}", .{l.texts[@backingInt(t)]});
+        return l.types[@backingInt(t)] orelse l.unsupported("a value of type {s}", .{l.symbols.text(t)});
     }
 
     /// The types of which `t` consists have theirs already.
@@ -312,7 +319,7 @@ const Lowering = struct {
         const f = try l.function(i);
         // No other name in a program ends like that.
         const name = try std.fmt.allocPrint(arena, "{s}$value", .{l.module.functionAt(f).name});
-        if ((try l.function_values.getOrPut(arena, name)).found_existing) return name;
+        if ((try l.shared.getOrPut(arena, name)).found_existing) return name;
         const signature = try l.closureSignature(l.file.typ(l.file.functions[i].type).func);
         const code = try l.module.addFunction(try std.fmt.allocPrint(arena, "{s}$code", .{l.module.functionAt(f).name}), signature);
         l.module.functionAt(code).shared = true;
@@ -327,6 +334,89 @@ const Lowering = struct {
             .alignment = abi.word,
             .parts = try arena.dupe(mir.Data.Part, &.{.{ .offset = 0, .value = .{ .function = code } }}),
         });
+        return name;
+    }
+
+    /// Makes the functions that interfaces call for the methods whose receiver
+    /// is not the word that an interface has.
+    fn wordFunctions(l: *Lowering) Error!void {
+        const arena = l.module.arena;
+        for (l.file.method_sets) |set| {
+            if (l.layouts.isReference(set.type)) continue;
+            for (set.methods) |method| {
+                const f = &l.file.functions[@backingInt(method.function)];
+                l.pos = f.pos;
+                const callee = try l.function(@backingInt(method.function));
+                const name = l.module.functionAt(callee).name;
+                var func = l.file.typ(f.type).func;
+                func.params = func.params[1..];
+                const signature = try l.closureSignature(func);
+                const code = try l.module.addFunction(try std.fmt.allocPrint(arena, "{s}$word", .{name}), signature);
+                l.module.functionAt(code).shared = true;
+                var body: Body = .{
+                    .l = l,
+                    .f = f,
+                    .number = @backingInt(method.function),
+                    .scratch = arena,
+                    .b = .{ .module = &l.module, .function = code },
+                };
+                const params = l.module.functionAt(code).blocks.items[@backingInt(try body.b.startBlock(signature.params))].params;
+                const args = try arena.dupe(Value, params);
+                args[0] = try body.fromWord(set.type, params[0]);
+                const results = try body.b.add(.{ .call = .{ .function = callee, .args = args } }, signature.results);
+                try body.end(.{ .ret = .{ .values = results } });
+            }
+        }
+    }
+
+    /// The name of data with a constant, or null for a value that needs none.
+    /// Equal bytes have the same name.
+    fn constantData(l: *Lowering, c: gsir.Constant) Allocator.Error!?[]const u8 {
+        const arena = l.module.arena;
+        const of = l.layouts.of(c.type);
+        if (of.isDirect() or of.size == 0) return null;
+        const Part = mir.Data.Part;
+        const zero: struct { []const Part, []const u8 } = .{ &.{}, try std.fmt.allocPrint(arena, "constant:zero:{d}:{d}", .{ of.size, of.alignment }) };
+        const parts, const name = switch (c.value) {
+            .zero => zero,
+            .bool, .int, .uint, .float => scalar: {
+                const bits: i64 = switch (c.value) {
+                    .bool => |x| @intFromBool(x),
+                    .int => |x| x,
+                    .uint => |x| @bitCast(x),
+                    .float => |x| if (of.size == 4) @as(i32, @bitCast(@as(f32, @floatCast(x)))) else @bitCast(x),
+                    else => unreachable,
+                };
+                // MIR's integers are signed.
+                const int: mir.Data.Content.Int = switch (of.size) {
+                    1 => .{ .type = .i8, .value = @as(i8, @truncate(bits)) },
+                    2 => .{ .type = .i16, .value = @as(i16, @truncate(bits)) },
+                    4 => .{ .type = .i32, .value = @as(i32, @truncate(bits)) },
+                    8 => .{ .type = .i64, .value = bits },
+                    else => unreachable,
+                };
+                break :scalar .{
+                    try arena.dupe(Part, &.{.{ .offset = 0, .value = .{ .int = int } }}),
+                    try std.fmt.allocPrint(arena, "constant:{t}:{d}", .{ int.type, int.value }),
+                };
+            },
+            .complex => return null,
+            .string => |x| string: {
+                const text = l.file.string(x);
+                if (text.len == 0) break :string zero;
+                var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
+                std.crypto.hash.sha2.Sha256.hash(text, &digest, .{});
+                break :string .{
+                    try arena.dupe(Part, &.{
+                        .{ .offset = 0, .value = .{ .bytes = .{ .text = text } } },
+                        .{ .offset = abi.word, .value = .{ .int = .{ .type = .i64, .value = @intCast(text.len) } } },
+                    }),
+                    try std.fmt.allocPrint(arena, "constant:string:{x}", .{&digest}),
+                };
+            },
+        };
+        if ((try l.shared.getOrPut(arena, name)).found_existing) return name;
+        try l.module.data.append(arena, .{ .name = name, .shared = true, .size = of.size, .alignment = of.alignment, .parts = parts });
         return name;
     }
 
@@ -576,17 +666,19 @@ const Body = struct {
                 const elem = body.l.file.typ(body.l.file.underlying(in.type)).slice;
                 const len = (try body.index(o.len)).value;
                 const cap = (try body.index(o.cap)).value;
-                const first = (try body.callRuntime(.zgo_make_slice, &.{ try body.descriptor(elem), len, cap }))[0];
+                const first = (try body.callRuntime(.zgo_make_slice, &.{ try body.descriptor(elem, .memory), len, cap }))[0];
                 return body.one(try body.makeSlice(in.type, first, len, cap));
             },
             .range => |x| {
-                if (body.l.file.underlying(body.typeOf(x)) != .string) return body.l.unsupported("a loop over a value of type {s}", .{body.l.texts[@backingInt(body.typeOf(x))]});
+                if (body.l.file.underlying(body.typeOf(x)) != .string) return body.l.unsupported("a loop over a value of type {s}", .{body.l.symbols.text(body.typeOf(x))});
                 const parts = try body.partsOf(try body.value(x));
                 const index_address = try body.stack(.i64);
                 try body.effect(.{ .store = .{ .value = try body.int(.i64, 0), .address = index_address } });
                 return body.scratch.dupe(Value, &.{ parts[0], parts[1], index_address });
             },
             .next => |iterator| return body.nextRune(body.locals[iterator.index()][0..3].*),
+            .makeinterface => |x| return body.one(try body.makeInterface(in.type, x)),
+            .changeinterface => |x| return body.one(try body.changeInterface(in.type, x)),
             .typeassert, .typeassertok => |o| return body.assertion(o, in.op == .typeassertok),
 
             // A part that is not used can have any type in GSIR.
@@ -828,8 +920,8 @@ const Body = struct {
     fn new(body: *Body, t: TypeIndex) Allocator.Error!Value {
         const site = body.l.sites;
         body.l.sites += 1;
-        const symbol = try body.descriptorOf(t);
-        return body.b.addOne(.{ .alloc = .{ .descriptor = symbol, .count = try body.int(.i64, 1), .site = site } }, .{ .type = .ref, .kind = .owned });
+        const descriptor_symbol = try body.descriptorOf(t, .memory);
+        return body.b.addOne(.{ .alloc = .{ .descriptor = descriptor_symbol, .count = try body.int(.i64, 1), .site = site } }, .{ .type = .ref, .kind = .owned });
     }
 
     /// The address of memory with this value.
@@ -1036,7 +1128,7 @@ const Body = struct {
         // The sum is negative if it is too large.
         const is_full = try body.add(.{ .ugt = .{ .a = new_len, .b = cap } }, .i1);
         const full = try body.b.startBlock(&.{});
-        const grown = try body.callRuntime(.zgo_grow, &.{ try body.descriptor(elem), old, len, cap, count });
+        const grown = try body.callRuntime(.zgo_grow, &.{ try body.descriptor(elem, .memory), old, len, cap, count });
         const next = try body.b.addBlock(&.{ .{ .type = .ref, .kind = .owned }, .{ .type = .i64 } });
         try body.end(.{ .br = .{ .to = .{ .block = next, .args = grown } } });
         body.b.block = here;
@@ -1058,7 +1150,7 @@ const Body = struct {
         const of = body.l.layouts.of(elem);
         if (of.size == 0) return;
         if (of.pointer_bytes > 0) {
-            _ = try body.callRuntime(.zgo_copy, &.{ try body.descriptor(elem), try body.as(to, .ref), try body.as(from, .ref), count });
+            _ = try body.callRuntime(.zgo_copy, &.{ try body.descriptor(elem, .memory), try body.as(to, .ref), try body.as(from, .ref), count });
         } else {
             try body.effect(.{ .move = .{ .to = to, .from = from, .bytes = try body.bytesOf(count, elem) } });
         }
@@ -1075,7 +1167,7 @@ const Body = struct {
         const address = try body.partOf(x, 0);
         const count = try body.partOf(x, 1);
         if (of.pointer_bytes > 0) {
-            _ = try body.callRuntime(.zgo_clear, &.{ try body.descriptor(elem), try body.as(address, .ref), count });
+            _ = try body.callRuntime(.zgo_clear, &.{ try body.descriptor(elem, .memory), try body.as(address, .ref), count });
         } else {
             try body.effect(.{ .clear = .{ .address = address, .bytes = try body.bytesOf(count, elem) } });
         }
@@ -1143,14 +1235,79 @@ const Body = struct {
     // Interfaces
 
     /// The address of the descriptor of a type.
-    fn descriptor(body: *Body, t: TypeIndex) Allocator.Error!Value {
-        return body.add(.{ .address = .{ .symbol = try body.descriptorOf(t) } }, .ptr);
+    fn descriptor(body: *Body, t: TypeIndex, use: symbols.Descriptor.Use) Allocator.Error!Value {
+        return body.add(.{ .address = .{ .symbol = try body.descriptorOf(t, use) } }, .ptr);
     }
 
-    fn descriptorOf(body: *Body, t: TypeIndex) Allocator.Error!mir.Symbol {
+    fn descriptorOf(body: *Body, t: TypeIndex, use: symbols.Descriptor.Use) Allocator.Error!mir.Symbol {
         const l = body.l;
-        try l.descriptors.put(l.module.arena, t, {});
-        return .{ .name = try layout.descriptorSymbol(l.module.arena, l.texts[@backingInt(t)]) };
+        const wanted: symbols.Descriptor = .{ .type = t, .use = use };
+        try l.descriptors.put(l.module.arena, wanted, {});
+        return .{ .name = try l.symbols.descriptor(l.module.arena, wanted) };
+    }
+
+    fn methodsOf(body: *Body, interface: TypeIndex) []const gsir.Type.Method {
+        const file = body.l.file;
+        return file.typ(file.underlying(interface)).interface;
+    }
+
+    fn makeInterface(body: *Body, to: TypeIndex, x: Operand) Error!Value {
+        const l = body.l;
+        const from = body.typeOf(x);
+        const table = if (body.methodsOf(to).len == 0) try body.descriptor(from, .identity) else table: {
+            const itab: symbols.Itab = .{ .interface = to, .type = from };
+            try l.itabs.put(l.module.arena, itab, {});
+            break :table try body.add(.{ .address = .{ .symbol = .{ .name = try l.symbols.itab(l.module.arena, itab) } } }, .ptr);
+        };
+        return body.make(try l.typeOf(to), &.{ table, try body.toWord(from, x) });
+    }
+
+    /// The word that an interface has for a value: the reference in it, or the
+    /// address of an object with the value.
+    fn toWord(body: *Body, t: TypeIndex, x: Operand) Error!Value {
+        const l = body.l;
+        if (x.kind() == .constant) {
+            if (try l.constantData(l.file.constants[x.index()])) |name| {
+                return body.add(.{ .address = .{ .symbol = .{ .name = name } } }, .ref);
+            }
+        }
+        const v = try body.value(x);
+        if (l.layouts.of(t).isDirect()) return body.inside(v);
+        const object = try body.new(t);
+        try body.store(v, object);
+        return object;
+    }
+
+    /// The value of the type `t` for which an interface has the word `data`.
+    fn fromWord(body: *Body, t: TypeIndex, data: Value) Error!Value {
+        const m = try body.l.typeOf(t);
+        return if (body.l.layouts.of(t).isDirect()) body.around(m, data) else body.load(m, data);
+    }
+
+    fn changeInterface(body: *Body, to: TypeIndex, x: Operand) Error!Value {
+        const from = body.typeOf(x);
+        const v = try body.value(x);
+        const dynamic = try body.dynamicType(from, v);
+        const table = if (body.methodsOf(to).len == 0) dynamic else try body.findTable(to, dynamic);
+        return body.make(try body.l.typeOf(to), &.{ table, try body.partOf(v, 1) });
+    }
+
+    /// The `abi.Itab` of a type for an interface with methods. Null if the
+    /// type is, or if it does not have the methods.
+    fn findTable(body: *Body, interface: TypeIndex, dynamic: Value) Error!Value {
+        return (try body.callRuntime(.zgo_itab, &.{ try body.descriptor(interface, .identity), dynamic }))[0];
+    }
+
+    fn callMethod(body: *Body, invoke: gsir.Op.Invoke, args: []const Operand) Error![]const Value {
+        const l = body.l;
+        const method = body.methodsOf(body.typeOf(invoke.value))[invoke.method];
+        const table, const data = try body.partsOf(try body.value(invoke.value));
+        try body.failIf(try body.add(.{ .eq = .{ .a = table, .b = try body.add(.zero, .ptr) } }, .i1), .zgo_panic_nil, &.{});
+        // The function gets the word as other functions get a closure object.
+        const signature = try l.closureSignature(l.file.typ(method.type).func);
+        const all = try std.mem.concat(l.module.arena, Value, &.{ &.{data}, try body.valuesOf(args) });
+        const code = try body.load(.ptr, try body.offset(table, abi.Itab.offset(invoke.method)));
+        return body.b.add(.{ .call_indirect = .{ .callee = code, .args = all, .signature = signature } }, signature.results);
     }
 
     /// The descriptor of the value in an interface, or null.
@@ -1178,25 +1335,26 @@ const Body = struct {
     fn assertion(body: *Body, o: gsir.Op.TypeAssert, comma_ok: bool) Error![]const Value {
         const l = body.l;
         const from = body.typeOf(o.x);
-        const target = l.file.typ(l.file.underlying(o.type)).*;
-        if (target == .interface and target.interface.len > 0) return l.unsupported("an assertion to an interface with methods", .{});
+        const to_interface = l.file.typ(l.file.underlying(o.type)).* == .interface;
         const t = try l.typeOf(o.type);
         const x = try body.value(o.x);
         const dynamic = try body.dynamicType(from, x);
-        const wanted: mir.Op.Binary = .{ .a = dynamic, .b = if (target == .interface) try body.add(.zero, .ptr) else try body.descriptor(o.type) };
-        const is_nil_interface = target == .interface;
+        // The first word of the result if that is an interface.
+        const table = if (to_interface and body.methodsOf(o.type).len > 0) try body.findTable(o.type, dynamic) else dynamic;
+        // An assertion to an interface fails if there is no table.
+        const compared: mir.Op.Binary = .{ .a = table, .b = if (to_interface) try body.add(.zero, .ptr) else try body.descriptor(o.type, .identity) };
         if (!comma_ok) {
             try body.failIf(
-                try body.add(if (is_nil_interface) .{ .eq = wanted } else .{ .ne = wanted }, .i1),
+                try body.add(if (to_interface) .{ .eq = compared } else .{ .ne = compared }, .i1),
                 .zgo_panic_assertion,
-                &.{ try body.descriptor(from), dynamic, try body.descriptor(o.type) },
+                &.{ try body.descriptor(from, .identity), dynamic, try body.descriptor(o.type, .identity) },
             );
-            return body.one(try body.content(o.type, t, dynamic, x));
+            return body.one(try body.content(o.type, t, table, x));
         }
-        const ok = try body.add(if (is_nil_interface) .{ .ne = wanted } else .{ .eq = wanted }, .i1);
+        const ok = try body.add(if (to_interface) .{ .ne = compared } else .{ .eq = compared }, .i1);
         const here = body.b.block;
         const found = try body.b.startBlock(&.{});
-        const v = try body.content(o.type, t, dynamic, x);
+        const v = try body.content(o.type, t, table, x);
         const next = try body.b.addBlock(&.{l.typed(t, .owned)});
         try body.end(.{ .br = .{ .to = try body.edgeWith(next, v) } });
         body.b.block = here;
@@ -1207,13 +1365,28 @@ const Body = struct {
     }
 
     /// The value in the interface `x` as one of the type `t`, which is that of
-    /// the value or an interface without methods.
-    fn content(body: *Body, t: TypeIndex, m: mir.Type, dynamic: Value, x: Value) Error!Value {
+    /// the value or an interface with this table.
+    fn content(body: *Body, t: TypeIndex, m: mir.Type, table: Value, x: Value) Error!Value {
         const data = try body.partOf(x, 1);
         const file = body.l.file;
-        if (file.typ(file.underlying(t)).* == .interface) return body.make(m, &.{ dynamic, data });
-        if (body.l.layouts.of(t).isDirect()) return body.around(m, data);
-        return body.load(m, data);
+        if (file.typ(file.underlying(t)).* == .interface) return body.make(m, &.{ table, data });
+        return body.fromWord(t, data);
+    }
+
+    /// The only reference in a value.
+    fn inside(body: *Body, v: Value) Allocator.Error!Value {
+        const m = &body.l.module;
+        var inner = v;
+        while (m.aggregateOf(body.typed(inner).type)) |aggregate| {
+            const i: usize = switch (aggregate) {
+                .@"struct" => |parts| for (parts, 0..) |part, i| {
+                    if (m.hasReferences(part)) break i;
+                } else unreachable,
+                .array => 0,
+            };
+            inner = try body.partOf(inner, @intCast(i));
+        }
+        return inner;
     }
 
     /// A value whose only reference is `v`, and that has nothing else.
@@ -1472,8 +1645,8 @@ const Body = struct {
         // Not 0 if they are what `code` asks for, or not 0 if they are not.
         const result = switch (of.equality) {
             .bytes => (try body.callRuntime(.memcmp, &.{ x, y, try body.int(.i64, @intCast(of.size)) }))[0],
-            .value => (try body.callRuntime(.zgo_equal, &.{ try body.descriptor(t), x, y }))[0],
-            .never => return body.l.unsupported("a comparison of values of type {s}", .{body.l.texts[@backingInt(t)]}),
+            .value => (try body.callRuntime(.zgo_equal, &.{ try body.descriptor(t, .memory), x, y }))[0],
+            .never => return body.l.unsupported("a comparison of values of type {s}", .{body.l.symbols.text(t)}),
         };
         const wants_zero = (of.equality == .bytes) == (code == .eql);
         const both: mir.Op.Binary = .{ .a = result, .b = zero };
@@ -1493,7 +1666,7 @@ const Body = struct {
             if (a == .uintptr and n == .ref) return body.b.addOne(.{ .inttoptr = o }, .{ .type = .ref, .kind = .borrowed });
             if (b == .string) return body.toString(a, n, x);
             if (a == .string) return body.fromString(b, n, x);
-            return body.l.unsupported("a conversion from {s} to {s}", .{ body.l.texts[@backingInt(from)], body.l.texts[@backingInt(to)] });
+            return body.l.unsupported("a conversion from {s} to {s}", .{ body.l.symbols.text(from), body.l.symbols.text(to) });
         }
         if (a.isInteger() and b.isInteger()) return body.resized(x, m, n, a.isSigned());
         if (a.isInteger() and b.isFloat()) return body.add(if (a.isSigned()) .{ .sitofp = o } else .{ .uitofp = o }, n);
@@ -1565,6 +1738,11 @@ const Body = struct {
         const i = o.function.index();
         const t = l.closures[i];
         const offsets = l.layouts.of(t).offsets;
+        // An interface as the receiver of a bound method.
+        if (l.file.functions[i].flags.wrapper and l.file.typ(l.file.underlying(body.typeOf(o.free[0]))).* == .interface) {
+            const table = try body.partOf(try body.value(o.free[0]), 0);
+            try body.failIf(try body.add(.{ .eq = .{ .a = table, .b = try body.add(.zero, .ptr) } }, .i1), .zgo_panic_nil, &.{});
+        }
         const object = try body.new(t);
         try body.store(try body.add(.{ .function = .{ .function = try l.function(i) } }, .ptr), try body.offset(object, offsets[0]));
         for (o.free, offsets[1..]) |captured, bytes| {
@@ -1617,7 +1795,7 @@ const Body = struct {
                 const args = try body.valuesOf(call.args);
                 return body.b.add(.{ .call = .{ .function = i, .args = args } }, body.l.module.functionAt(i).signature.results);
             },
-            .invoke => return body.l.unsupported("a call of an interface method", .{}),
+            .invoke => |invoke| return body.callMethod(invoke, call.args),
             .builtin => |builtin| switch (builtin) {
                 .complex => return body.one(try body.make(
                     try body.l.typeOf(result),
@@ -1630,7 +1808,7 @@ const Body = struct {
                 .len, .cap => {
                     const file = body.l.file;
                     const t = file.underlying(body.typeOf(call.args[0]));
-                    if (t != .string and file.typ(t).* != .slice) return body.l.unsupported("the builtin {t} for a value of type {s}", .{ builtin, body.l.texts[@backingInt(t)] });
+                    if (t != .string and file.typ(t).* != .slice) return body.l.unsupported("the builtin {t} for a value of type {s}", .{ builtin, body.l.symbols.text(t) });
                     return body.one(try body.partOf(try body.value(call.args[0]), if (builtin == .len) 1 else 2));
                 },
                 .append => {
@@ -1651,7 +1829,7 @@ const Body = struct {
                     const t = body.typeOf(call.args[0]);
                     switch (body.l.file.typ(body.l.file.underlying(t)).*) {
                         .slice => |elem| try body.clear(elem, try body.value(call.args[0])),
-                        else => return body.l.unsupported("the builtin clear for a value of type {s}", .{body.l.texts[@backingInt(t)]}),
+                        else => return body.l.unsupported("the builtin clear for a value of type {s}", .{body.l.symbols.text(t)}),
                     }
                     return &.{};
                 },
@@ -1769,17 +1947,12 @@ test "an instruction that is not supported yet gives an error that names it" {
 }
 
 test "operands, types and calls that are not supported yet give an error" {
-    const int: Operand = .init(.constant, 0);
-    const no_shape: Operand = .init(.constant, 3);
-    const shape: TypeIndex = @fromBackingInt(TypeIndex.first + 2);
     const Case = struct { []const u8, TypeIndex, gsir.Op };
     const cases: []const Case = &.{
         .{ "an address as a constant", .unsafe_pointer, .{ .changetype = .init(.constant, 5) } },
         .{ "the builtin len for a value of type map[int]int", .int, .{ .call = .{ .callee = .{ .builtin = .len }, .args = &.{.init(.constant, 4)} } } },
         .{ "the builtin clear for a value of type map[int]int", .none, .{ .call = .{ .callee = .{ .builtin = .clear }, .args = &.{.init(.constant, 4)} } } },
         .{ "a loop over a value of type map[int]int", .none, .{ .range = .init(.constant, 4) } },
-        .{ "an assertion to an interface with methods", shape, .{ .typeassert = .{ .x = no_shape, .type = shape } } },
-        .{ "a call of an interface method", .none, .{ .call = .{ .callee = .{ .invoke = .{ .value = int, .method = 0 } }, .args = &.{} } } },
         .{ "p.external, a function without a body,", .none, .{ .call = .{ .callee = .{ .value = .init(.function, 1) }, .args = &.{} } } },
     };
     for (cases) |case| try expectUnsupported(case[0], &.{.{ .pos = test_pos, .type = case[1], .op = case[2] }});

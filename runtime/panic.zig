@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const abi = @import("abi.zig");
+const interfaces = @import("interface.zig");
 const Type = abi.Type;
 
 /// Ends the program like a panic that nobody recovers.
@@ -78,62 +79,11 @@ export fn zgo_panic_assertion(interface: *const Type, dynamic: ?*const Type, ass
         fail(prefix ++ "{s} is nil, not {s}", .{ from, wanted });
     };
     const name = found.name.get();
-    if (asserted.kind == .interface) fail(prefix ++ "{s} is not {s}: missing method {s}", .{ name, wanted, missingMethod(found, asserted) });
+    if (asserted.kind == .interface) fail(prefix ++ "{s} is not {s}: missing method {s}", .{ name, wanted, interfaces.missingMethod(found, asserted) });
     fail(prefix ++ "{s} is {s}, not {s}{s}", .{ interface.name.get(), name, wanted, if (!std.mem.eql(u8, name, wanted))
         ""
     else if (std.mem.eql(u8, found.package.get(), asserted.package.get()))
         " (types from different scopes)"
     else
         " (types from different packages)" });
-}
-
-/// The first method of the interface that the type does not have.
-fn missingMethod(t: *const Type, interface: *const Type) []const u8 {
-    const methods = t.methods.get();
-    // Both are in the same order.
-    var i: usize = 0;
-    return for (interface.methods.get()) |wanted| {
-        while (i < methods.len and !sameMethod(methods[i], wanted)) i += 1;
-        if (i == methods.len) break wanted.name.text.get();
-    } else unreachable;
-}
-
-fn sameMethod(a: abi.Method, b: abi.Method) bool {
-    return a.type == b.type and std.mem.eql(u8, a.name.text.get(), b.name.text.get()) and
-        std.mem.eql(u8, a.name.package.get(), b.name.package.get());
-}
-
-test "the method that a type does not have" {
-    const Test = struct {
-        fn string(comptime s: []const u8) abi.String {
-            return .{ .ptr = s.ptr, .len = s.len };
-        }
-        fn with(methods: []const abi.Method) Type {
-            var t: Type = undefined;
-            t.methods = .{ .ptr = methods.ptr, .len = methods.len };
-            return t;
-        }
-    };
-    // Constants with the same value can have the same address.
-    const types: [2]Type = undefined;
-    var methods: [4]abi.Method = undefined;
-    for (&methods, [_]abi.Name{
-        .{ .text = Test.string("A"), .package = Test.string("") },
-        .{ .text = Test.string("C"), .package = Test.string("") },
-        .{ .text = Test.string("c"), .package = Test.string("p") },
-        .{ .text = Test.string("c"), .package = Test.string("q") },
-    }) |*method, name| method.* = .{ .name = name, .type = &types[0], .function = null };
-    var other = methods[1];
-    other.type = &types[1];
-    const Case = struct { []const abi.Method, []const abi.Method, []const u8 };
-    for ([_]Case{
-        .{ &.{}, methods[0..1], "A" },
-        .{ methods[0..1], methods[0..2], "C" },
-        .{ methods[1..2], methods[0..2], "A" },
-        .{ methods[0..3], methods[3..4], "c" },
-        .{ methods[2..4], methods[1..4], "C" },
-        .{ &.{ methods[0], other }, methods[0..2], "C" },
-    }) |case| {
-        try std.testing.expectEqualStrings(case[2], missingMethod(&Test.with(case[0]), &Test.with(case[1])));
-    }
 }

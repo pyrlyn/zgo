@@ -33,6 +33,13 @@ func Values(t T, h hider) (a, b, c, d, e any) {
 	return t.Value, t.Value, (*T).Pointer, T.Value, hider.hidden
 }
 
+func bind[H hider](h H) func() { return h.hidden }
+
+// bound has values of methods whose receivers go/ssa checks by an assertion.
+func bound(h hider, t T) []func() {
+	return []func(){h.hidden, bind(h), bind(t)}
+}
+
 func unnamed() any {
 	return struct {
 		T
@@ -251,6 +258,18 @@ b0:
   return
 }
 
+func @(example.com/m.T).hidden$bound() free [t0 example.com/m.T "recv"] shared wrapper {  @methods.go:9:12
+b0:
+  call @(example.com/m.T).hidden(t0)
+  return
+}
+
+func @(example.com/m.hider).hidden$bound() free [t0 example.com/m.hider "recv"] shared wrapper {  @methods.go:22:23
+b0:
+  call invoke t0.example.com/m.hidden()
+  return
+}
+
 func @(example.com/m.hider).hidden$thunk(t0 example.com/m.hider "") shared wrapper {  @methods.go:22:23
 b0:
   call invoke t0.example.com/m.hidden()
@@ -322,21 +341,49 @@ b0:
   return t3, t5, t6, t7, t8  @26:2
 }
 
+func @example.com/m.bind[example.com/m.T](t0 example.com/m.T "h") (func()) shared {  @methods.go:29:6
+b0:
+  t1 = makeclosure @(example.com/m.T).hidden$bound [t0] : func()  @29:43
+  return t1  @29:34
+}
+
+func @example.com/m.bind[example.com/m.hider](t0 example.com/m.hider "h") (func()) shared {  @methods.go:29:6
+b0:
+  t1 = makeclosure @(example.com/m.hider).hidden$bound [t0] : func()  @29:43
+  return t1  @29:34
+}
+
+func @example.com/m.bound(t0 example.com/m.hider "h", t1 example.com/m.T "t") ([]func()) {  @methods.go:32:6
+b0:
+  t2 = new [3]func() "slicelit" : *[3]func()  @33:17
+  t3 = indexaddr t2, 0 : *func()
+  t4 = makeclosure @(example.com/m.hider).hidden$bound [t0] : func()  @33:20
+  store t3, t4  @33:18
+  t5 = indexaddr t2, 1 : *func()
+  t6 = call @example.com/m.bind[example.com/m.hider](t0) : func()  @33:32
+  store t5, t6  @33:28
+  t7 = indexaddr t2, 2 : *func()
+  t8 = call @example.com/m.bind[example.com/m.T](t1) : func()  @33:41
+  store t7, t8  @33:37
+  t9 = slice t2 [_:_:_] : []func()  @33:17
+  return t9  @33:2
+}
+
 func @example.com/m.init() {
 b0:
   return
 }
 
-func @example.com/m.reached() (interface{}) {  @methods.go:37:6
+func @example.com/m.reached() (interface{}) {  @methods.go:44:6
 b0:
-  t0 = new [0]map[string]struct{embed T *example.com/m.T} "slicelit" : *[0]map[string]struct{embed T *example.com/m.T}  @37:54
-  t1 = slice t0 [_:_:_] : []map[string]struct{embed T *example.com/m.T}  @37:54
+  t0 = new [0]map[string]struct{embed T *example.com/m.T} "slicelit" : *[0]map[string]struct{embed T *example.com/m.T}  @44:54
+  t1 = slice t0 [_:_:_] : []map[string]struct{embed T *example.com/m.T}  @44:54
   t2 = makeinterface t1 : interface{}
-  return t2  @37:22
+  return t2  @44:22
 }
 
-func @example.com/m.unnamed() (interface{}) {  @methods.go:29:6
+func @example.com/m.unnamed() (interface{}) {  @methods.go:36:6
 b0:
   t0 = makeinterface zero(struct{embed T example.com/m.T; example.com/m.other example.com/m/other.T}) : interface{}
-  return t0  @30:2
+  return t0  @37:2
 }

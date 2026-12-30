@@ -398,8 +398,7 @@ pub fn load(arena: Allocator, dir: std.Io.Dir, path: []const u8) !gsir.File {
     return frontend.read(arena, bytes, &problem);
 }
 
-/// Gives the methods in the descriptors a body, because zgo cannot generate
-/// code for them yet.
+/// Gives the methods in the descriptors a body.
 fn defineMethods(arena: Allocator, module: llvm.Module, file: *const gsir.File) !void {
     var builder: llvm.Builder = .init(module.context);
     defer builder.deinit();
@@ -426,17 +425,21 @@ fn writeObject(arena: Allocator, dir: std.Io.Dir, path: []const u8, table: [:0]c
     defer module.deinit();
 
     var problem: gsir.Problem = .{};
-    var descriptors: Descriptors = try .init(arena, module, file, .{ .reflection = true, .methods = true }, &problem);
+    var descriptors: Descriptors = try .init(arena, module, file, .{ .reflection = true }, &problem);
     const values = try arena.alloc(*llvm.Value, 1 + types.len);
     const value_types = try arena.alloc(*llvm.Type, values.len);
     @memset(value_types, context.pointerType());
     value_types[0] = context.intType(64);
     values[0] = llvm.constInt(value_types[0], types.len);
-    for (types, values[1..]) |t, *value| value.* = try descriptors.get(t);
+    for (types, values[1..]) |t, *value| value.* = try descriptors.get(.{ .type = t, .use = .identity });
     try descriptors.finish();
     llvm.setInitializer(module.addShared(table, context.packedType(value_types), 8), context.constPacked(values));
 
-    // The methods have no code, because the compiler has no code generation yet.
+    for (file.method_sets) |set| for (set.methods) |method| {
+        const symbol = file.string(file.functions[@backingInt(method.function)].symbol);
+        try testing.expectEqualStrings(symbol, try descriptors.methodSymbol(set.type, method.name, method.package));
+    };
+    // This file has only descriptors.
     try defineMethods(arena, module, file);
 
     var object: Writer.Allocating = .init(arena);

@@ -5,6 +5,7 @@ pub const abi = @import("abi.zig");
 comptime {
     _ = @import("arithmetic.zig");
     _ = @import("compare.zig");
+    _ = @import("interface.zig");
     _ = @import("memory.zig");
     _ = @import("panic.zig");
     _ = @import("print.zig");
@@ -14,6 +15,6 @@ comptime {
 
 test {
     _ = abi;
-    _ = @import("panic.zig");
+    _ = @import("interface.zig");
     _ = @import("print.zig");
 }

@@ -50,6 +50,7 @@ func (e *encoder) body(fn *ssa.Function) {
 	}
 	b.findSizes()
 	b.findRangePanics()
+	b.dropNilChecks()
 	stack, runs := false, false
 	for _, block := range fn.Blocks {
 		for _, in := range block.Instrs {
@@ -205,6 +206,39 @@ func (b *body) findRangePanics() {
 		} else {
 			b.rangePanics[p] = ssa.NewConst(constant.MakeInt64(0), types.Typ[types.Int])
 			b.loopStates[before.Succs[1]] = state.(*ssa.UnOp).X
+		}
+	}
+}
+
+// dropNilChecks leaves out the type assertions that go/ssa adds before the
+// value of an interface method, x.M: makeclosure does this check, as gc has
+// another text for it than for an assertion.
+func (b *body) dropNilChecks() {
+	for _, block := range b.fn.Blocks {
+		for i, in := range block.Instrs {
+			check, ok := in.(*ssa.TypeAssert)
+			if !ok || check.CommaOk || len(*check.Referrers()) > 0 {
+				continue
+			}
+			// For a type parameter, go/ssa asserts any(x).
+			recv := check.X
+			var toAny ssa.Instruction
+			if conv, ok := recv.(ssa.Instruction); ok && !check.Pos().IsValid() {
+				toAny = conv
+				recv = *conv.Operands(nil)[0]
+			}
+			next := block.Instrs[i+1]
+			if conv, ok := next.(*ssa.ChangeInterface); ok && conv.X == recv {
+				recv = conv
+				next = block.Instrs[i+2]
+			}
+			closure, ok := next.(*ssa.MakeClosure)
+			if ok && closure.Bindings[0] == recv {
+				b.dropped[check] = true
+				if toAny != nil {
+					b.dropped[toAny] = true
+				}
+			}
 		}
 	}
 }
@@ -383,6 +417,10 @@ func (b *body) instruction(in ssa.Instruction) Instruction {
 	case *ssa.TypeAssert:
 		args(opTypeAssert, in.X)
 		i.Assert = b.typ(in.AssertedType)
+		if !types.IsInterface(in.AssertedType) {
+			// The descriptor to compare with has to be the complete one.
+			b.dynamic = append(b.dynamic, in.AssertedType)
+		}
 		commaOk(in.CommaOk)
 	case *ssa.MakeClosure:
 		args(opMakeClosure, append([]ssa.Value{in.Fn}, in.Bindings...)...)
