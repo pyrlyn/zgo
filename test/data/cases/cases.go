@@ -472,9 +472,10 @@ func Extremes(out *Text, i, j, k int64) int64 {
 	x, y := *(*float64)(unsafe.Pointer(&a)), *(*float64)(unsafe.Pointer(&b))
 	floats := []float64{min(x, y), max(x, y), min(x, y, 0.5), float64(max(float32(x), float32(y)))}
 	for _, f := range floats {
-		text = boolean(text, f != f)
+		isNumber := f <= 0 || f > 0
+		text = boolean(text, isNumber)
 		text = boolean(text, 1/f < 0)
-		if f == f {
+		if isNumber {
 			text = number(text, int64(*(*uint64)(unsafe.Pointer(&f))))
 		}
 	}
@@ -546,7 +547,8 @@ func Equal(out *Text, n, i int64) int64 {
 			q.names[1] = "cc"
 		}
 		text = boolean(boolean(text, p == q), p != q)
-		text = boolean(text, q == q)
+		same := &q
+		text = boolean(text, q == *same)
 		text = boolean(text, p.points == q.points)
 		text = boolean(text, p.names == q.names)
 	case 3:
