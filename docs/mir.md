@@ -246,6 +246,25 @@ describes them:
 // CHECK-NOT: release %[[NEW]]
 ```
 
+## Static data
+
+`path.init` runs once, before everything else in its package. [static.zig](../src/mir/static.zig) does at compile time
+what it can of it, so that a table is in the program as data and not as code that fills it. Lowering calls it, because it
+needs the sizes of the types.
+
+- An operation can be done early if it is in a block that runs exactly once, which means that it is in no loop and that
+  every way to `ret` goes through it. Constants, addresses, `make`, `extract`, `stack`, `alloc` of one object, `load`,
+  `store`, `ref_store`, `move` and `clear` can be. Everything else stays.
+- What `stack` and `alloc` make becomes data with a name such as `path.init$static3`, which no other thing in a program
+  can have. It is left out if nothing refers to it in the end.
+- The contents of an object are known until an operation that stays uses its address, or the address of an object from
+  which one can find it. It is **closed** then: later operations on it stay as well, in their places. A call closes all
+  data that had a value before too, because the function can use package-level variables by name.
+- Data that had no value before a call can still get one afterwards. Go initializes the variables that a function uses
+  before it calls the function, so the function cannot see the difference. `gc` does the same.
+- If an operation that stays needs the result of a `load`, and the object changed after that, the object is closed from
+  the start.
+
 ## Analyses
 
 - [graph.zig](../src/graph.zig): dominators and loops. The verifier of GSIR uses the dominators too.

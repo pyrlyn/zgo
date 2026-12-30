@@ -3,6 +3,7 @@
 const std = @import("std");
 const gsir = @import("../gsir/gsir.zig");
 const mir = @import("../mir/mir.zig");
+const static = @import("../mir/static.zig");
 const abi = @import("abi");
 const Graph = @import("../graph.zig").Graph;
 const layout = @import("layout.zig");
@@ -18,6 +19,9 @@ pub const Result = struct {
     module: mir.Module,
     /// The types whose descriptors the module needs.
     descriptors: []const TypeIndex,
+    /// Whether the function `init` of the package has something to do. The
+    /// other variables are in static data with their values.
+    has_init: bool,
 };
 
 /// Lowers the functions with a body in a verified file. The result refers to
@@ -43,6 +47,8 @@ pub fn lower(arena: Allocator, gpa: Allocator, file: *const gsir.File, problem: 
         try l.module.data.append(arena, .{ .name = try l.variable(g), .size = of.size, .alignment = of.alignment });
     }
 
+    const init_name = try std.fmt.allocPrint(arena, "{s}.init", .{file.string(file.packages[0].path)});
+    var has_init = false;
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
     for (file.functions, 0..) |*f, i| {
@@ -56,8 +62,21 @@ pub fn lower(arena: Allocator, gpa: Allocator, file: *const gsir.File, problem: 
             .b = .{ .module = &l.module, .function = try l.function(@intCast(i)) },
         };
         try body.lower();
+        if (std.mem.eql(u8, file.string(f.symbol), init_name)) {
+            // It runs once, before everything else in the package.
+            var objects: static.Layouts = .empty;
+            for (l.descriptors.keys()) |t| {
+                const of = l.layouts.of(t);
+                try objects.put(scratch.allocator(), try layout.descriptorSymbol(scratch.allocator(), l.texts[@backingInt(t)]), .{ .size = of.size, .alignment = of.alignment });
+            }
+            try static.evaluate(gpa, &l.module, body.b.function, &objects);
+            const blocks = &l.module.functionAt(body.b.function).blocks;
+            has_init = blocks.items.len > 1 or blocks.items[0].instructions.items.len > 1;
+            // Nothing calls it then.
+            if (!has_init) blocks.* = .empty;
+        }
     }
-    return .{ .module = l.module, .descriptors = l.descriptors.keys() };
+    return .{ .module = l.module, .descriptors = l.descriptors.keys(), .has_init = has_init };
 }
 
 /// Whether there is code for an instruction, for some types at least.
@@ -711,7 +730,7 @@ const Body = struct {
     /// An address that is not null.
     fn checked(body: *Body, p: Operand) Error!Value {
         const v = try body.value(p);
-        if (p.kind() == .local and body.not_null.isSet(p.index())) return v;
+        if (p.kind() == .global or (p.kind() == .local and body.not_null.isSet(p.index()))) return v;
         try body.failIf(try body.add(.{ .eq = .{ .a = v, .b = try body.add(.zero, body.typed(v).type) } }, .i1), .zgo_panic_nil, &.{});
         return v;
     }
@@ -1572,7 +1591,8 @@ fn expectUnsupportedWith(global: gsir.Global, expected: []const u8, body: []cons
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const file: gsir.File = .{
-        .strings = &.{ "", "p.f", "f.go", "p.external", "p.closure", "p.variable" },
+        .strings = &.{ "", "p.f", "f.go", "p.external", "p.closure", "p.variable", "p" },
+        .packages = &.{.{ .path = @fromBackingInt(6), .name = @fromBackingInt(6), .direct = false }},
         .files = &.{@fromBackingInt(2)},
         .types = &(@as([TypeIndex.first]gsir.Type, @splat(.predeclared)) ++ [_]gsir.Type{
             .{ .func = .{ .params = &.{}, .results = &.{}, .variadic = false } },

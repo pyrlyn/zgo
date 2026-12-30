@@ -1124,7 +1124,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 - [x] [T11](#t11-lower-scalars-control-flow-and-calls) Lower scalars, control flow and calls ([#11](https://github.com/pyrlyn/zgo/issues/11)). Depends on: T02, T09, T10, T58
 - [x] [T12](#t12-implicit-checks-and-runtime-panics) Implicit checks and runtime panics ([#12](https://github.com/pyrlyn/zgo/issues/12)). Depends on: T11
 - [x] [T13](#t13-arrays-structs-strings-and-slices) Arrays, structs, strings and slices ([#13](https://github.com/pyrlyn/zgo/issues/13)). Depends on: T11, T12
-- [ ] [T14](#t14-program-entry-package-initialization-and-the-minimal-runtime) Program entry, package initialization and the minimal runtime ([#14](https://github.com/pyrlyn/zgo/issues/14)). Depends on: T11
+- [x] [T14](#t14-program-entry-package-initialization-and-the-minimal-runtime) Program entry, package initialization and the minimal runtime ([#14](https://github.com/pyrlyn/zgo/issues/14)). Depends on: T11
 - [ ] [T15](#t15-closures-function-values-and-method-values) Closures, function values and method values ([#15](https://github.com/pyrlyn/zgo/issues/15)). Depends on: T13, T14
 - [ ] [T16](#t16-interfaces-type-assertions-and-dynamic-dispatch) Interfaces, type assertions and dynamic dispatch ([#16](https://github.com/pyrlyn/zgo/issues/16)). Depends on: T10, T15
 - [ ] [T17](#t17-defer-on-normal-return) Defer on normal return ([#17](https://github.com/pyrlyn/zgo/issues/17)). Depends on: T15

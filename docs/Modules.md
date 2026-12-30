@@ -117,12 +117,14 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 ## Lowering and code generation
 
 - **Path:** [src/lower/lower.zig](../src/lower/lower.zig),
+  [src/mir/static.zig](../src/mir/static.zig),
   [src/codegen/llvm/function.zig](../src/codegen/llvm/function.zig),
   [src/codegen/llvm/object.zig](../src/codegen/llvm/object.zig)
 - **Purpose:** the functions and variables of a package, from GSIR to [[mir|MIR]] and from there to LLVM IR. [[abi]] specifies how
   they call each other.
-- **Entry points:** `lower(arena, gpa, file, problem)` returns the MIR module of a verified GSIR file, and the types whose
-  descriptors it needs.
+- **Entry points:** `lower(arena, gpa, file, problem)` returns the MIR module of a verified GSIR file, the types whose
+  descriptors it needs, and whether `path.init` has something to do. For that function it calls `static.evaluate`, which
+  moves the values of package-level variables to [[mir#Static data|static data]].
   `generate(module, gpa, mir_module, problem)` adds the functions and data of a verified MIR module to an LLVM module.
   `object.make` does all that LLVM has to do for a MIR module, and returns the bytes of the object file.
 - **Behaviour worth knowing:** both support numbers, control flow, direct calls, memory, package-level variables, `print`, arrays, structs, strings, slices

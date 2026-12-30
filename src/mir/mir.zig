@@ -355,7 +355,12 @@ pub const Module = struct {
     data: std.ArrayList(Data) = .empty,
     functions: std.ArrayList(Function) = .empty,
 
-    const AggregateInfo = struct { aggregate: Aggregate, has_references: bool };
+    const AggregateInfo = struct { aggregate: Aggregate, has_references: bool, layout: Layout };
+
+    /// Of a value in memory, as LLVM and C have it.
+    pub const Layout = struct { size: u64, alignment: u32 };
+    /// Of a part, from the start of the aggregate.
+    pub const Place = struct { offset: u64, layout: Layout };
 
     const AggregateContext = struct {
         pub fn hash(_: AggregateContext, a: Aggregate) u64 {
@@ -386,13 +391,71 @@ pub const Module = struct {
                 } else false,
                 .array => |array| array.len > 0 and m.hasReferences(array.elem),
             };
-            try m.aggregates.append(m.arena, .{ .aggregate = own, .has_references = has_references });
+            try m.aggregates.append(m.arena, .{ .aggregate = own, .has_references = has_references, .layout = m.aggregateLayout(own) });
         }
         return entry.value_ptr.*;
     }
 
     pub fn aggregateOf(m: *const Module, t: Type) ?Aggregate {
         return if (@backingInt(t) < Type.first) null else m.aggregates.items[@backingInt(t) - Type.first].aggregate;
+    }
+
+    fn aggregateLayout(m: *const Module, aggregate: Aggregate) Layout {
+        switch (aggregate) {
+            .array => |array| {
+                const elem = m.layoutOf(array.elem);
+                return .{ .size = array.len *| elem.size, .alignment = elem.alignment };
+            },
+            .@"struct" => {
+                var result: Layout = .{ .size = 0, .alignment = 1 };
+                var all: Places = .{ .module = m, .aggregate = aggregate };
+                while (all.next()) |part| result = .{
+                    .size = part.offset +| part.layout.size,
+                    .alignment = @max(result.alignment, part.layout.alignment),
+                };
+                result.size = alignUp(result.size, result.alignment);
+                return result;
+            },
+        }
+    }
+
+    pub fn layoutOf(m: *const Module, t: Type) Layout {
+        const size: u32 = switch (t) {
+            .i1, .i8 => 1,
+            .i16 => 2,
+            .i32, .f32 => 4,
+            .i64, .f64, .ptr, .ref => 8,
+            _ => return m.aggregates.items[@backingInt(t) - Type.first].layout,
+        };
+        return .{ .size = size, .alignment = size };
+    }
+
+    /// The places of the parts of an aggregate, in order.
+    pub fn places(m: *const Module, t: Type) Places {
+        return .{ .module = m, .aggregate = m.aggregateOf(t).? };
+    }
+
+    pub const Places = struct {
+        module: *const Module,
+        aggregate: Aggregate,
+        index: u64 = 0,
+        end: u64 = 0,
+
+        pub fn next(p: *Places) ?Place {
+            const part = switch (p.aggregate) {
+                .@"struct" => |parts| if (p.index < parts.len) parts[p.index] else return null,
+                .array => |array| if (p.index < array.len) array.elem else return null,
+            };
+            const layout = p.module.layoutOf(part);
+            const offset = alignUp(p.end, layout.alignment);
+            p.index += 1;
+            p.end = offset +| layout.size;
+            return .{ .offset = offset, .layout = layout };
+        }
+    };
+
+    fn alignUp(offset: u64, alignment: u32) u64 {
+        return (offset +| (alignment - 1)) & ~@as(u64, alignment - 1);
     }
 
     /// Whether values of the type have references, and so a kind.

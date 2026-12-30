@@ -10,8 +10,18 @@ func argumentCount() int
 //go:linkname argument zgo_argument
 func argument(i int, to *string)
 
+type place struct {
+	name string
+	near []*place
+}
+
+var (
+	home   = place{"home", []*place{&places[1], {name: "garden"}}}
+	places = [...]place{{name: "world"}, {name: "street"}}
+)
+
 func main() {
-	println("hello, world")
+	println("hello,", home.near[0].name, home.near[1].name, places[0].name)
 	for i := 1; i < argumentCount(); i++ {
 		var text string
 		argument(i, &text)

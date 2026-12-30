@@ -104,7 +104,8 @@ initialized. The specification says that since Go 1.21, and `go/ssa` alone calls
 
 The linker of stock Go leaves out the packages that have nothing to initialize, in themselves and in what they import,
 and zgo does too. A program can see that: `b`, which only imports `z`, comes before `c` if `z` has nothing to do, and
-after it otherwise.
+after it otherwise. Both decide after they have moved what they can to static data. `gc` also does that for a few calls,
+such as `errors.New("text")`, which zgo leaves to the start of the program.
 
 ## Types
 
@@ -174,7 +175,7 @@ An entry has: symbol, package, type, defined (0 or 1), link name, count of embed
 
 - The type is a **pointer** to the variable's type, because the operand is the address.
 - A global of another package has `defined` 0, and neither a link name nor embedded files.
-- Memory starts as zero. `init` assigns every other value; the backend may do that at compile time.
+- Memory starts as zero. `init` assigns every other value; the backend does what it can of that at compile time ([[mir#Static data]]).
 - The link name comes from `//go:linkname`. A variable with one that names another package's variable **is** that one.
 - `//go:embed` gives the files sorted by name, without directories. For `string` and `[]byte` there is exactly one.
 
