@@ -91,6 +91,14 @@ pub fn build(b: *std.Build) void {
     dump_test.expectStdOutMatch("package errors errors\n");
     dump_test.expectStdErrEqual("");
     test_step.dependOn(&dump_test.step);
+    const dump_mir_test = std.Build.Step.Run.create(b, "zgo dump mir");
+    dump_mir_test.step.dependOn(b.getInstallStep());
+    dump_mir_test.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
+    dump_mir_test.addArgs(&.{ "dump", "mir" });
+    dump_mir_test.addFileArg(b.path("src/mir/testdata/every-operation.mir"));
+    dump_mir_test.expectStdOutMatch("func @\"numbers\"(i64, f64) -> (i1) nounwind {\n");
+    dump_mir_test.expectStdErrEqual("");
+    test_step.dependOn(&dump_mir_test.step);
 
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("runtime/runtime.zig"),

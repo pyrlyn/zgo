@@ -1,0 +1,117 @@
+// Every operation, for test.zig. The program does nothing useful.
+file 0 "main.go"
+
+func @"other"(ref borrowed, i64) -> (ref owned, i64)
+func @"quiet"(ref borrowed) -> (i64) nounwind
+func @"panic"({ref, ref} owned) noreturn
+
+func @"numbers"(i64, f64) -> (i1) nounwind {
+b0(%0: i64, %1: f64):
+    %2: i64 = int -9223372036854775808 !0:3:7
+    %3: i1 = int 1
+    %4: f64 = float 0x3ff0000000000000
+    %5: f32 = float 0x7fc00000
+    %6: i64 = add %0, %2
+    %7: i64 = sub %6, %2
+    %8: i64 = mul %7, %2
+    %9: i64 = sdiv %8, %2
+    %10: i64 = udiv %9, %2
+    %11: i64 = srem %10, %2
+    %12: i64 = urem %11, %2
+    %13: i64 = and %12, %2
+    %14: i64 = or %13, %2
+    %15: i64 = xor %14, %2
+    %16: i64 = shl %15, %2
+    %17: i64 = lshr %16, %2
+    %18: i64 = ashr %17, %2
+    %19: f64 = fadd %1, %4
+    %20: f64 = fsub %19, %4
+    %21: f64 = fmul %20, %4
+    %22: f64 = fdiv %21, %4
+    %23: f64 = fneg %22
+    %24: i1 = eq %0, %18
+    %25: i1 = ne %3, %24
+    %26: i1 = slt %0, %2
+    %27: i1 = sle %0, %2
+    %28: i1 = sgt %0, %2
+    %29: i1 = sge %0, %2
+    %30: i1 = ult %0, %2
+    %31: i1 = ule %0, %2
+    %32: i1 = ugt %0, %2
+    %33: i1 = uge %0, %2
+    %34: i1 = feq %1, %23
+    %35: i1 = fne %1, %23
+    %36: i1 = flt %1, %23
+    %37: i1 = fle %1, %23
+    %38: i1 = fgt %1, %23
+    %39: i1 = fge %1, %23
+    %40: i8 = trunc %0
+    %41: i16 = zext %40
+    %42: i32 = sext %41
+    %43: f32 = fptrunc %1
+    %44: f64 = fpext %43
+    %45: i32 = fptosi %44
+    %46: i64 = fptoui %5
+    %47: f32 = sitofp %42
+    %48: f64 = uitofp %46
+    %49: i64 = select %3, %0, %2
+    ret (%39)
+}
+
+func @"references"(ref borrowed, {ref, i64} owned, ptr) -> (ref owned) {
+b0(%0: ref borrowed, %1: {ref, i64} owned, %2: ptr):
+    %3: ref owned = zero
+    %4: ptr = address @"type.int"
+    %5: ref unmanaged = address @"main.global"
+    %6: ptr = function @"quiet"
+    %7: i64 = ptrtoint %0
+    %8: ref borrowed = inttoptr %7
+    %9: {ref, ref} borrowed = make (%0, %3)
+    %10: ref borrowed = extract %9, 1
+    %11: {ref, i64} owned = insert %1, 1, %7
+    %12: ref owned, %13: i64 = unpack %11
+    %14: ref unmanaged = stack [4 x {i64, ref}]
+    %15: ref owned = alloc @"type.int", %7, 3
+    %16: ref unmanaged = offset %14, %7
+    %17: ref borrowed = load %16
+    store %15, %16
+    ref_store %12, %0
+    %18: ref owned = retain %0
+    %19: ref owned, %20: ref owned = retain_n %17
+    release %19
+    release %3
+    %21: i64 = call @"quiet", (%18)
+    %22: i64 = call_indirect %6, (%18) (ref borrowed) -> (i64) nounwind
+    defer_push %20
+    yield
+    nil_check %18, to b1, unwind b9(%18)
+b1:
+    bounds_check %7, %21, to b2, unwind b9(%18)
+b2:
+    invoke @"other", (%18, %7), to b3(%18), unwind b9(%18)
+b3(%23: ref owned, %24: i64, %25: ref owned):
+    release %23
+    invoke_indirect %2, (%25) (ref borrowed) -> (i64), to b4, unwind b9(%25)
+b4(%26: i64):
+    %27: i1 = eq %26, %7
+    cond_br %27, then b5, else b6
+b5:
+    switch %26, [-5 to b6, 7 to b7(%25)], default b7(%25)
+b6:
+    %28: ref owned = zero
+    %29: {ref, ref} owned = make (%25, %28)
+    invoke @"panic", (%29), to b8, unwind b10
+b7(%30: ref owned):
+    defer_run to b11, unwind b9(%30)
+b8:
+    unreachable
+b9(%31: ref owned):
+    release %31
+    br to b12
+b10:
+    br to b12
+b11:
+    ret (%30)
+b12:
+    resume
+}

@@ -238,14 +238,19 @@ code elimination all need a closed world. For build speed:
 
 MIR is where Go semantics become explicit and where ARC lives.
 
-- SSA form, typed with *machine-level* types (iN, fN, ptr, aggregates)
-  plus a reference kind on every pointer-carrying value:
-  `owned`, `borrowed`, `unmanaged` (stack, static, raw C pointer).
+[docs/mir.md](docs/mir.md) describes every operation.
+
+- SSA form with block parameters, typed with *machine-level* types (iN,
+  fN, addresses, aggregates). An address is a `ref`, which can keep an
+  object alive, or a `ptr`, which is never counted (code, descriptors).
+  Every value with a `ref` has a reference kind: `owned`, `borrowed`,
+  `unmanaged` (stack, static, raw C pointer).
 - Explicit operations: `alloc(type, site)`, `retain`, `release`,
   `retain_n`, `load`/`store` (with `ref_store` that releases the old
   value), `nil_check`, `bounds_check`, `call` / `invoke` (with an unwind
-  edge), `defer_push`, `defer_run`, `yield` (scheduler safepoint), and
-  intrinsics for maps, channels, interfaces and strings.
+  edge), `defer_push`, `defer_run` and `yield` (scheduler safepoint).
+  Maps, channels, interfaces and strings are calls of runtime functions,
+  whose signatures have the reference kinds.
 - Every block that can be left by a panic has an explicit cleanup edge, so
   ARC insertion sees all exits, including unwinding.
 - Analyses on MIR: dominators, loops, liveness, RC identity (which values
@@ -1112,7 +1117,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 - [x] [T08](#t08-decode-verify-and-print-gsir-in-zig) Decode, verify and print GSIR in Zig ([#8](https://github.com/pyrlyn/zgo/issues/8)). Depends on: T06
 - [x] [T09](#t09-audit-gossa-against-the-go-specification) Audit go/ssa against the Go specification ([#9](https://github.com/pyrlyn/zgo/issues/9)). Depends on: T07
 - [x] [T10](#t10-type-layouts-pointer-maps-and-type-descriptors) Type layouts, pointer maps and type descriptors ([#10](https://github.com/pyrlyn/zgo/issues/10)). Depends on: T08
-- [ ] [T58](#t58-mir-data-structures-verifier-and-printer) MIR: data structures, verifier and printer ([#58](https://github.com/pyrlyn/zgo/issues/58)). Depends on: T08
+- [x] [T58](#t58-mir-data-structures-verifier-and-printer) MIR: data structures, verifier and printer ([#58](https://github.com/pyrlyn/zgo/issues/58)). Depends on: T08
 
 **Phase 2: Core code generation**
 

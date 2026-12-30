@@ -18,6 +18,7 @@ repository as it is today; the design and the task list live in the plan.
 
 - [[gsir|GSIR version 1]]: the file between the frontend and the backend. `zgo-front` writes it, `zgo dump gsir` reads it.
 - [[arc|Memory layout and type descriptors]]: what the compiler and the runtime have to agree on.
+- [[mir|MIR]]: the form of a program in which references are counted, with every operation.
 
 ## Guides
 
