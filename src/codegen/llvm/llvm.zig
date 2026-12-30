@@ -55,6 +55,31 @@ pub const Context = struct {
         return c.LLVMIntTypeInContext(context.handle, bits);
     }
 
+    pub fn floatType(context: *Context) *Type {
+        return c.LLVMFloatTypeInContext(context.handle);
+    }
+
+    pub fn doubleType(context: *Context) *Type {
+        return c.LLVMDoubleTypeInContext(context.handle);
+    }
+
+    pub fn voidType(context: *Context) *Type {
+        return c.LLVMVoidTypeInContext(context.handle);
+    }
+
+    /// A struct as C lays it out.
+    pub fn structType(context: *Context, elements: []const *Type) *Type {
+        return c.LLVMStructTypeInContext(context.handle, elements.ptr, @intCast(elements.len), 0);
+    }
+
+    /// Promises something about a function. The caller has to know that it
+    /// holds, because LLVM relies on it.
+    pub fn promise(context: *Context, function: *Value, what: enum { nounwind, noreturn }) void {
+        const name = @tagName(what);
+        const kind = c.LLVMGetEnumAttributeKindForName(name.ptr, name.len);
+        c.LLVMAddAttributeAtIndex(function, c.attribute_function, c.LLVMCreateEnumAttribute(context.handle, kind, 0));
+    }
+
     pub fn pointerType(context: *Context) *Type {
         return c.LLVMPointerTypeInContext(context.handle, 0);
     }
@@ -189,7 +214,9 @@ pub const Module = struct {
         module.* = undefined;
     }
 
+    /// LLVM would give a second function of the name another one.
     pub fn addFunction(module: Module, name: [:0]const u8, function_type: *Type) *Value {
+        std.debug.assert(c.LLVMGetNamedFunction(module.handle, name) == null);
         return c.LLVMAddFunction(module.handle, name, function_type);
     }
 
@@ -197,13 +224,26 @@ pub const Module = struct {
     /// and the linker keeps one. It has no value before `setInitializer`.
     pub fn addShared(module: Module, name: [:0]const u8, value_type: *Type, alignment: u32) *Value {
         const global = module.addConstant(name, value_type, alignment);
+        module.share(global, name);
+        return global;
+    }
+
+    /// Lets other modules define the function or variable too. All of the
+    /// definitions are equal, and the linker keeps one.
+    pub fn share(module: Module, global: *Value, name: [:0]const u8) void {
         c.LLVMSetLinkage(global, .link_once_odr);
         // ELF linkers drop a duplicate only if it is in a comdat. Mach-O has
         // none, and its linkers drop weak definitions.
         if (std.mem.find(u8, module.machine.triple, "-apple-") == null) {
             c.LLVMSetComdat(global, c.LLVMGetOrInsertComdat(module.handle, name));
         }
-        return global;
+    }
+
+    /// The variant of an intrinsic function for the types.
+    pub fn intrinsic(module: Module, name: []const u8, types: []const *Type) *Value {
+        const id = c.LLVMLookupIntrinsicID(name.ptr, name.len);
+        std.debug.assert(id != 0);
+        return c.LLVMGetIntrinsicDeclaration(module.handle, id, types.ptr, types.len);
     }
 
     /// A constant without a value that no other module defines.
@@ -224,7 +264,7 @@ pub const Module = struct {
     /// The address of a function, which another module can have.
     pub fn externalFunction(module: Module, name: [:0]const u8) *Value {
         return c.LLVMGetNamedFunction(module.handle, name) orelse
-            module.addFunction(name, functionType(c.LLVMVoidTypeInContext(module.context.handle), &.{}));
+            module.addFunction(name, functionType(module.context.voidType(), &.{}));
     }
 
     pub fn verify(module: Module) Error!void {
@@ -300,9 +340,90 @@ pub const Builder = struct {
 
     /// Adds a block to `function` and continues building at its end.
     pub fn startBlock(builder: Builder, function: *Value, name: [:0]const u8) *BasicBlock {
-        const block = c.LLVMAppendBasicBlockInContext(builder.context.handle, function, name);
-        c.LLVMPositionBuilderAtEnd(builder.handle, block);
+        const block = builder.addBlock(function, name);
+        builder.moveTo(block);
         return block;
+    }
+
+    pub fn addBlock(builder: Builder, function: *Value, name: [:0]const u8) *BasicBlock {
+        return c.LLVMAppendBasicBlockInContext(builder.context.handle, function, name);
+    }
+
+    /// Continues building at the end of `block`.
+    pub fn moveTo(builder: Builder, block: *BasicBlock) void {
+        c.LLVMPositionBuilderAtEnd(builder.handle, block);
+    }
+
+    pub fn currentBlock(builder: Builder) *BasicBlock {
+        return c.LLVMGetInsertBlock(builder.handle);
+    }
+
+    pub fn br(builder: Builder, to: *BasicBlock) void {
+        _ = c.LLVMBuildBr(builder.handle, to);
+    }
+
+    pub fn condBr(builder: Builder, condition: *Value, then: *BasicBlock, otherwise: *BasicBlock) void {
+        _ = c.LLVMBuildCondBr(builder.handle, condition, then, otherwise);
+    }
+
+    pub fn @"switch"(builder: Builder, value: *Value, default: *BasicBlock, values: []const *Value, blocks: []const *BasicBlock) void {
+        const instruction = c.LLVMBuildSwitch(builder.handle, value, default, @intCast(values.len));
+        for (values, blocks) |v, block| c.LLVMAddCase(instruction, v, block);
+    }
+
+    pub fn @"unreachable"(builder: Builder) void {
+        _ = c.LLVMBuildUnreachable(builder.handle);
+    }
+
+    /// Has no values before `addIncoming`.
+    pub fn phi(builder: Builder, value_type: *Type) *Value {
+        return c.LLVMBuildPhi(builder.handle, value_type, "");
+    }
+
+    /// Calls a function of the module with its calling convention.
+    pub fn call(builder: Builder, function: *Value, args: []const *Value) *Value {
+        const result = c.LLVMBuildCall2(builder.handle, c.LLVMGlobalGetValueType(function), function, args.ptr, @intCast(args.len), "");
+        c.LLVMSetInstructionCallConv(result, c.LLVMGetFunctionCallConv(function));
+        return result;
+    }
+
+    pub fn binary(builder: Builder, opcode: c.Opcode, a: *Value, b: *Value) *Value {
+        return c.LLVMBuildBinOp(builder.handle, opcode, a, b, "");
+    }
+
+    pub fn fneg(builder: Builder, a: *Value) *Value {
+        return c.LLVMBuildFNeg(builder.handle, a, "");
+    }
+
+    pub fn cast(builder: Builder, opcode: c.Opcode, a: *Value, to: *Type) *Value {
+        return c.LLVMBuildCast(builder.handle, opcode, a, to, "");
+    }
+
+    pub fn icmp(builder: Builder, predicate: c.IntPredicate, a: *Value, b: *Value) *Value {
+        return c.LLVMBuildICmp(builder.handle, predicate, a, b, "");
+    }
+
+    pub fn fcmp(builder: Builder, predicate: c.RealPredicate, a: *Value, b: *Value) *Value {
+        return c.LLVMBuildFCmp(builder.handle, predicate, a, b, "");
+    }
+
+    pub fn select(builder: Builder, condition: *Value, then: *Value, otherwise: *Value) *Value {
+        return c.LLVMBuildSelect(builder.handle, condition, then, otherwise, "");
+    }
+
+    pub fn extract(builder: Builder, aggregate: *Value, index: u32) *Value {
+        return c.LLVMBuildExtractValue(builder.handle, aggregate, index, "");
+    }
+
+    pub fn insert(builder: Builder, aggregate: *Value, part: *Value, index: u32) *Value {
+        return c.LLVMBuildInsertValue(builder.handle, aggregate, part, index, "");
+    }
+
+    /// A value of an aggregate type.
+    pub fn make(builder: Builder, aggregate_type: *Type, parts: []const *Value) *Value {
+        var result = c.LLVMGetPoison(aggregate_type);
+        for (parts, 0..) |part, i| result = builder.insert(result, part, @intCast(i));
+        return result;
     }
 
     pub fn ret(builder: Builder, value: *Value) void {
@@ -336,6 +457,33 @@ pub fn arrayType(element: *Type, count: u64) *Type {
 
 pub fn setInitializer(global: *Value, constant: *Value) void {
     c.LLVMSetInitializer(global, constant);
+}
+
+pub fn param(function: *Value, i: usize) *Value {
+    return c.LLVMGetParam(function, @intCast(i));
+}
+
+/// Gives a phi its value for the way from `block`.
+pub fn addIncoming(phi: *Value, value: *Value, block: *BasicBlock) void {
+    c.LLVMAddIncoming(phi, &.{value}, &.{block}, 1);
+}
+
+pub fn setConvention(function: *Value, convention: c.CallConv) void {
+    c.LLVMSetFunctionCallConv(function, convention);
+}
+
+pub fn hide(global: *Value) void {
+    c.LLVMSetVisibility(global, .hidden);
+}
+
+/// All bits are zero.
+pub fn constZero(value_type: *Type) *Value {
+    return c.LLVMConstNull(value_type);
+}
+
+/// A constant with the bits of the integer `bits`, which has the same size.
+pub fn constBits(value_type: *Type, bits: *Value) *Value {
+    return c.LLVMConstBitCast(bits, value_type);
 }
 
 /// `value` holds the bits of the constant; LLVM drops those above the width.

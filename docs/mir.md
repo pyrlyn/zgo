@@ -12,8 +12,10 @@ MIR is the form of a program between [[gsir|GSIR]] and LLVM IR. GSIR has Go's op
 everything that Go does without saying it is an operation: nil and bounds checks, panics, and the counts of
 references. [[Architecture]] shows where it sits.
 
-[src/mir](../src/mir) has the data structures, a builder, the text form, the verifier and the analyses. Nothing makes
-MIR from GSIR yet; that starts with T11 in [PLAN.md](../PLAN.md#17-task-index).
+[src/mir](../src/mir) has the data structures, a builder, the text form, the verifier and the analyses.
+[src/lower/lower.zig](../src/lower/lower.zig) makes MIR from GSIR, so far for functions with numbers only, and
+[src/codegen/llvm/function.zig](../src/codegen/llvm/function.zig) makes LLVM IR from the operations without memory,
+references and unwinding.
 
 ```mir
 file 0 "main.go"
@@ -121,14 +123,14 @@ The operands and the result have one type. None of these has references, except 
 | `sdiv`, `srem` | with a sign, rounded to zero. The smallest number divided by -1 is itself, with the remainder 0. The divisor must not be 0 | no references |
 | `udiv`, `urem` | without a sign. The divisor must not be 0 | no references |
 | `and`, `or`, `xor` | bit by bit | no references |
-| `shl`, `lshr`, `ashr` | shifted. The second operand has to be less than the number of bits | no references |
+| `shl`, `lshr`, `ashr` | shifted by the second operand modulo the number of bits | no references |
 | `fadd`, `fsub`, `fmul`, `fdiv`, `fneg` | IEEE 754. Never fused | no references |
 | `eq`, `ne` | `i1`, for integers and addresses | borrows both |
 | `slt`, `sle`, `sgt`, `sge` | `i1`, with a sign | no references |
 | `ult`, `ule`, `ugt`, `uge` | `i1`, without a sign | no references |
 | `feq`, `fne`, `flt`, `fle`, `fgt`, `fge` | `i1`. With a NaN only `fne` is true | no references |
 
-Lowering adds the checks of the divisor and the shift that Go asks for.
+Lowering adds what Go asks for: the check of the divisor, and the results of longer shifts.
 
 ### Conversions
 
@@ -185,7 +187,8 @@ An address is a `ptr` or a `ref`. The operations borrow it, and it must not be n
 | `yield` | lets the scheduler run other goroutines | no references |
 
 A signature is `(T, ...) -> (T, ...)`. `nounwind` behind it means that no panic leaves the function, and `noreturn` that
-it does not return. Maps, channels, interfaces and strings need no operations: they are calls of runtime functions,
+it does not return. `c_abi` stands for the calling convention of C, which the functions of the runtime have; the others
+have [[abi|the one of zgo]]. Maps, channels, interfaces and strings need no operations: they are calls of runtime functions,
 whose signatures say what they consume.
 
 ### The end of a block
@@ -213,6 +216,7 @@ same values.
 reading it gives the same module.
 
 - `//` starts a comment, up to the end of the line. Each operation is in one line.
+- `func shared` is a function that other modules can have too, such as an instance. The linker keeps one.
 - Names are strings with Zig's escape sequences, behind an `@`.
 - Files, blocks and values have numbers. Files and blocks are in order; values can have any, but a new one for each.
 - `!FILE:LINE:COLUMN` behind an operation is its position in the source.

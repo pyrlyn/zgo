@@ -16,8 +16,8 @@ const TypeIndex = gsir.TypeIndex;
 /// Of each target.
 const type_count = 1200;
 
-const Target = struct { goos: []const u8, goarch: []const u8 };
-const targets: []const Target = &.{
+pub const Target = struct { goos: []const u8, goarch: []const u8 };
+pub const targets: []const Target = &.{
     .{ .goos = "darwin", .goarch = "arm64" },
     .{ .goos = "darwin", .goarch = "amd64" },
     .{ .goos = "linux", .goarch = "arm64" },
@@ -327,7 +327,7 @@ fn variables(arena: Allocator, file: *const gsir.File, path: []const u8) ![]cons
 }
 
 /// Returns what the command prints.
-fn run(arena: Allocator, dir: std.Io.Dir, argv: []const []const u8, target: ?Target) ![]const u8 {
+pub fn run(arena: Allocator, dir: std.Io.Dir, argv: []const []const u8, target: ?Target) ![]const u8 {
     var environ = try testing.environ.createMap(arena);
     for ([_][2][]const u8{ .{ "GOWORK", "off" }, .{ "GOFLAGS", "" }, .{ "GOTOOLCHAIN", "local" }, .{ "CGO_ENABLED", "0" } }) |setting| {
         try environ.put(setting[0], setting[1]);
@@ -381,13 +381,18 @@ fn writeAssertions(w: *Writer, layouts: Layouts, types: []const TypeIndex) !void
     try w.writeAll(")\n");
 }
 
-fn writeFile(dir: std.Io.Dir, path: []const u8, data: []const u8) !void {
+pub fn writeFile(dir: std.Io.Dir, path: []const u8, data: []const u8) !void {
     if (std.fs.path.dirname(path)) |parent| try dir.createDirPath(io, parent);
     try dir.writeFile(io, .{ .sub_path = path, .data = data });
 }
 
+pub const host: Target = .{
+    .goos = if (@import("builtin").os.tag == .macos) "darwin" else "linux",
+    .goarch = if (@import("builtin").cpu.arch == .aarch64) "arm64" else "amd64",
+};
+
 /// Reads a file that `encode` has left in `dir`.
-fn load(arena: Allocator, dir: std.Io.Dir, path: []const u8) !gsir.File {
+pub fn load(arena: Allocator, dir: std.Io.Dir, path: []const u8) !gsir.File {
     const bytes = try dir.readFileAlloc(io, try std.fmt.allocPrint(arena, "out/{s}.gsir", .{path}), arena, .unlimited);
     var problem: gsir.Problem = .{};
     return frontend.read(arena, bytes, &problem);
@@ -491,10 +496,6 @@ test "generated types have the layouts and descriptors of stock Go" {
     }
 
     // The host's, linked and read by a program.
-    const host: Target = .{
-        .goos = if (@import("builtin").os.tag == .macos) "darwin" else "linux",
-        .goarch = if (@import("builtin").cpu.arch == .aarch64) "arm64" else "amd64",
-    };
     _ = try frontend.encode(arena, tmp.dir, "./again", host.goos, host.goarch);
     inline for (.{ "types", "again" }) |package| {
         const path = "example.com/layout/" ++ package;

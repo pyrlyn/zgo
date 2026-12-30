@@ -70,6 +70,7 @@ fn expectSameModule(a: *const mir.Module, b: *const mir.Module) !void {
     for (a.functions.items, b.functions.items) |f, g| {
         try testing.expectEqualStrings(f.name, g.name);
         try expectSame(a, b, f.signature, g.signature);
+        try testing.expectEqual(f.shared, g.shared);
         try expectSame(a, b, f.values.items, g.values.items);
         try testing.expectEqual(f.blocks.items.len, g.blocks.items.len);
         for (f.blocks.items, g.blocks.items) |x, y| {
@@ -141,6 +142,7 @@ test "the text of any operation gives the same operation" {
             const f = try m.addFunction(name, .{});
             var r: Random = .{ .b = .{ .module = &m, .function = f }, .random = random };
             m.functionAt(f).signature = try r.any(mir.Signature);
+            m.functionAt(f).shared = random.boolean();
         }
         for (0..3) |_| try m.files.append(arena, try (Random{ .b = .{ .module = &m, .function = @fromBackingInt(0) }, .random = random }).any([]const u8));
         for (0..2) |i| {

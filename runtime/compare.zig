@@ -5,6 +5,7 @@ const abi = @import("abi.zig");
 const Comparison = abi.Comparison;
 const Type = abi.Type;
 const Wyhash = std.hash.Wyhash;
+const fail = @import("fail.zig").fail;
 
 comptime {
     for (std.enums.values(Comparison.How)) |how| {
@@ -72,13 +73,13 @@ fn Interface(comptime has_methods: bool) type {
         fn equal(_: *const Type, a: *const anyopaque, b: *const anyopaque) callconv(.c) bool {
             const t = dynamicType(a) orelse return dynamicType(b) == null;
             if (dynamicType(b) != t) return false;
-            const comparison = t.comparison orelse fail("comparing uncomparable type ", t);
+            const comparison = t.comparison orelse fail("comparing uncomparable type ", t.name.get());
             return comparison.equal(t, data(t, a), data(t, b));
         }
 
         fn hash(_: *const Type, value: *const anyopaque, seed: u64) callconv(.c) u64 {
             const t = dynamicType(value) orelse return seed;
-            const comparison = t.comparison orelse fail("hash of unhashable type ", t);
+            const comparison = t.comparison orelse fail("hash of unhashable type ", t.name.get());
             return comparison.hash(t, data(t, value), seed ^ t.hash);
         }
 
@@ -134,10 +135,4 @@ fn as(comptime T: type, value: *const anyopaque) *const T {
 
 fn bytes(value: *const anyopaque, len: u64) []const u8 {
     return @as([*]const u8, @ptrCast(value))[0..len];
-}
-
-/// Ends the program like a panic that nobody recovers.
-fn fail(comptime text: []const u8, t: *const Type) noreturn {
-    std.debug.print("panic: runtime error: {s}{s}\n", .{ text, t.name.get() });
-    std.process.exit(2);
 }

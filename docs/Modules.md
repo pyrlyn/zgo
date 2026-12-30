@@ -110,12 +110,28 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 - **Tests:** in `layout.zig`, and `descriptor_test.zig` with the programs in [test/layout](../test/layout), which compares
   1,200 generated types with stock Go for four targets.
 
+## Lowering and code generation
+
+- **Path:** [src/lower/lower.zig](../src/lower/lower.zig),
+  [src/codegen/llvm/function.zig](../src/codegen/llvm/function.zig)
+- **Purpose:** the functions of a package, from GSIR to [[mir|MIR]] and from there to LLVM IR. [[abi]] specifies how
+  they call each other.
+- **Entry points:** `lower(arena, gpa, file, problem)` returns the MIR module of a verified GSIR file.
+  `generate(module, gpa, mir_module, problem)` adds the functions of a verified MIR module to an LLVM module.
+- **Behaviour worth knowing:** both support numbers, control flow and direct calls so far. Anything else is
+  `error.Unsupported`, and `problem` names it, in lowering with the position in the source.
+- **Depends on:** the GSIR reader, MIR and the LLVM binding.
+- **Tests:** in `lower.zig`, and `function_test.zig` with the programs in [test/scalars](../test/scalars). It compiles
+  every operator for every type of number, runs it with values such as the smallest and the largest, with and without
+  LLVM's optimizations, and compares about 300,000 results with stock Go.
+
 ## Runtime
 
 - **Path:** [runtime](../runtime)
 - **Purpose:** the part of a compiled program that is not Go. It has no allocator or scheduler yet.
 - **Files:** `runtime.zig` is the root. `abi.zig` declares what the compiler and the runtime share, and is also a module
-  of the compiler. `compare.zig` has the comparisons and hashes to which type descriptors refer.
+  of the compiler. `compare.zig` has the comparisons and hashes to which type descriptors refer, `arithmetic.zig` what
+  generated code calls for numbers, and `fail.zig` the end of a program after a panic.
 - **Depends on:** the Zig standard library only.
 
 ## MIR

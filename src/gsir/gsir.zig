@@ -258,6 +258,17 @@ pub const Function = struct {
     recover: Block = .entry,
     blocks: []const []const Instruction = &.{},
 
+    /// The blocks to which each block can go.
+    pub fn successors(f: *const Function, arena: std.mem.Allocator) std.mem.Allocator.Error![]const []const u32 {
+        const result = try arena.alloc([]const u32, f.blocks.len);
+        for (f.blocks, result) |block, *all| all.* = switch (block[block.len - 1].op) {
+            .jump => |to| try arena.dupe(u32, &.{@backingInt(to)}),
+            .@"if" => |branch| try arena.dupe(u32, &.{ @backingInt(branch.then), @backingInt(branch.@"else") }),
+            else => &.{},
+        };
+        return result;
+    }
+
     pub const Kind = enum(u8) {
         imported,
         defined,
