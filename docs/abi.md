@@ -101,6 +101,23 @@ They are in [runtime/memory.zig](../runtime/memory.zig), [runtime/slice.zig](../
 [runtime/string.zig](../runtime/string.zig) and [runtime/compare.zig](../runtime/compare.zig). Lowering also calls
 `memcmp` of the C library, for values that are equal exactly if all their bytes are.
 
+These two are in [runtime/print.zig](../runtime/print.zig) and [runtime/entry.zig](../runtime/entry.zig):
+
+| Function | What it does |
+| --- | --- |
+| `zgo_print(ref items, i64 count, i32 line)` | the builtins `print` and, if `line` is 1, `println`. An item is a `PrintItem` of [runtime/abi.zig](../runtime/abi.zig): what the value is, and up to three words with its parts. Statements of several threads do not mix |
+| `zgo_argument_count() -> i64`, `zgo_argument(i64 index, ref to)` | the arguments of the program, the first one with its name. The second one writes a string to `to`, whose bytes the system keeps |
+
+## The start of a program
+
+`libzgort.a` has the function `main` of C. It keeps the arguments and calls `zgo_main`, which the driver makes for each
+program: it calls `path.init` of the packages [[gsir#Packages|in order]] and then `main.main`. When that returns, the
+program ends with code 0.
+
+A package-level variable is data with the name in GSIR. It is zero at the start, and `path.init` gives it its value.
+
+The functions of methods in [[arc|type descriptors]] are null, because nothing makes them yet (T16).
+
 ## Slices and strings
 
 - `append` compares the new length with the capacity in the code of the function, and only calls the runtime to grow.

@@ -1,0 +1,281 @@
+//! `zgo build`: makes an executable from a package `main` and everything that
+//! it imports.
+
+const std = @import("std");
+const builtin = @import("builtin");
+const gsir = @import("gsir/gsir.zig");
+const mir = @import("mir/mir.zig");
+const lowering = @import("lower/lower.zig");
+const object = @import("codegen/llvm/object.zig");
+const front_end = @import("front.zig");
+const Front = front_end.Front;
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+
+const Options = struct {
+    /// Null selects the name of the package or file, like stock Go.
+    output: ?[]const u8 = null,
+    level: u2 = 2,
+    packages: []const []const u8 = &.{},
+
+    /// Null after it has written what is wrong.
+    fn parse(arena: Allocator, args: []const []const u8, err: *Io.Writer) !?Options {
+        var options: Options = .{};
+        var i: usize = 0;
+        while (i < args.len and std.mem.startsWith(u8, args[i], "-")) : (i += 1) {
+            const arg = args[i];
+            if (std.mem.eql(u8, arg, "-o")) {
+                i += 1;
+                if (i == args.len) {
+                    try err.writeAll("zgo build: -o needs the name of a file\n");
+                    return null;
+                }
+                options.output = args[i];
+            } else if (arg.len == 3 and arg[1] == 'O' and arg[2] >= '0' and arg[2] <= '3') {
+                options.level = @intCast(arg[2] - '0');
+            } else {
+                try err.print("zgo build: unknown option \"{s}\"\n", .{arg});
+                return null;
+            }
+        }
+        options.packages = args[i..];
+        // The go command has this rule too.
+        for (options.packages) |package| if (options.packages.len > 1 and !std.mem.endsWith(u8, package, ".go")) {
+            try err.writeAll("zgo build: name one package, or the files of one\n");
+            return null;
+        };
+        if (options.output == null and options.packages.len > 0 and std.mem.endsWith(u8, options.packages[0], ".go")) {
+            options.output = try arena.dupe(u8, std.fs.path.stem(options.packages[0]));
+        }
+        return options;
+    }
+};
+
+/// Returns the exit code.
+pub fn run(init: std.process.Init, args: []const []const u8, err: *Io.Writer) !u8 {
+    const arena = init.arena.allocator();
+    const options = try Options.parse(arena, args, err) orelse return 2;
+    const front = try Front.run(init, options.packages, err) orelse return 1;
+    defer front.deinit();
+    if (front.names.len != 1) {
+        try err.writeAll("zgo build: name one package, or the files of one\n");
+        return 2;
+    }
+    var build: Build = .{ .arena = arena, .gpa = init.gpa, .front = &front, .level = options.level };
+    if (!try build.compile(front.names[0])) return 1;
+    try build.addEntry();
+    const main = build.packages.keys()[0];
+    return if (try build.link(options.output orelse outputName(main))) 0 else 1;
+}
+
+/// The last part of an import path that is not a version, such as `v2`.
+fn outputName(path: []const u8) []const u8 {
+    const last = std.fs.path.basenamePosix(path);
+    const digits = std.mem.cutPrefix(u8, last, "v") orelse return last;
+    const version = std.fmt.parseInt(u32, digits, 10) catch return last;
+    if (version < 2 or digits[0] == '0') return last;
+    const parent = std.fs.path.dirnamePosix(path) orelse return last;
+    return std.fs.path.basenamePosix(parent);
+}
+
+const Package = struct {
+    imports: []const []const u8,
+    /// Whether its function `init` does something.
+    has_init: bool,
+};
+
+const Build = struct {
+    arena: Allocator,
+    gpa: Allocator,
+    front: *const Front,
+    level: u2,
+    /// By import path. The first one is `main`.
+    packages: std.StringArrayHashMapUnmanaged(Package) = .empty,
+    objects: std.ArrayList([]const u8) = .empty,
+
+    /// Makes an object from each package. False after it has written what is
+    /// wrong.
+    fn compile(build: *Build, main: []const u8) !bool {
+        var names: std.ArrayList([]const u8) = .empty;
+        try names.append(build.arena, main);
+        var next: usize = 0;
+        while (next < names.items.len) : (next += 1) {
+            var scratch: std.heap.ArenaAllocator = .init(build.gpa);
+            defer scratch.deinit();
+            const file = try build.front.read(scratch.allocator(), names.items[next]) orelse return false;
+            const path = file.string(file.packages[0].path);
+            if (next == 0 and !try build.checkMain(&file)) return false;
+
+            var imports: std.ArrayList([]const u8) = .empty;
+            for (file.packages) |package| if (package.direct) {
+                try imports.append(build.arena, try build.arena.dupe(u8, file.string(package.path)));
+            };
+            const entry = try build.packages.getOrPut(build.arena, try build.arena.dupe(u8, path));
+            entry.value_ptr.* = .{ .imports = imports.items, .has_init = hasInit(&file, path) };
+            for (imports.items) |import| {
+                const name = try front_end.fileName(build.arena, import);
+                for (names.items) |known| {
+                    if (std.mem.eql(u8, known, name)) break;
+                } else try names.append(build.arena, name);
+            }
+            if (!try build.compilePackage(scratch.allocator(), &file)) return false;
+        }
+        return true;
+    }
+
+    fn checkMain(build: *Build, file: *const gsir.File) !bool {
+        const package = file.packages[0];
+        const err = build.front.err;
+        if (!std.mem.eql(u8, file.string(package.name), "main")) {
+            try err.print("zgo build: {s} is not a main package\n", .{file.string(package.path)});
+            return false;
+        }
+        const goos = if (builtin.os.tag == .macos) "darwin" else "linux";
+        const goarch = if (builtin.cpu.arch == .aarch64) "arm64" else "amd64";
+        if (!std.mem.eql(u8, file.goos, goos) or !std.mem.eql(u8, file.goarch, goarch)) {
+            try err.print("zgo build: building for {s}/{s} on {s}/{s} is not supported yet\n", .{ file.goos, file.goarch, goos, goarch });
+            return false;
+        }
+        return true;
+    }
+
+    fn hasInit(file: *const gsir.File, path: []const u8) bool {
+        for (file.functions) |f| {
+            const suffix = std.mem.cutPrefix(u8, file.string(f.symbol), path) orelse continue;
+            if (f.kind.hasBody() and std.mem.eql(u8, suffix, ".init")) return f.blocks.len > 1 or f.blocks[0].len > 1;
+        }
+        return false;
+    }
+
+    fn compilePackage(build: *Build, scratch: Allocator, file: *const gsir.File) !bool {
+        var problem: gsir.Problem = .{};
+        const lowered = lowering.lower(scratch, build.gpa, file, &problem) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            error.BadGsir, error.Unsupported => {
+                try build.front.err.print("{f}\n", .{problem});
+                return false;
+            },
+        };
+        return build.addObject(scratch, &lowered.module, .{ .file = file, .used = lowered.descriptors });
+    }
+
+    fn addObject(build: *Build, scratch: Allocator, m: *const mir.Module, types: ?object.Types) !bool {
+        // A mistake of the compiler must not end in a wrong program.
+        var bad: mir.Problem = .{};
+        mir.verify(build.gpa, m, &bad) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            error.BadMir => std.debug.panic("wrong MIR: {f}", .{bad}),
+        };
+        var problem: []const u8 = "";
+        const bytes = object.make(scratch, build.gpa, m, types, .{ .level = build.level }, &problem) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            error.Failed => {
+                try build.front.err.print("zgo: {s}\n", .{problem});
+                return false;
+            },
+        };
+        const path = try std.fmt.allocPrint(build.arena, "{s}/{d}.o", .{ build.front.work, build.objects.items.len });
+        try Io.Dir.cwd().writeFile(build.front.io, .{ .sub_path = path, .data = bytes });
+        try build.objects.append(build.arena, path);
+        return true;
+    }
+
+    /// Adds the function that runtime/entry.zig calls.
+    fn addEntry(build: *Build) !void {
+        var m: mir.Module = .{ .arena = build.arena };
+        var b: mir.Builder = .{ .module = &m, .function = try m.addFunction("zgo_main", .{ .nounwind = true, .c_abi = true }) };
+        _ = try b.startBlock(&.{});
+        for (try initOrder(build.arena, &build.packages)) |path| try build.addCall(&b, path, "init");
+        try build.addCall(&b, build.packages.keys()[0], "main");
+        try b.end(.{ .ret = .{ .values = &.{} } });
+        std.debug.assert(try build.addObject(build.arena, &m, null));
+    }
+
+    fn addCall(build: *Build, b: *mir.Builder, path: []const u8, name: []const u8) !void {
+        const symbol = try std.fmt.allocPrint(build.arena, "{s}.{s}", .{ path, name });
+        const function = try b.module.addFunction(symbol, .{ .nounwind = true });
+        _ = try b.add(.{ .call = .{ .function = function, .args = &.{} } }, &.{});
+    }
+
+    fn link(build: *Build, output: []const u8) !bool {
+        const err = build.front.err;
+        const bin = try std.process.executableDirPathAlloc(build.front.io, build.arena);
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(build.arena, &.{ "zig", "cc", "-o", output });
+        try argv.appendSlice(build.arena, build.objects.items);
+        try argv.append(build.arena, try std.fs.path.resolve(build.arena, &.{ bin, "../lib/libzgort.a" }));
+        const result = std.process.run(build.arena, build.front.io, .{ .argv = argv.items }) catch |e| {
+            try err.print("zgo: cannot run zig cc, which links the program: {t}\n", .{e});
+            return false;
+        };
+        const ok = result.term == .exited and result.term.exited == 0;
+        if (!ok) try err.print("zgo: zig cc cannot link the program\n{s}", .{result.stderr});
+        return ok;
+    }
+};
+
+/// The packages whose `init` does something, in the order of stock Go. The
+/// linker of Go takes, again and again, the first name among the packages
+/// whose imports are initialized. Packages without anything to initialize, in
+/// themselves and in what they import, do not count.
+fn initOrder(arena: Allocator, packages: *const std.StringArrayHashMapUnmanaged(Package)) Allocator.Error![]const []const u8 {
+    const count = packages.count();
+    // Imports in the order of `packages` can come before or after the
+    // package, so this goes on until nothing changes.
+    const has_task = try arena.alloc(bool, count);
+    for (packages.values(), has_task) |package, *has| has.* = package.has_init;
+    var changed = true;
+    while (changed) {
+        changed = false;
+        for (packages.values(), has_task) |package, *has| {
+            if (has.*) continue;
+            for (package.imports) |import| if (has_task[packages.getIndex(import).?]) {
+                has.* = true;
+                changed = true;
+            };
+        }
+    }
+
+    // How many imports still have to be initialized, and who waits for each.
+    const missing = try arena.alloc(u32, count);
+    @memset(missing, 0);
+    const waiting = try arena.alloc(std.ArrayList(u32), count);
+    @memset(waiting, .empty);
+    var ready: std.PriorityQueue(u32, []const []const u8, compareNames) = .initContext(packages.keys());
+    for (packages.values(), has_task, 0..) |package, has, i| {
+        if (!has) continue;
+        for (package.imports) |import| {
+            const on = packages.getIndex(import).?;
+            if (!has_task[on]) continue;
+            missing[i] += 1;
+            try waiting[on].append(arena, @intCast(i));
+        }
+        if (missing[i] == 0) try ready.push(arena, @intCast(i));
+    }
+    var order: std.ArrayList([]const u8) = .empty;
+    while (ready.pop()) |i| {
+        if (packages.values()[i].has_init) try order.append(arena, packages.keys()[i]);
+        for (waiting[i].items) |other| {
+            missing[other] -= 1;
+            if (missing[other] == 0) try ready.push(arena, other);
+        }
+    }
+    return order.items;
+}
+
+fn compareNames(paths: []const []const u8, a: u32, b: u32) std.math.Order {
+    return std.mem.order(u8, paths[a], paths[b]);
+}
+
+test "names of executables" {
+    for ([_][2][]const u8{
+        .{ "command", "command" },
+        .{ "example.com/a/b", "b" },
+        .{ "example.com/a/v2", "a" },
+        .{ "example.com/a/v10", "a" },
+        .{ "example.com/a/v1", "v1" },
+        .{ "example.com/a/v02", "v02" },
+        .{ "example.com/a/version", "version" },
+        .{ "v2", "v2" },
+    }) |case| try std.testing.expectEqualStrings(case[1], outputName(case[0]));
+}

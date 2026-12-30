@@ -7,6 +7,7 @@ comptime {
     _ = @import("compare.zig");
     _ = @import("memory.zig");
     _ = @import("panic.zig");
+    _ = @import("print.zig");
     _ = @import("slice.zig");
     _ = @import("string.zig");
 }
@@ -14,4 +15,5 @@ comptime {
 test {
     _ = abi;
     _ = @import("panic.zig");
+    _ = @import("print.zig");
 }

@@ -426,7 +426,7 @@ fn writeObject(arena: Allocator, dir: std.Io.Dir, path: []const u8, table: [:0]c
     defer module.deinit();
 
     var problem: gsir.Problem = .{};
-    var descriptors: Descriptors = try .init(arena, module, file, .{ .reflection = true }, &problem);
+    var descriptors: Descriptors = try .init(arena, module, file, .{ .reflection = true, .methods = true }, &problem);
     const values = try arena.alloc(*llvm.Value, 1 + types.len);
     const value_types = try arena.alloc(*llvm.Type, values.len);
     @memset(value_types, context.pointerType());

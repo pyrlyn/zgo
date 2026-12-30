@@ -12,12 +12,16 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 
 ## zgo driver
 
-- **Path:** [src/main.zig](../src/main.zig), [src/dump.zig](../src/dump.zig)
-- **Purpose:** the `zgo` command line. It has the commands `dump gsir`, `help` and `version`.
+- **Path:** [src/main.zig](../src/main.zig), [src/build.zig](../src/build.zig), [src/dump.zig](../src/dump.zig),
+  [src/front.zig](../src/front.zig)
+- **Purpose:** the `zgo` command line. It has the commands `build`, `dump`, `help` and `version`.
 - **Entry points:** `main` sets up buffered stdout and stderr; `run` handles one command line and
-  returns the exit code, which keeps it testable without a process. `dump.gsir` runs `zgo-front` with
-  a new directory for its files and removes the directory afterwards.
-- **Depends on:** the GSIR reader; the `zgo-front` next to the executable at run time; the LLVM
+  returns the exit code, which keeps it testable without a process. `Front.run` in `front.zig` runs `zgo-front` with
+  a new directory for its files, and `Front.deinit` removes the directory. `build.run` makes an object from each
+  package in there, one after the other, and one with the function `zgo_main`, which initializes the packages in
+  the [[gsir#Packages|order of stock Go]] and calls `main.main`. `zig cc` links them with `libzgort.a`.
+- **Depends on:** the GSIR reader, lowering and code generation; the `zgo-front` next to the executable,
+  `../lib/libzgort.a` and the `zig` on `PATH` at run time; the LLVM
   binding, for the LLVM version; and the `versions` options module that
   [build.zig](../build.zig) generates with the zgo version (from
   [build.zig.zon](../build.zig.zon)) and the Go version (from `go env GOVERSION` in `frontend`).
@@ -113,13 +117,15 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 ## Lowering and code generation
 
 - **Path:** [src/lower/lower.zig](../src/lower/lower.zig),
-  [src/codegen/llvm/function.zig](../src/codegen/llvm/function.zig)
-- **Purpose:** the functions of a package, from GSIR to [[mir|MIR]] and from there to LLVM IR. [[abi]] specifies how
+  [src/codegen/llvm/function.zig](../src/codegen/llvm/function.zig),
+  [src/codegen/llvm/object.zig](../src/codegen/llvm/object.zig)
+- **Purpose:** the functions and variables of a package, from GSIR to [[mir|MIR]] and from there to LLVM IR. [[abi]] specifies how
   they call each other.
 - **Entry points:** `lower(arena, gpa, file, problem)` returns the MIR module of a verified GSIR file, and the types whose
   descriptors it needs.
-  `generate(module, gpa, mir_module, problem)` adds the functions of a verified MIR module to an LLVM module.
-- **Behaviour worth knowing:** both support numbers, control flow, direct calls, memory, arrays, structs, strings, slices
+  `generate(module, gpa, mir_module, problem)` adds the functions and data of a verified MIR module to an LLVM module.
+  `object.make` does all that LLVM has to do for a MIR module, and returns the bytes of the object file.
+- **Behaviour worth knowing:** both support numbers, control flow, direct calls, memory, package-level variables, `print`, arrays, structs, strings, slices
   and type assertions to types without methods so far. Anything else is `error.Unsupported`, and `problem` names it, in lowering with the
   position in the source. Nothing counts references yet.
 - **Depends on:** the GSIR reader, type layouts, MIR and the LLVM binding.
@@ -133,11 +139,13 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 
 - **Path:** [runtime](../runtime)
 - **Purpose:** the part of a compiled program that is not Go. It has no scheduler yet, and never frees memory.
-- **Files:** `runtime.zig` is the root. `abi.zig` declares what the compiler and the runtime share, and is also a module
+- **Files:** `entry.zig` is the root of the static library `libzgort.a`, with the function `main` and the arguments of the
+  program. `runtime.zig` has everything else, and is the root of the tests. `abi.zig` declares what the compiler and the runtime share, and is also a module
   of the compiler. `compare.zig` has the comparisons and hashes to which type descriptors refer, `arithmetic.zig` the
   division of complex numbers, `memory.zig` new objects, `slice.zig` and `string.zig` what Go does with slices and
-  strings, and `panic.zig` the end of a program after a panic.
-- **Depends on:** the Zig standard library only.
+  strings, `print.zig` the builtins `print` and `println`, and `panic.zig` the end of a program after a panic.
+- **Depends on:** the Zig standard library, and libc for the start of the program.
+- **Tests:** in the files, and the programs of [test/run](../test/run) and [test/entry](../test/entry).
 
 ## MIR
 
@@ -192,7 +200,7 @@ These directories hold only a `.gitkeep` file. Their intended contents are in
 | --- | --- |
 | `src/analysis` | Call graph, escape analysis, cycle types, summaries |
 | `src/arc` | Retain and release insertion, optimizer, balance checker |
-| `src/link` | Linking |
+| `src/link` | Linking, which `src/build.zig` leaves to `zig cc` so far |
 | `runtime/{alloc,rc,cycle,sched,chan,select,map,iface,defer,reflect,netpoll,timer,os}` | The Zig runtime |
 | `overlay` | Go sources that replace `GOROOT` packages |
 | `third_party/goroot` | A pinned `GOROOT/src` snapshot, or a fetched one |

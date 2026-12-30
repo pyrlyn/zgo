@@ -1,4 +1,4 @@
-// unsupported: zgo has no build command yet
+// unsupported: zgo has no recover yet
 
 // A deferred method can recover, even if the call goes through a function
 // that the compiler made (docs/go-ssa-audit.md).

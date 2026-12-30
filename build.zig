@@ -49,6 +49,18 @@ pub fn build(b: *std.Build) void {
     const llvm_version = linkLlvm(b, exe.root_module);
     b.installArtifact(exe);
 
+    const runtime = b.addLibrary(.{
+        .name = "zgort",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("runtime/entry.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .pic = true,
+        }),
+    });
+    b.installArtifact(runtime);
+
     const go_build = goCommand(b, &.{ "build", "-trimpath", "-o" });
     // Go tracks its own inputs and caches its own output.
     go_build.has_side_effects = true;
@@ -99,6 +111,27 @@ pub fn build(b: *std.Build) void {
     dump_mir_test.expectStdOutMatch("func @\"numbers\"(i64, f64) -> (i1) nounwind {\n");
     dump_mir_test.expectStdErrEqual("");
     test_step.dependOn(&dump_mir_test.step);
+
+    const build_test = std.Build.Step.Run.create(b, "zgo build");
+    build_test.step.dependOn(b.getInstallStep());
+    build_test.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
+    build_test.addArgs(&.{ "build", "-o" });
+    const entry = build_test.addOutputFileArg("entry");
+    build_test.addFileArg(b.path("test/entry/main.go"));
+    build_test.has_side_effects = true;
+    const entry_test = std.Build.Step.Run.create(b, "test/entry");
+    entry_test.addFileArg(entry);
+    entry_test.addArgs(&.{ "a", "", "b c" });
+    entry_test.expectStdErrEqual("hello, world\n1 1 a\n2 0 \n3 3 b c\n");
+    test_step.dependOn(&entry_test.step);
+    // Nothing of the runtime of stock Go may be in the program.
+    const symbols_test = b.addSystemCommand(&.{
+        "sh", "-ec", "symbols=$(go tool nm \"$0\")\necho \"$symbols\" | grep zgo_main\n! echo \"$symbols\" | grep -E '[ _]runtime[./]' >&2",
+    });
+    symbols_test.setName("symbols of test/entry");
+    symbols_test.addFileArg(entry);
+    symbols_test.expectStdErrEqual("");
+    test_step.dependOn(&symbols_test.step);
 
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("runtime/runtime.zig"),

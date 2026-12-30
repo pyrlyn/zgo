@@ -1,4 +1,4 @@
-// unsupported: zgo has no build command yet
+// unsupported: zgo has no interface values yet
 
 // Constants to which go/ssa gives another type than the specification
 // (docs/go-ssa-audit.md): a comparison of two nils, and a complex constant that

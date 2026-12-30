@@ -54,3 +54,39 @@ b0:
 b1:
     br to b1
 }
+
+data @"zgo_test_target" size 16 align 8 [8: i64 1000]
+
+data @"zgo_test_table" size 40 align 32 [1: i8 -2, 8: @"zgo_test_target" + 8, 16: "seven", 28: i32 30]
+
+func @"zgo_test_data"(i64) -> (i64) nounwind c_abi {
+b0(%0: i64):
+    %1: ref unmanaged = address @"zgo_test_table"
+    %2: i64 = int 1
+    %3: ref unmanaged = offset %1, %2
+    %4: i64 = int 8
+    %5: ref unmanaged = offset %1, %4
+    %6: i64 = int 16
+    %7: ref unmanaged = offset %1, %6
+    %8: i64 = int 28
+    %9: ref unmanaged = offset %1, %8
+    %10: i8 = load %3
+    %11: ref unmanaged = load %5
+    %12: i64 = load %11
+    %13: i64 = add %12, %0
+    store %13, %11
+    %14: ref unmanaged = load %7
+    %15: i8 = load %14
+    %16: i32 = load %9
+    %17: i64 = sext %10
+    %18: i64 = zext %15
+    %19: i64 = sext %16
+    %20: i64 = add %13, %17
+    %21: i64 = add %20, %18
+    %22: i64 = add %21, %19
+    %23: i64 = ptrtoint %1
+    %24: i64 = int 31
+    %25: i64 = and %23, %24
+    %26: i64 = add %22, %25
+    ret (%26)
+}

@@ -7,11 +7,11 @@ const io = testing.io;
 const gsir = @import("../../gsir/gsir.zig");
 const mir = @import("../../mir/mir.zig");
 const lowering = @import("../../lower/lower.zig");
-const Descriptors = @import("descriptor.zig").Descriptors;
 const frontend = @import("../../gsir/test.zig");
 const programs = @import("descriptor_test.zig");
 const function = @import("function.zig");
 const llvm = @import("llvm.zig");
+const object = @import("object.zig");
 const Target = programs.Target;
 
 /// A package after lowering.
@@ -52,38 +52,14 @@ fn addWrappers(m: *mir.Module, package: []const u8) !void {
     }
 }
 
-const Options = struct {
-    /// The host if null.
-    triple: ?[:0]const u8 = null,
-    passes: ?[:0]const u8 = null,
-};
-
 /// Makes an object, and returns it.
-fn compile(arena: Allocator, m: *const mir.Module, package: ?*const Package, options: Options) ![]const u8 {
-    const context: *llvm.Context = try .create(testing.allocator);
-    defer context.destroy();
-    var machine: llvm.TargetMachine = try .init(context, .{ .triple = options.triple, .level = if (options.passes == null) .none else .default });
-    defer machine.deinit();
-    var module: llvm.Module = .init(&machine, "functions");
-    defer module.deinit();
-    var gsir_problem: gsir.Problem = .{};
-    var descriptors: ?Descriptors = null;
-    if (package) |p| {
-        descriptors = try .init(arena, module, &p.file, .{ .reflection = false }, &gsir_problem);
-        for (p.lowered.descriptors) |t| _ = try descriptors.?.get(t);
-    }
-    var problem: mir.Problem = .{};
-    function.generate(module, testing.allocator, m, &problem) catch |err| {
-        std.debug.print("{f}\n", .{problem});
+fn compile(arena: Allocator, m: *const mir.Module, package: ?*const Package, options: object.Options) ![]const u8 {
+    var problem: []const u8 = "";
+    const types: ?object.Types = if (package) |p| .{ .file = &p.file, .used = p.lowered.descriptors } else null;
+    return object.make(arena, testing.allocator, m, types, options, &problem) catch |err| {
+        std.debug.print("{s}\n", .{problem});
         return err;
     };
-    if (descriptors) |*d| try d.finish();
-    errdefer std.debug.print("{s}\n", .{context.message});
-    try module.verify();
-    if (options.passes) |p| try module.runPasses(p);
-    var object: std.Io.Writer.Allocating = .init(arena);
-    try module.writeObject(&object.writer);
-    return object.written();
 }
 
 /// A program in test/ that calls the functions of packages. main.go does it
@@ -141,17 +117,17 @@ const Program = struct {
 
     /// Makes the program with main.zig, and returns its path. `more` is another
     /// object that belongs to it.
-    fn build(p: Program, passes: ?[:0]const u8, more: ?*const mir.Module) ![]const u8 {
+    fn build(p: Program, level: u2, more: ?*const mir.Module) ![]const u8 {
         const arena = p.arena;
         var args: std.ArrayList([]const u8) = .empty;
         try args.appendSlice(arena, &.{ @import("test_options").zig_exe, "build-exe", "-lc" });
         for (p.names, p.packages) |name, *package| {
-            const object = try std.fmt.allocPrint(arena, "{s}.o", .{name});
-            try programs.writeFile(p.dir, object, try compile(arena, &package.lowered.module, package, .{ .passes = passes }));
-            try args.append(arena, object);
+            const object_name = try std.fmt.allocPrint(arena, "{s}.o", .{name});
+            try programs.writeFile(p.dir, object_name, try compile(arena, &package.lowered.module, package, .{ .level = level }));
+            try args.append(arena, object_name);
         }
         if (more) |m| {
-            try programs.writeFile(p.dir, "more.o", try compile(arena, m, null, .{ .passes = passes }));
+            try programs.writeFile(p.dir, "more.o", try compile(arena, m, null, .{ .level = level }));
             try args.append(arena, "more.o");
         }
         const root = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", arena);
@@ -180,7 +156,7 @@ const Program = struct {
     }
 };
 
-const levels = [_]?[:0]const u8{ null, "default<O2>" };
+const levels = [_]u2{ 0, 2 };
 
 /// The operations in all functions of the modules.
 fn operationsOf(modules: []const *const mir.Module, tested: *std.EnumSet(std.meta.Tag(mir.Op))) void {
@@ -216,17 +192,17 @@ test "compiled programs do the same as those of stock Go" {
     operationsOf(&.{&data.packages[0].lowered.module}, &tested);
     const texts = try programs.run(arena, data.dir, &.{data.stock}, null);
 
-    for (levels) |passes| {
-        errdefer std.debug.print("with the passes {?s}\n", .{passes});
-        const scalars_exe = try scalars.build(passes, &operations);
+    for (levels) |level| {
+        errdefer std.debug.print("with -O{d}\n", .{level});
+        const scalars_exe = try scalars.build(level, &operations);
         try expectSameLines(numbers, try programs.run(arena, scalars.dir, &.{scalars_exe}, null));
         for ([_][]const u8{ "Divide", "Remainder", "Left", "Right" }) |name| try scalars.expectSamePanic(scalars_exe, name);
 
-        const checks_exe = try checks.build(passes, null);
+        const checks_exe = try checks.build(level, null);
         try expectSameLines(results, try programs.run(arena, checks.dir, &.{checks_exe}, null));
         for ([_][]const u8{ "Index", "Slice", "Pointer", "Assert" }) |name| try checks.expectSamePanic(checks_exe, name);
 
-        const data_exe = try data.build(passes, null);
+        const data_exe = try data.build(level, null);
         try expectSameLines(texts, try programs.run(arena, data.dir, &.{data_exe}, null));
         try data.expectSamePanic(data_exe, "Make");
     }

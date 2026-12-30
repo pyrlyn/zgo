@@ -1,3 +1,29 @@
+=== @"d": something else has the name
+data @"d" size 1 align 1
+data @"d" size 1 align 1
+=== @"d": something else has the name
+data @"d" size 1 align 1
+func @"d"()
+=== @"d": the alignment is not a power of two
+data @"d" size 1 align 0
+=== @"d": the alignment is not a power of two
+data @"d" size 1 align 12
+=== @"d": a part has a wrong type
+data @"d" size 8 align 1 [0: i1 0]
+=== @"d": a part has a wrong type
+data @"d" size 8 align 1 [0: f64 0]
+=== @"d": a part does not fit into its type
+data @"d" size 8 align 1 [0: i8 128]
+=== @"d": the parts overlap
+data @"d" size 8 align 1 [0: i16 1, 1: i8 1]
+=== @"d": the parts overlap
+data @"d" size 16 align 1 [8: i8 1, 0: "text"]
+=== @"d": a part is outside
+data @"d" size 8 align 1 [7: i16 1]
+=== @"d": a part is outside
+data @"d" size 8 align 1 [1: @"d"]
+=== @"d": a part is outside
+data @"d" size 8 align 1 [18446744073709551615: i8 0]
 === @"f": a type with references has no kind
 func @"f"(ref)
 === @"f": a type without references has a kind

@@ -278,6 +278,13 @@ pub const Module = struct {
         return global;
     }
 
+    /// A variable without a value that other modules of the program can use.
+    pub fn addVariable(module: Module, name: [:0]const u8, value_type: *Type, alignment: u32) *Value {
+        const global = module.addConstant(name, value_type, alignment);
+        c.LLVMSetGlobalConstant(global, 0);
+        return global;
+    }
+
     /// The address of a variable, which another module can have.
     pub fn external(module: Module, name: [:0]const u8) *Value {
         return c.LLVMGetNamedGlobal(module.handle, name) orelse

@@ -29,6 +29,7 @@ extern fn zgo_test_Right(u64, u64) u64;
 extern fn zgo_test_switch(i64, i64, i64) i64;
 extern fn zgo_test_parts(i64, f64) i64;
 extern fn zgo_test_shift(i64, i64) i64;
+extern fn zgo_test_data(i64) i64;
 
 const kinds = 12;
 const edges = 16;
@@ -84,6 +85,7 @@ pub fn main(init: std.process.Init) !void {
     try std.testing.expectEqual(2, zgo_test_switch(9, 1, 2));
     try std.testing.expectEqual(7 - 3, zgo_test_parts(-3, 7.5));
     try std.testing.expectEqual(2_064_192, zgo_test_shift(0x81, 9));
+    for (1..3) |i| try std.testing.expectEqual(@as(i64, @intCast(1000 + 5 * i - 2 + 's' + 30)), zgo_test_data(5));
 }
 
 /// Calls the function with every list of numbers below the limits.

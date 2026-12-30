@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const versions = @import("versions");
 const llvm = @import("codegen/llvm/llvm.zig");
+const build = @import("build.zig");
 const dump = @import("dump.zig");
 const Writer = std.Io.Writer;
 
@@ -11,6 +12,9 @@ const usage =
     \\Usage: zgo <command>
     \\
     \\Commands:
+    \\  build [-o file] [-O0|-O1|-O2|-O3] [package or files]
+    \\           make an executable from a main package and what it imports;
+    \\           the default is -O2 and the package in the current directory
     \\  dump gsir [packages]
     \\           print what the frontend makes of the packages, as text;
     \\           GOOS and GOARCH select the target, as for the go command
@@ -41,10 +45,11 @@ fn run(init: std.process.Init, args: []const []const u8, out: *Writer, err: *Wri
         try err.writeAll(usage);
         return 2;
     }
-    const command = std.meta.stringToEnum(enum { dump, help, version }, args[0]) orelse {
+    const command = std.meta.stringToEnum(enum { build, dump, help, version }, args[0]) orelse {
         try err.print("zgo: unknown command \"{s}\"; run \"zgo help\" for the list\n", .{args[0]});
         return 2;
     };
+    if (command == .build) return build.run(init, args[1..], err);
     if (command == .dump) {
         const what = std.meta.stringToEnum(enum { gsir, mir }, if (args.len > 1) args[1] else "") orelse {
             try err.writeAll("zgo dump: say what to print: gsir or mir\n");
@@ -62,7 +67,7 @@ fn run(init: std.process.Init, args: []const []const u8, out: *Writer, err: *Wri
         return 2;
     }
     switch (command) {
-        .dump => unreachable,
+        .build, .dump => unreachable,
         .help => try out.writeAll(usage),
         .version => try out.print("zgo {s}\nzig {s}\nllvm {f}\ngo {s}\n", .{
             versions.zgo, builtin.zig_version_string, llvm.version(), versions.go,
@@ -96,6 +101,7 @@ test "unknown commands and extra arguments are errors" {
 
 test {
     _ = llvm;
+    _ = build;
     _ = @import("graph.zig");
     _ = @import("mir/test.zig");
     _ = @import("gsir/test.zig");
