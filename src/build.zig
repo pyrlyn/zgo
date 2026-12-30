@@ -111,14 +111,14 @@ const Build = struct {
                 try imports.append(build.arena, try build.arena.dupe(u8, file.string(package.path)));
             };
             const entry = try build.packages.getOrPut(build.arena, try build.arena.dupe(u8, path));
-            entry.value_ptr.* = .{ .imports = imports.items, .has_init = hasInit(&file, path) };
+            entry.value_ptr.* = .{ .imports = imports.items, .has_init = undefined };
             for (imports.items) |import| {
                 const name = try front_end.fileName(build.arena, import);
                 for (names.items) |known| {
                     if (std.mem.eql(u8, known, name)) break;
                 } else try names.append(build.arena, name);
             }
-            if (!try build.compilePackage(scratch.allocator(), &file)) return false;
+            build.packages.getPtr(path).?.has_init = try build.compilePackage(scratch.allocator(), &file) orelse return false;
         }
         return true;
     }
@@ -139,24 +139,19 @@ const Build = struct {
         return true;
     }
 
-    fn hasInit(file: *const gsir.File, path: []const u8) bool {
-        for (file.functions) |f| {
-            const suffix = std.mem.cutPrefix(u8, file.string(f.symbol), path) orelse continue;
-            if (f.kind.hasBody() and std.mem.eql(u8, suffix, ".init")) return f.blocks.len > 1 or f.blocks[0].len > 1;
-        }
-        return false;
-    }
-
-    fn compilePackage(build: *Build, scratch: Allocator, file: *const gsir.File) !bool {
+    /// Returns whether the package has something to initialize, or null after
+    /// it has written what is wrong.
+    fn compilePackage(build: *Build, scratch: Allocator, file: *const gsir.File) !?bool {
         var problem: gsir.Problem = .{};
         const lowered = lowering.lower(scratch, build.gpa, file, &problem) catch |e| switch (e) {
             error.OutOfMemory => return e,
             error.BadGsir, error.Unsupported => {
                 try build.front.err.print("{f}\n", .{problem});
-                return false;
+                return null;
             },
         };
-        return build.addObject(scratch, &lowered.module, .{ .file = file, .used = lowered.descriptors });
+        if (!try build.addObject(scratch, &lowered.module, .{ .file = file, .used = lowered.descriptors })) return null;
+        return lowered.has_init;
     }
 
     fn addObject(build: *Build, scratch: Allocator, m: *const mir.Module, types: ?object.Types) !bool {

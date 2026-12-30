@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const mir = @import("mir.zig");
+const static = @import("static.zig");
 const match = @import("match.zig");
 const Graph = @import("../graph.zig").Graph;
 const testing = std.testing;
@@ -460,4 +461,296 @@ test "docs/mir.md has every operation, and its example is right" {
         _ = try read(arena, std.mem.cut(u8, rest, "```").?[0]);
     }
     try testing.expect(count > 0);
+}
+
+/// The first function and the data after `static.evaluate`.
+fn expectEvaluated(expected: []const u8, text: []const u8) !void {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var m = try read(arena.allocator(), text);
+    var layouts: static.Layouts = .empty;
+    try layouts.put(arena.allocator(), "type.pair", .{ .size = 16, .alignment = 8 });
+    try static.evaluate(testing.allocator, &m, @fromBackingInt(0), &layouts);
+    const result = try print(arena.allocator(), &m);
+    try testing.expectEqualStrings(expected, result);
+    _ = try read(arena.allocator(), result);
+}
+
+test "the values of variables are in static data if nothing else is needed" {
+    // As from `var v = [2]*pair{{1, "b"}}`, where `pair` has an `int32` too.
+    try expectEvaluated(
+        \\data @"v" size 16 align 8 [0: @"init$static1"]
+        \\data @"flags" size 3 align 1 [1: i8 1]
+        \\data @"init$static1" size 16 align 8 [0: i32 1, 8: "b"]
+        \\
+        \\func @"init"() {
+        \\b0:
+        \\    ret ()
+        \\}
+        \\
+    ,
+        \\data @"v" size 16 align 8
+        \\data @"flags" size 3 align 1 [0: i8 7]
+        \\
+        \\func @"init"() {
+        \\b0:
+        \\    %0: i64 = int 1
+        \\    %1: ref owned = alloc @"type.pair", %0, 0
+        \\    %2: i32 = int 1
+        \\    store %2, %1
+        \\    %3: i64 = int 8
+        \\    %4: ref borrowed = offset %1, %3
+        \\    %5: ref unmanaged = bytes "b"
+        \\    store %5, %4
+        \\    %6: ref unmanaged = stack [2 x ref]
+        \\    %7: [2 x ref] unmanaged = zero
+        \\    store %7, %6
+        \\    ref_store %1, %6
+        \\    %8: [2 x ref] unmanaged = load %6
+        \\    %9: ref unmanaged = address @"v"
+        \\    store %8, %9
+        \\    %10: ref unmanaged = address @"flags"
+        \\    %11: i1 = int 0
+        \\    %12: i1 = int 1
+        \\    %13: {i1, i1, i1} = make (%11, %12, %11)
+        \\    store %13, %10
+        \\    ret ()
+        \\}
+        \\
+    );
+}
+
+test "what stays finds an object as it was" {
+    // The call can use `a`, which has a value, but not `b`.
+    try expectEvaluated(
+        \\data @"a" size 8 align 8 [0: i64 1]
+        \\data @"b" size 8 align 8 [0: i64 2]
+        \\
+        \\func @"init"() {
+        \\b0:
+        \\    %0: ref unmanaged = address @"a"
+        \\    call @"f", ()
+        \\    %2: i64 = int 2
+        \\    store %2, %0
+        \\    %3: ref unmanaged = address @"b"
+        \\    %5: i64 = load %0
+        \\    store %5, %3
+        \\    ret ()
+        \\}
+        \\
+        \\func @"f"() nounwind
+        \\
+    ,
+        \\data @"a" size 8 align 8
+        \\data @"b" size 8 align 8
+        \\
+        \\func @"init"() {
+        \\b0:
+        \\    %0: ref unmanaged = address @"a"
+        \\    %1: i64 = int 1
+        \\    store %1, %0
+        \\    call @"f", ()
+        \\    %2: i64 = int 2
+        \\    store %2, %0
+        \\    %3: ref unmanaged = address @"b"
+        \\    store %2, %3
+        \\    %4: i64 = load %3
+        \\    %5: i64 = load %0
+        \\    store %5, %3
+        \\    ret ()
+        \\}
+        \\
+        \\func @"f"() nounwind
+        \\
+    );
+    // The function of the runtime gets an object, and with it another one.
+    try expectEvaluated(
+        \\data @"a" size 8 align 8 [0: i64 3]
+        \\data @"b" size 8 align 8
+        \\data @"init$static0" size 8 align 8 [0: i64 1]
+        \\data @"init$static1" size 8 align 8 [0: @"init$static0"]
+        \\
+        \\func @"init"() {
+        \\b0:
+        \\    %0: ref unmanaged = address @"init$static0"
+        \\    %1: ref unmanaged = address @"init$static1"
+        \\    %2: i64 = int 1
+        \\    call @"zgo_f", (%1)
+        \\    %4: i64 = load %0
+        \\    %5: ref unmanaged = address @"b"
+        \\    store %4, %5
+        \\    store %2, %0
+        \\    ret ()
+        \\}
+        \\
+        \\func @"zgo_f"(ref borrowed) nounwind c_abi
+        \\
+    ,
+        \\data @"a" size 8 align 8
+        \\data @"b" size 8 align 8
+        \\
+        \\func @"init"() {
+        \\b0:
+        \\    %0: ref unmanaged = stack i64
+        \\    %1: ref unmanaged = stack ref
+        \\    store %0, %1
+        \\    %2: i64 = int 1
+        \\    store %2, %0
+        \\    %3: ref unmanaged = address @"a"
+        \\    store %2, %3
+        \\    call @"zgo_f", (%1)
+        \\    %4: i64 = load %0
+        \\    %5: ref unmanaged = address @"b"
+        \\    store %4, %5
+        \\    store %2, %0
+        \\    %6: i64 = int 3
+        \\    store %6, %3
+        \\    ret ()
+        \\}
+        \\
+        \\func @"zgo_f"(ref borrowed) nounwind c_abi
+        \\
+    );
+    // The value from before the change is needed after it.
+    try expectEvaluated(
+        \\data @"a" size 8 align 8 [0: i64 5]
+        \\data @"b" size 8 align 8
+        \\
+        \\func @"init"() {
+        \\b0:
+        \\    %0: ref unmanaged = address @"a"
+        \\    %1: i64 = load %0
+        \\    %2: i64 = int 1
+        \\    store %2, %0
+        \\    %3: i64 = add %1, %1
+        \\    %4: ref unmanaged = address @"b"
+        \\    store %3, %4
+        \\    ret ()
+        \\}
+        \\
+    ,
+        \\data @"a" size 8 align 8 [0: i64 5]
+        \\data @"b" size 8 align 8
+        \\
+        \\func @"init"() {
+        \\b0:
+        \\    %0: ref unmanaged = address @"a"
+        \\    %1: i64 = load %0
+        \\    %2: i64 = int 1
+        \\    store %2, %0
+        \\    %3: i64 = add %1, %1
+        \\    %4: ref unmanaged = address @"b"
+        \\    store %3, %4
+        \\    ret ()
+        \\}
+        \\
+    );
+}
+
+test "only blocks that run once are evaluated" {
+    try expectEvaluated(
+        \\data @"a" size 24 align 8 [0: i64 1]
+        \\
+        \\func @"init"() {
+        \\b0:
+        \\    %0: ref unmanaged = address @"a"
+        \\    %1: i64 = int 1
+        \\    %2: i1 = call @"f", ()
+        \\    cond_br %2, then b1, else b2
+        \\b1:
+        \\    %3: i64 = int 2
+        \\    %4: i64 = int 8
+        \\    %5: ref unmanaged = offset %0, %4
+        \\    store %3, %5
+        \\    br to b2
+        \\b2:
+        \\    %6: i64 = int 16
+        \\    %7: ref unmanaged = offset %0, %6
+        \\    store %1, %7
+        \\    %8: i1 = call @"f", ()
+        \\    cond_br %8, then b2, else b3
+        \\b3:
+        \\    ret ()
+        \\}
+        \\
+        \\func @"f"() -> (i1) nounwind
+        \\
+    ,
+        \\data @"a" size 24 align 8
+        \\
+        \\func @"init"() {
+        \\b0:
+        \\    %0: ref unmanaged = address @"a"
+        \\    %1: i64 = int 1
+        \\    store %1, %0
+        \\    %2: i1 = call @"f", ()
+        \\    cond_br %2, then b1, else b2
+        \\b1:
+        \\    %3: i64 = int 2
+        \\    %4: i64 = int 8
+        \\    %5: ref unmanaged = offset %0, %4
+        \\    store %3, %5
+        \\    br to b2
+        \\b2:
+        \\    %6: i64 = int 16
+        \\    %7: ref unmanaged = offset %0, %6
+        \\    store %1, %7
+        \\    %8: i1 = call @"f", ()
+        \\    cond_br %8, then b2, else b3
+        \\b3:
+        \\    ret ()
+        \\}
+        \\
+        \\func @"f"() -> (i1) nounwind
+        \\
+    );
+}
+
+test "memory is evaluated by its bytes" {
+    try expectEvaluated(
+        \\data @"a" size 32 align 8 [0: i32 1, 4: i32 2, 8: i64 3, 16: i8 4, 24: "x"]
+        \\data @"b" size 32 align 8 [0: i32 1, 4: i32 2, 16: i8 4, 24: "x"]
+        \\data @"c" size 16 align 8 [0: i32 1, 4: i32 2, 8: i64 6]
+        \\
+        \\func @"init"() {
+        \\b0:
+        \\    %0: ref unmanaged = address @"a"
+        \\    %2: ref unmanaged = address @"c"
+        \\    %4: i64 = int 8
+        \\    %7: f32 = float 0xbf800000
+        \\    %8: ref unmanaged = offset %2, %4
+        \\    store %7, %8
+        \\    %9: i64 = int -9
+        \\    %10: ref unmanaged = offset %0, %9
+        \\    store %4, %10
+        \\    ret ()
+        \\}
+        \\
+    ,
+        \\data @"a" size 32 align 8 [0: i32 1, 4: i32 2, 8: i64 3, 16: i8 4, 24: "x"]
+        \\data @"b" size 32 align 8 [0: i64 9, 24: i64 9]
+        \\data @"c" size 16 align 8 [0: i64 5, 8: i64 6]
+        \\
+        \\func @"init"() {
+        \\b0:
+        \\    %0: ref unmanaged = address @"a"
+        \\    %1: ref unmanaged = address @"b"
+        \\    %2: ref unmanaged = address @"c"
+        \\    %3: i64 = int 32
+        \\    move %1, %0, %3
+        \\    %4: i64 = int 8
+        \\    %5: ref unmanaged = offset %1, %4
+        \\    clear %5, %4
+        \\    %6: i64 = load %0
+        \\    store %6, %2
+        \\    %7: f32 = float 0xbf800000
+        \\    %8: ref unmanaged = offset %2, %4
+        \\    store %7, %8
+        \\    %9: i64 = int -9
+        \\    %10: ref unmanaged = offset %0, %9
+        \\    store %4, %10
+        \\    ret ()
+        \\}
+        \\
+    );
 }

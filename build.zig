@@ -122,11 +122,12 @@ pub fn build(b: *std.Build) void {
     const entry_test = std.Build.Step.Run.create(b, "test/entry");
     entry_test.addFileArg(entry);
     entry_test.addArgs(&.{ "a", "", "b c" });
-    entry_test.expectStdErrEqual("hello, world\n1 1 a\n2 0 \n3 3 b c\n");
+    entry_test.expectStdErrEqual("hello, street garden world\n1 1 a\n2 0 \n3 3 b c\n");
     test_step.dependOn(&entry_test.step);
-    // Nothing of the runtime of stock Go may be in the program.
+    // Nothing of the runtime of stock Go may be in the program. The package has
+    // variables, but nothing to do for them at the start.
     const symbols_test = b.addSystemCommand(&.{
-        "sh", "-ec", "symbols=$(go tool nm \"$0\")\necho \"$symbols\" | grep zgo_main\n! echo \"$symbols\" | grep -E '[ _]runtime[./]' >&2",
+        "sh", "-ec", "symbols=$(go tool nm \"$0\")\necho \"$symbols\" | grep zgo_main\n! echo \"$symbols\" | grep -E '[ _]runtime[./]|command-line-arguments\\.init$' >&2",
     });
     symbols_test.setName("symbols of test/entry");
     symbols_test.addFileArg(entry);

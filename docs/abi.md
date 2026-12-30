@@ -114,7 +114,9 @@ These two are in [runtime/print.zig](../runtime/print.zig) and [runtime/entry.zi
 program: it calls `path.init` of the packages [[gsir#Packages|in order]] and then `main.main`. When that returns, the
 program ends with code 0.
 
-A package-level variable is data with the name in GSIR. It is zero at the start, and `path.init` gives it its value.
+A package-level variable is data with the name in GSIR. `path.init` gives it its value, and
+[src/mir/static.zig](../src/mir/static.zig) does what it can of that at compile time, as [[mir#Static data]] describes. If
+nothing is left, the driver does not call the function.
 
 The functions of methods in [[arc|type descriptors]] are null, because nothing makes them yet (T16).
 
