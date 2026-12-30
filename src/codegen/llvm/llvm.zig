@@ -74,7 +74,7 @@ pub const Context = struct {
 
     /// Promises something about a function. The caller has to know that it
     /// holds, because LLVM relies on it.
-    pub fn promise(context: *Context, function: *Value, what: enum { nounwind, noreturn }) void {
+    pub fn promise(context: *Context, function: *Value, what: enum { nounwind, noreturn, cold }) void {
         const name = @tagName(what);
         const kind = c.LLVMGetEnumAttributeKindForName(name.ptr, name.len);
         c.LLVMAddAttributeAtIndex(function, c.attribute_function, c.LLVMCreateEnumAttribute(context.handle, kind, 0));
@@ -436,6 +436,12 @@ pub const Builder = struct {
 
     pub fn alloca(builder: Builder, value_type: *Type, name: [:0]const u8) *Value {
         return c.LLVMBuildAlloca(builder.handle, value_type, name);
+    }
+
+    /// The address `bytes` behind `pointer`, which does not have to be in the
+    /// same object.
+    pub fn offset(builder: Builder, i8_type: *Type, pointer: *Value, bytes: *Value) *Value {
+        return c.LLVMBuildGEP2(builder.handle, i8_type, pointer, &.{bytes}, 1, "");
     }
 
     pub fn load(builder: Builder, value_type: *Type, pointer: *Value, name: [:0]const u8) *Value {

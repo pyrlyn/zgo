@@ -1,0 +1,318 @@
+// Package cases has functions that panic for some arguments.
+package cases
+
+import "unsafe"
+
+type Point struct{ X, Y int32 }
+
+type Shape interface{ Area() float64 }
+
+// Large is so long that its end is far away from null.
+type Large struct {
+	Pad  [1 << 40]byte
+	Last int64
+}
+
+// Small has gaps, and a last field without a size.
+type Small struct {
+	A    int8
+	P    *int64
+	B    bool
+	F    float32
+	Half [3]Point
+	Z    struct{}
+}
+
+type One struct {
+	_ [0]int64
+	P *int64
+}
+
+type Number int
+
+type Square struct{ Side int64 }
+
+func (s *Square) Area() float64 { return float64(s.Side * s.Side) }
+
+type Circle struct{ Radius int64 }
+
+func (c *Circle) Area() float64 { return float64(c.Radius*c.Radius) * 3 }
+
+// Input has values of every kind of type. main.go and main.zig make the same
+// one.
+type Input struct {
+	Ints    []int64
+	Smalls  []Small
+	Empties []struct{}
+	Nothing []int16
+	Text    string
+	Array   *[5]int16
+	Small   *Small
+	NoArray *[5]int16
+	NoLarge *Large
+	NoInt   *int64
+	Anys    [9]any
+	Shape   Shape
+	NoShape Shape
+	Bytes   [7]uint8
+}
+
+func bit(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func sum(s []int64) (n int64) {
+	for _, x := range s {
+		n = n*10 + x
+	}
+	return n*100 + int64(len(s))*10 + int64(cap(s))
+}
+
+func text(s string) (n int64) {
+	for i := 0; i < len(s); i++ {
+		n = n*7 + int64(s[i])
+	}
+	return n*10 + int64(len(s))
+}
+
+// Index uses i as an index of every kind of type.
+func Index(in *Input, n, i int64) int64 {
+	switch n {
+	case 0:
+		return in.Ints[i]
+	case 1:
+		return in.Ints[uint64(i)]
+	case 2:
+		return in.Ints[int8(i)]
+	case 3:
+		return in.Ints[uint8(i)]
+	case 4:
+		s := &in.Smalls[i]
+		return int64(s.A) + int64(s.Half[2].Y) + int64(s.F*2) + bit(s.B)
+	case 5:
+		return int64(in.Smalls[i].Half[i].X)
+	case 6:
+		in.Empties[i] = struct{}{}
+		return 1
+	case 7:
+		return int64(in.Nothing[i])
+	case 8:
+		return int64(in.Text[i])
+	case 9:
+		return int64(in.Text[uint32(i)])
+	case 10:
+		return int64(in.Array[i])
+	case 11:
+		return int64(in.NoArray[i])
+	case 12:
+		a := *in.Array
+		return int64(a[i])
+	case 13:
+		return int64(pick(*in.Array, i))
+	case 14:
+		var local [9]int64
+		for j := range local {
+			local[j] = int64(j) * i
+		}
+		local[i]++
+		return local[i] + local[8]
+	case 15:
+		return in.Ints[3]
+	case 16:
+		return in.Ints[4]
+	case 17:
+		return int64(in.Bytes[i&7])
+	case 18:
+		return int64((*in).Bytes[6])
+	case 19:
+		// Go 1.27.1 says 0 for constants above 31 on arm64.
+		return in.Ints[31]
+	case 20:
+		return int64(in.Nothing[0])
+	}
+	in.Ints[0], in.Ints[i] = in.Ints[i], in.Ints[0]
+	return sum(in.Ints)
+}
+
+func pick(a [5]int16, i int64) int16 { return a[i] }
+
+// Slice uses i, j and k as the bounds of a slice.
+func Slice(in *Input, n, i, j, k int64) int64 {
+	switch n {
+	case 0:
+		return sum(in.Ints[i:j:k])
+	case 1:
+		return sum(in.Ints[:j:k])
+	case 2:
+		return sum(in.Ints[i:j])
+	case 3:
+		return sum(in.Ints[i:]) + k
+	case 4:
+		return sum(in.Ints[:j]) + k
+	case 5:
+		return sum(in.Ints[uint8(i):uint16(j):uint64(k)])
+	case 6:
+		s := in.Array[i:j:k]
+		return int64(len(s)*10 + cap(s))
+	case 7:
+		s := in.Array[i:j]
+		if len(s) > 0 {
+			return int64(s[0])
+		}
+		return int64(cap(s)) - 100
+	case 8:
+		return text(in.Text[i:j]) + k
+	case 9:
+		return text(in.Text[i:]) - text(in.Text[:j])
+	case 10:
+		s := in.Smalls[i:j]
+		if len(s) > 1 {
+			return int64(s[1].A)
+		}
+		return int64(cap(s))
+	case 11:
+		return int64(len(in.NoArray[i:j]))
+	case 12:
+		return int64(len(in.Nothing[i:j]))
+	case 13:
+		return int64(len(in.Empties[i:j:k]))
+	case 14:
+		return sum(in.Ints[1:3:4]) + text(in.Text[2:4])
+	case 15:
+		s := in.Array[2:4:5]
+		return int64(s[1])
+	}
+	return sum(in.Ints[i:][:j]) + k
+}
+
+// Pointer uses pointers, some of which are nil.
+func Pointer(in *Input, n, i int64) int64 {
+	switch n {
+	case 0:
+		return in.NoLarge.Last
+	case 1:
+		in.NoLarge.Last = i
+	case 2:
+		return int64(in.NoLarge.Pad[i])
+	case 3:
+		return *in.NoInt
+	case 4:
+		*in.NoInt = i
+	case 5:
+		p := in.Small.P
+		*p += i
+		return *p
+	case 6:
+		s := *in.Small
+		s.Half[1].X = int32(i)
+		return int64(s.Half[1].X) + int64(in.Small.Half[1].X) + *s.P + bit(s.B)
+	case 7:
+		*in.Small = Small{A: int8(i), P: in.Small.P, B: i > 2, F: float32(i) / 4}
+		s := in.Small
+		return int64(s.A) + bit(s.B)*1000 + int64(s.F*4) + int64(s.Half[2].X)
+	case 8:
+		last := (*Small)(nil)
+		for j := range i {
+			var s Small
+			if s.P == nil && last == nil {
+				s.P = in.Small.P
+			}
+			n += *s.P + j
+		}
+		return n
+	case 9:
+		return bit(in.NoInt == nil) + 2*bit(in.Small.P != nil) + 4*bit(in.NoInt == in.Small.P)
+	case 10:
+		_ = *in.NoArray
+	case 11:
+		return int64((*[2]int64)(in.Ints[:i])[1])
+	case 12:
+		return int64(len((*[0]int64)(in.Ints[i:])))
+	case 13:
+		a := [3]int64(in.Ints[i:])
+		return a[2]
+	case 14:
+		return bit((*[0]int16)(in.Nothing) == nil) + 2*bit((*[0]int64)(in.Ints[:0]) == nil)
+	case 16:
+		p := unsafe.Pointer(in.NoInt)
+		return bit(p == nil) + 2*bit(unsafe.Pointer(in.Small) != nil) + *(*int64)(unsafe.Pointer(in.Small.P))
+	case 15:
+		return int64((*[3]int64)(in.Ints[i : i+3])[i])
+	}
+	return 0
+}
+
+// Assert finds out what an interface holds.
+func Assert(in *Input, n, i int64) int64 {
+	x := in.Anys[i]
+	switch n {
+	case 0:
+		return int64(x.(int))
+	case 1:
+		return int64(x.(Point).Y)
+	case 2:
+		return *x.(*int64)
+	case 3:
+		return *x.(One).P
+	case 4:
+		return int64(x.(Number))
+	case 5:
+		return text(x.(string))
+	case 6:
+		_ = x.(any)
+	case 7:
+		return in.NoShape.(*Circle).Radius
+	case 8:
+		_ = in.NoShape.(any)
+	case 9:
+		return int64(x.([3]int32)[2])
+	case 10:
+		return int64(len(x.([]int64)))
+	case 11:
+		switch x := x.(type) {
+		case nil:
+			return 1
+		case int:
+			return int64(x)
+		case Number:
+			return int64(x) * 2
+		case Point:
+			return int64(x.X)
+		case One:
+			return *x.P + 1
+		case string:
+			return text(x)
+		case []int64:
+			return sum(x)
+		case any:
+			return 3
+		}
+	case 12:
+		p, ok := x.(*int64)
+		return bit(p != nil) + 2*bit(ok)
+	case 13:
+		o, ok := x.(One)
+		return bit(o.P != nil) + 2*bit(ok)
+	case 14:
+		_, ok := in.NoShape.(any)
+		return bit(ok)
+	case 15:
+		type Point struct{ X, Y int32 }
+		return int64(x.(Point).X)
+	case 16:
+		return in.Shape.(*Square).Side
+	case 17:
+		return in.Shape.(*Circle).Radius
+	case 18:
+		s, ok := in.Shape.(*Square)
+		c, no := in.Shape.(*Circle)
+		return s.Side + bit(ok)*100 + bit(c != nil)*10 + bit(no)*1000
+	case 19:
+		_, ok := in.Shape.(any).(*Square)
+		return bit(ok)
+	}
+	return 0
+}

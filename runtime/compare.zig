@@ -5,7 +5,7 @@ const abi = @import("abi.zig");
 const Comparison = abi.Comparison;
 const Type = abi.Type;
 const Wyhash = std.hash.Wyhash;
-const fail = @import("fail.zig").fail;
+const fail = @import("panic.zig").fail;
 
 comptime {
     for (std.enums.values(Comparison.How)) |how| {
@@ -73,13 +73,13 @@ fn Interface(comptime has_methods: bool) type {
         fn equal(_: *const Type, a: *const anyopaque, b: *const anyopaque) callconv(.c) bool {
             const t = dynamicType(a) orelse return dynamicType(b) == null;
             if (dynamicType(b) != t) return false;
-            const comparison = t.comparison orelse fail("comparing uncomparable type ", t.name.get());
+            const comparison = t.comparison orelse fail("runtime error: comparing uncomparable type {s}", .{t.name.get()});
             return comparison.equal(t, data(t, a), data(t, b));
         }
 
         fn hash(_: *const Type, value: *const anyopaque, seed: u64) callconv(.c) u64 {
             const t = dynamicType(value) orelse return seed;
-            const comparison = t.comparison orelse fail("hash of unhashable type ", t.name.get());
+            const comparison = t.comparison orelse fail("runtime error: hash of unhashable type {s}", .{t.name.get()});
             return comparison.hash(t, data(t, value), seed ^ t.hash);
         }
 

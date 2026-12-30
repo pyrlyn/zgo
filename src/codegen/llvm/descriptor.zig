@@ -9,7 +9,9 @@ const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const abi = @import("abi");
 const gsir = @import("../../gsir/gsir.zig");
-const Layouts = @import("../../lower/layout.zig").Layouts;
+const layout_of_types = @import("../../lower/layout.zig");
+const Layouts = layout_of_types.Layouts;
+const descriptorSymbol = layout_of_types.descriptorSymbol;
 const llvm = @import("llvm.zig");
 const TypeIndex = gsir.TypeIndex;
 
@@ -184,15 +186,7 @@ pub const Descriptors = struct {
 
     /// Equal types have equal symbols in every module.
     fn symbol(d: *Descriptors, t: TypeIndex) Allocator.Error![:0]const u8 {
-        const text = d.texts[@backingInt(t)];
-        // Quotes are around tags, and those can have any character, also some
-        // that mean something to linkers.
-        if (text.len <= 200 and std.mem.findScalar(u8, text, '"') == null) {
-            return std.fmt.allocPrintSentinel(d.arena, "type:{s}", .{text}, 0);
-        }
-        var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(text, &digest, .{});
-        return std.fmt.allocPrintSentinel(d.arena, "type:sha256:{x}", .{&digest}, 0);
+        return descriptorSymbol(d.arena, d.texts[@backingInt(t)]);
     }
 
     fn write(d: *Descriptors, image: *Image, t: TypeIndex) gsir.Error!void {
@@ -226,6 +220,11 @@ pub const Descriptors = struct {
             .comparison = d.comparison(t),
             .parts = try d.partTable(image, t),
             .name = try image.span(u8, try d.names.get(t, .package_name)),
+            .package = try image.span(u8, switch (file.typ(t).*) {
+                .named => |named| d.path(named.package),
+                .predeclared => if (t == .unsafe_pointer) "unsafe" else "",
+                else => "",
+            }),
             .methods = try d.methodTable(image, t),
             .reflection = if (d.options.reflection) try d.reflection(image, t) else null,
         });
@@ -372,7 +371,6 @@ pub const Descriptors = struct {
         };
         const at = try image.add(abi.Reflection, 1);
         try image.set(abi.Reflection, at, .{
-            .package = try image.span(u8, if (type_of_file.* == .named) d.path(type_of_file.named.package) else ""),
             .elem = if (elem) |e| Address{ .type = e } else null,
             .key = if (key) |k| Address{ .type = k } else null,
             .len = if (underlying.* == .array) underlying.array.len else 0,

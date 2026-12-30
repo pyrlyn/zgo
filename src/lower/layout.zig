@@ -46,6 +46,8 @@ pub const Layouts = struct {
     file: *const File,
     /// Those of tuples, range iterators and defer stacks have no meaning.
     all: []const Layout,
+    /// Every type once, after those of which its values consist.
+    order: []const TypeIndex,
 
     /// Fails for types that are too large. The file has to be verified.
     pub fn init(arena: Allocator, file: *const File, problem: *gsir.Problem) gsir.Error!Layouts {
@@ -63,10 +65,11 @@ pub const Layouts = struct {
         // did not know whether its element is on the heap.
         for (all) |layout| if (layout.not_in_heap) {
             c.done.unsetAll();
+            c.order.clearRetainingCapacity();
             for (0..all.len) |i| try c.compute(@fromBackingInt(@intCast(i)));
             break;
         };
-        return .{ .file = file, .all = all };
+        return .{ .file = file, .all = all, .order = c.order.items };
     }
 
     pub fn of(layouts: Layouts, t: TypeIndex) Layout {
@@ -134,6 +137,18 @@ pub const Layouts = struct {
     }
 };
 
+/// The name of the descriptor of a type with this text.
+pub fn descriptorSymbol(arena: Allocator, text: []const u8) Allocator.Error![:0]const u8 {
+    // Quotes are around tags, and those can have any character, also some that
+    // mean something to linkers.
+    if (text.len <= 200 and std.mem.findScalar(u8, text, '"') == null) {
+        return std.fmt.allocPrintSentinel(arena, "type:{s}", .{text}, 0);
+    }
+    var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(text, &digest, .{});
+    return std.fmt.allocPrintSentinel(arena, "type:sha256:{x}", .{&digest}, 0);
+}
+
 fn tooLarge(arena: Allocator, t: TypeIndex, text: []const u8, problem: *gsir.Problem) gsir.Error {
     problem.* = .{ .text = try std.fmt.allocPrint(arena, "type {d}: {s}", .{ @backingInt(t), text }) };
     return error.BadGsir;
@@ -144,6 +159,7 @@ const Computation = struct {
     file: *const File,
     all: []Layout,
     done: std.DynamicBitSetUnmanaged,
+    order: std.ArrayList(TypeIndex) = .empty,
     stack: std.ArrayList(TypeIndex) = .empty,
     problem: *gsir.Problem,
 
@@ -166,6 +182,7 @@ const Computation = struct {
                 if (layout.size >= max_size) return tooLarge(c.arena, t, "larger than the address space", c.problem);
                 c.all[@backingInt(t)] = layout;
                 c.done.set(@backingInt(t));
+                try c.order.append(c.arena, t);
             }
             _ = c.stack.pop();
         }

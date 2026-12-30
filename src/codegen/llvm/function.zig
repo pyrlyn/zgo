@@ -57,8 +57,8 @@ pub fn isSupported(op: std.meta.Tag(mir.Op)) bool {
         .trunc, .zext, .sext, .fptrunc, .fpext, .fptosi, .fptoui, .sitofp, .uitofp => true,
         .select, .make, .extract, .insert, .unpack => true,
         .call, .br, .cond_br, .@"switch", .ret, .@"unreachable" => true,
-        .address, .function, .ptrtoint, .inttoptr => false,
-        .stack, .alloc, .offset, .load, .store, .ref_store => false,
+        .address, .stack, .offset, .load, .store, .ref_store => true,
+        .function, .ptrtoint, .inttoptr, .alloc => false,
         .retain, .retain_n, .release => false,
         .call_indirect, .defer_push, .yield => false,
         .@"resume", .invoke, .invoke_indirect, .nil_check, .bounds_check, .defer_run => false,
@@ -119,7 +119,11 @@ const Generator = struct {
         // function: only functions like it are called without `invoke`.
         if (signature.nounwind) g.context.promise(function, .nounwind);
         // The verifier rejects a `ret` in such a function.
-        if (signature.noreturn) g.context.promise(function, .noreturn);
+        if (signature.noreturn) {
+            g.context.promise(function, .noreturn);
+            // Not a promise: the program calls it once at most.
+            g.context.promise(function, .cold);
+        }
         return function;
     }
 
@@ -155,6 +159,11 @@ const Generator = struct {
                 body.values[@backingInt(param)] = if (i == 0) llvm.param(function, p) else body.b.phi(g.typeOf(f.typeOf(param).type));
             }
         }
+        // In the entry block, so that a loop does not make room again.
+        for (graph.order) |i| for (f.blocks.items[i].instructions.items) |in| if (in.op == .stack) {
+            body.b.moveTo(body.blocks[0]);
+            body.values[@backingInt(in.results[0])] = body.b.alloca(g.typeOf(in.op.stack.type), "");
+        };
         for (graph.order) |i| {
             body.b.moveTo(body.blocks[i]);
             for (f.blocks.items[i].instructions.items) |*in| {
@@ -203,6 +212,10 @@ const Body = struct {
                 };
                 return;
             },
+            // Nothing counts references yet, so there is nothing to release.
+            inline .store, .ref_store => |o| return b.store(body.value(o.value), body.value(o.address)),
+            // Already in the entry block.
+            .stack => return,
             else => {},
         }
         const t = body.typeOf(in.results[0]);
@@ -213,6 +226,7 @@ const Body = struct {
                 @backingInt(o.bits),
             )),
             .zero => llvm.constZero(t),
+            .address => |o| body.g.module.external(try body.arena.dupeSentinel(u8, o.symbol.name, 0)),
 
             // Without `nsw` or `nuw`, because integers wrap in Go.
             inline .add,
@@ -275,6 +289,9 @@ const Body = struct {
             .make => |o| b.make(t, try body.valuesOf(o.parts)),
             .extract => |o| b.extract(body.value(o.aggregate), o.index),
             .insert => |o| b.insert(body.value(o.aggregate), body.value(o.part), o.index),
+
+            .offset => |o| b.offset(body.g.context.intType(8), body.value(o.base), body.value(o.bytes)),
+            .load => |o| b.load(t, body.value(o.address), ""),
             else => unreachable,
         };
     }

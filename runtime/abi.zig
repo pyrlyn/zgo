@@ -113,6 +113,8 @@ pub const Type = extern struct {
     parts: Slice(Part),
     /// As `reflect.Type.String` returns it.
     name: String,
+    /// The path of the package that declares the type, or empty.
+    package: String,
     /// Sorted by name, then package. Those of an interface have no function.
     methods: Slice(Method),
     /// Null if the program does not need it.
@@ -207,8 +209,6 @@ pub const Method = extern struct {
 
 /// What only `reflect` needs.
 pub const Reflection = extern struct {
-    /// The path of the package that declares the type, or empty.
-    package: String,
     /// Of a pointer, slice, array, map or channel.
     elem: ?*const Type,
     /// Of a map.
@@ -234,6 +234,34 @@ pub const Reflection = extern struct {
         tag: String,
         embedded: bool,
     };
+};
+
+/// What an index has to be in range of. The compiler gives it to the panic.
+pub const BoundsCheck = packed struct(u32) {
+    of: enum(u8) {
+        /// `x[i]`, with the length.
+        index,
+        /// `x[:i]`, with the length of an array or a string.
+        high_length,
+        /// `x[:i]`, with the capacity of a slice.
+        high_capacity,
+        /// `x[i:high]`
+        low,
+        /// `x[::i]`, with the length of an array.
+        max_length,
+        /// `x[::i]`, with the capacity of a slice.
+        max_capacity,
+        /// `x[:i:max]`
+        high_max,
+        /// `x[i:high:]`
+        low_high,
+        /// The length of an array to which a slice is converted, with that of
+        /// the slice.
+        array_length,
+    },
+    /// The type of the index has a sign.
+    signed: bool,
+    unused: u23 = 0,
 };
 
 test "the references of arrays" {

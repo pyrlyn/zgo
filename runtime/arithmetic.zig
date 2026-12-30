@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const math = std.math;
-const fail = @import("fail.zig").fail;
 
 /// (a + bi) / (c + di). Smith's algorithm with the corrections of C99, annex G,
 /// as stock Go has it. The results are the same where Go does not fuse
@@ -51,12 +50,4 @@ const Complex = extern struct { real: f64, imag: f64 };
 export fn zgo_complex_div(a: f64, b: f64, c: f64, d: f64) callconv(.c) Complex {
     const result = complexDiv(a, b, c, d);
     return .{ .real = result[0], .imag = result[1] };
-}
-
-export fn zgo_panic_divide() callconv(.c) noreturn {
-    fail("integer divide by zero", "");
-}
-
-export fn zgo_panic_shift() callconv(.c) noreturn {
-    fail("negative shift amount", "");
 }

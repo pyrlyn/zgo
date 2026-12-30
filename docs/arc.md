@@ -55,6 +55,7 @@ struct with one pointer. Otherwise it is the address of the value.
 | `drop` | how to destroy a value whose references are not all in the bitmap. Always null so far |
 | `comparison`, `parts` | how `==` and map keys work, see below |
 | `name` | what `reflect.Type.String` returns, which messages of panics need |
+| `package` | the path of the package that declares the type, or nothing for a type without a name. Failed type assertions need it when two types have the same name |
 | `methods` | those that a value has in an interface, or that the interface has, sorted by name and then package |
 | `reflection` | what only `reflect` needs, or null. It is the choice of the compiler for the whole program |
 
@@ -94,6 +95,9 @@ Two types are equal exactly if the addresses of their descriptors are, so a prog
 
 - In the arguments of a generic type, `reflect.Type.String` gives a type of a function a number, as in
   `main.Set[main.key·1]`. The number can be another one than Go's.
+- A failed type assertion between two types with the same text says "types from different scopes" if `package` is the
+  same. A pointer has none, so for pointers to types of different packages the message is the same one. `gc` compares the
+  packages of the method tables there, if the types have methods.
 
 ## Tests
 

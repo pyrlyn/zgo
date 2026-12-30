@@ -21,7 +21,7 @@ It is licensed under the Apache License 2.0.
 > [!warning]
 > zgo cannot compile Go programs yet. The `zgo` command has only `dump`, `help` and `version`.
 
-Twelve tasks of the plan are done (T01 to T11 and T58 in
+Thirteen tasks of the plan are done (T01 to T12 and T58 in
 [PLAN.md, section 17](../PLAN.md#17-task-index)). They produced:
 
 | Part | Where | What it does today |
@@ -34,7 +34,7 @@ Twelve tasks of the plan are done (T01 to T11 and T58 in
 | GSIR reader | [src/gsir](../src/gsir), [[gsir]] | Decodes, checks and prints the files that `zgo-front` writes. The note specifies them. |
 | Type descriptors | [src/lower/layout.zig](../src/lower/layout.zig), [src/codegen/llvm/descriptor.zig](../src/codegen/llvm/descriptor.zig), [runtime](../runtime), [[arc]] | Computes the memory layout of Go types and writes the descriptors that the runtime reads. The runtime can compare and hash values with them. Only tests use this so far. |
 | MIR | [src/mir](../src/mir), [[mir]] | The form in which references are counted: data structures, text form, verifier and analyses. |
-| Code generation | [src/lower/lower.zig](../src/lower/lower.zig), [src/codegen/llvm/function.zig](../src/codegen/llvm/function.zig), [[abi]] | Compiles functions with numbers, control flow and direct calls, by way of MIR. Only tests use it so far, because nothing links a program yet. |
+| Code generation | [src/lower/lower.zig](../src/lower/lower.zig), [src/codegen/llvm/function.zig](../src/codegen/llvm/function.zig), [[abi]] | Compiles functions with numbers, control flow, direct calls, memory, slices and type assertions, by way of MIR, and the checks that panic. Only tests use it so far, because nothing links a program yet. |
 | ARC cost spike | [test/bench/arc-cost](../test/bench/arc-cost), [[arc-cost]] | Measures what reference counting costs on Go-shaped workloads, with a go/no-go recommendation. |
 
 The directories `src/analysis`, `src/arc`, `src/link`,
@@ -44,7 +44,7 @@ hold only a `.gitkeep` file. They mark the layout of
 
 ## Planned
 
-Everything else in the plan is not implemented: code for the other types and statements, the ARC
+Everything else in the plan is not implemented: code for the other statements and for making objects, the ARC
 memory model, cycle detection and the opt-in cycle collector, the goroutine runtime, the standard library overlays, `zgo build`, `zgo run` and
 `zgo test`, and C interop. [PLAN.md, section 14](../PLAN.md#14-milestones) gives the milestones
 and section 18 the tasks with their acceptance criteria. [[Architecture]] summarizes the planned
