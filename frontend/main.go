@@ -20,9 +20,11 @@ Commands:
   load [-tags list] [-test] [-overlay file] [packages]
            load packages and everything they import, and report errors;
            GOOS and GOARCH select the target, as for the go command
-  encode [-tags list] [-overlay file] -o directory [packages]
-           load them like that, and write each as path.gsir to the directory;
-           an upper-case letter in a path becomes ! and the lower-case one
+  encode [-tags list] [-overlay file] [-text] -o directory [packages]
+           load them like that, write each as path.gsir to the directory, and
+           print the names of the files of the packages on the command line;
+           an upper-case letter in a path becomes ! and the lower-case one;
+           -text also writes the text form as path.txt
   version  print the version of Go that built zgo-front
 `
 
@@ -32,7 +34,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && (args[0] == "load" || args[0] == "encode") {
-		return runLoad(args[0], args[1:], stderr)
+		return runLoad(args[0], args[1:], stdout, stderr)
 	}
 	if len(args) != 1 || args[0] != "version" {
 		fmt.Fprint(stderr, usage)
@@ -42,9 +44,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func runLoad(command string, args []string, stderr io.Writer) int {
+func runLoad(command string, args []string, stdout, stderr io.Writer) int {
 	var cfg load.Config
 	var out string
+	var text bool
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprint(stderr, usage) }
@@ -54,6 +57,7 @@ func runLoad(command string, args []string, stderr io.Writer) int {
 	})
 	if command == "encode" {
 		flags.StringVar(&out, "o", "", "")
+		flags.BoolVar(&text, "text", false, "")
 	} else {
 		flags.BoolVar(&cfg.Tests, "test", false, "")
 	}
@@ -69,7 +73,7 @@ func runLoad(command string, args []string, stderr io.Writer) int {
 	prog, diags, err := load.Load(cfg, flags.Args()...)
 	if err == nil && len(diags) == 0 {
 		if command == "encode" {
-			diags, err = encode(prog, out)
+			diags, err = encode(prog, out, text, stdout)
 		} else {
 			prog.SSA()
 		}
@@ -88,15 +92,18 @@ func runLoad(command string, args []string, stderr io.Writer) int {
 }
 
 // encode writes the packages of a program to a directory, or nothing if
-// there are diagnostics.
-func encode(prog *load.Program, dir string) ([]load.Diagnostic, error) {
+// there are diagnostics. It prints the files of the packages that were asked for.
+func encode(prog *load.Program, dir string, text bool, stdout io.Writer) ([]load.Diagnostic, error) {
 	files := make(map[string][]byte)
 	var diags []load.Diagnostic
 	p := emit.NewProgram(prog)
 	for _, pkg := range p.Packages() {
 		file, found := p.Encode(pkg)
 		diags = append(diags, found...)
-		files[fileName(pkg.PkgPath)] = file.Encode()
+		files[fileName(pkg.PkgPath)+".gsir"] = file.Encode()
+		if text {
+			files[fileName(pkg.PkgPath)+".txt"] = []byte(file.Text())
+		}
 	}
 	if len(diags) > 0 {
 		return diags, nil
@@ -110,11 +117,15 @@ func encode(prog *load.Program, dir string) ([]load.Diagnostic, error) {
 			return nil, err
 		}
 	}
+	for _, pkg := range prog.Packages {
+		fmt.Fprintln(stdout, fileName(pkg.PkgPath)+".gsir")
+	}
 	return nil, nil
 }
 
-// fileName returns the name for the GSIR of a package. Like the module cache,
-// it keeps paths apart on file systems that ignore the case.
+// fileName returns the name for the files of a package, without the extension.
+// Like the module cache, it keeps paths apart on file systems that ignore the
+// case.
 func fileName(path string) string {
 	var name strings.Builder
 	for _, r := range path {
@@ -124,5 +135,5 @@ func fileName(path string) string {
 		}
 		name.WriteRune(r)
 	}
-	return filepath.FromSlash(name.String()) + ".gsir"
+	return filepath.FromSlash(name.String())
 }

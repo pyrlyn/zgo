@@ -17,13 +17,13 @@ zgo is two programs that are installed next to each other in `zig-out/bin`:
 - `zgo-front`, written in Go, reuses Go's own type checker. It loads packages with
   `golang.org/x/tools/go/packages`, type-checks them with `go/types` and builds SSA with
   `golang.org/x/tools/go/ssa`.
-- `zgo`, written in Zig, is the driver and the backend. It is planned to read what the frontend
-  writes, lower it and emit LLVM IR through the LLVM C API.
+- `zgo`, written in Zig, is the driver and the backend. It reads what the frontend writes,
+  and is planned to lower it and emit LLVM IR through the LLVM C API.
 
 ```mermaid
 flowchart TD
     src["Go source and go.mod"] --> front["zgo-front (Go): load, type-check, build SSA, encode"]
-    front -- "GSIR, one file per package" --> reader["GSIR reader (planned)"]
+    front -- "GSIR, one file per package" --> reader["GSIR reader: decode, verify"]
     subgraph backend["zgo backend (Zig)"]
         reader --> mir["Lower to MIR (planned)"]
         mir --> analysis["Whole-program and escape analysis (planned)"]
@@ -35,9 +35,9 @@ flowchart TD
     link --> exe["Native executable"]
 ```
 
-The boxes that are not marked "(planned)" exist: `zgo-front` and the LLVM binding. Nothing connects them yet:
-`zgo` does not start `zgo-front`, and nothing reads the [[gsir|GSIR]] files that `zgo-front encode`
-writes. The stages of the backend are specified in
+The boxes that are not marked "(planned)" exist: `zgo-front`, the [[gsir|GSIR]] reader and the LLVM
+binding. `zgo dump gsir` runs the first two and prints the result; nothing connects them to LLVM yet.
+The stages of the backend are specified in
 [PLAN.md, section 4.3](../PLAN.md#43-pass-pipeline-backend).
 
 ## Design decisions

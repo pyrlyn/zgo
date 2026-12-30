@@ -9,7 +9,7 @@ tags:
 
 > [!warning]
 > zgo cannot compile Go programs yet. The commands below are all that exist. The planned command
-> line (`zgo build`, `zgo run`, `zgo test`, `zgo dump`, `zgo env`) is in
+> line (`zgo build`, `zgo run`, `zgo test`, `zgo env`, more of `zgo dump`) is in
 > [PLAN.md, section 12.1](../PLAN.md#121-driver).
 
 There are no releases and no install step. Build from source as [[Build]] describes; the
@@ -21,6 +21,9 @@ programs are then in `zig-out/bin`.
 Usage: zgo <command>
 
 Commands:
+  dump gsir [packages]
+           print what the frontend makes of the packages, as text;
+           GOOS and GOARCH select the target, as for the go command
   help     print this help
   version  print the versions of zgo and of the toolchain that built it
 ```
@@ -28,9 +31,14 @@ Commands:
 `zgo version` prints four lines: `zgo`, `zig`, `llvm` and `go`, each followed by a version. The
 LLVM version is that of the library the process runs with.
 
+`zgo dump gsir` runs the `zgo-front` next to it on the packages, checks the [[gsir|GSIR]] files and
+prints their text form. Without packages it takes the one in the current directory, as the go
+command does. Build tags and an overlay come from `GOFLAGS`.
+
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The command ran. |
+| 1 | `dump` failed: the source has errors, or `zgo-front` did not run or wrote a wrong file. |
 | 2 | No command, an unknown command, or an unexpected argument. The message goes to stderr. |
 
 ## zgo-front
@@ -42,9 +50,11 @@ Commands:
   load [-tags list] [-test] [-overlay file] [packages]
            load packages and everything they import, and report errors;
            GOOS and GOARCH select the target, as for the go command
-  encode [-tags list] [-overlay file] -o directory [packages]
-           load them like that, and write each as path.gsir to the directory;
-           an upper-case letter in a path becomes ! and the lower-case one
+  encode [-tags list] [-overlay file] [-text] -o directory [packages]
+           load them like that, write each as path.gsir to the directory, and
+           print the names of the files of the packages on the command line;
+           an upper-case letter in a path becomes ! and the lower-case one;
+           -text also writes the text form as path.txt
   version  print the version of Go that built zgo-front
 ```
 
@@ -57,6 +67,7 @@ builds the SSA form if there are none. It writes no output file. `zgo-front enco
 | `-tags list` | Build tags, separated by commas. Without it they come from `GOFLAGS`. The tags `zgo`, `purego` and `noasm` are always set. |
 | `-test` | Also load the test variants of the packages. Only for `load`. |
 | `-overlay file` | A file in the format of `go build -overlay`. Without it, it comes from `GOFLAGS`. |
+| `-text` | Also write the text form of each package. Only for `encode`. |
 | `-o directory` | Where `encode` writes the files. It makes directories that do not exist. |
 
 | Exit code | Meaning |

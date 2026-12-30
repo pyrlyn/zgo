@@ -12,11 +12,13 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 
 ## zgo driver
 
-- **Path:** [src/main.zig](../src/main.zig)
-- **Purpose:** the `zgo` command line. It has two commands, `help` and `version`.
+- **Path:** [src/main.zig](../src/main.zig), [src/dump.zig](../src/dump.zig)
+- **Purpose:** the `zgo` command line. It has the commands `dump gsir`, `help` and `version`.
 - **Entry points:** `main` sets up buffered stdout and stderr; `run` handles one command line and
-  returns the exit code, which keeps it testable without a process.
-- **Depends on:** the LLVM binding, for the LLVM version, and the `versions` options module that
+  returns the exit code, which keeps it testable without a process. `dump.gsir` runs `zgo-front` with
+  a new directory for its files and removes the directory afterwards.
+- **Depends on:** the GSIR reader; the `zgo-front` next to the executable at run time; the LLVM
+  binding, for the LLVM version; and the `versions` options module that
   [build.zig](../build.zig) generates with the zgo version (from
   [build.zig.zon](../build.zig.zon)) and the Go version (from `go env GOVERSION` in `frontend`).
 
@@ -76,6 +78,25 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
   twice for Linux x86_64 and macOS arm64, check that the files agree with each other, and compare
   [[gsir]] with `go/ssa` and with the output for its examples.
 
+## GSIR reader
+
+- **Path:** [src/gsir](../src/gsir)
+- **Purpose:** reads the files of `zgo-front`, which [[gsir]] specifies. A file is untrusted input.
+- **Entry points in `gsir.zig`:** the types of the contents (`File`, `Type`, `Function`,
+  `Instruction` and others), and
+  - `decode(arena, bytes, problem)`: returns a `File`, which refers to `bytes`. Every index in it
+    is inside its table.
+  - `verify(arena, gpa, file, problem)`: checks everything else. Later stages can rely on it.
+  - `writeText(gpa, file, writer)`: prints a verified file in the same text form as `File.Text` of
+    the frontend.
+  - A bad file is `error.BadGsir`, and `problem` says where and why.
+- **Files:** `decode.zig` finds the parts of an entry from the Zig types, so the order of the
+  fields in `gsir.zig` is the order in the file. `verify.zig` and `text.zig` are the other two.
+- **Depends on:** the Zig standard library only.
+- **Tests:** `test.zig`. They run `zgo-front` on the programs in
+  [frontend/emit/testdata](../frontend/emit/testdata) and on `net/http` with everything it imports
+  and compare the text; damage the files in thousands of ways; and break each rule of the verifier.
+
 ## Run-pass harness
 
 - **Path:** [test/harness.zig](../test/harness.zig), with the programs in
@@ -108,7 +129,6 @@ These directories hold only a `.gitkeep` file. Their intended contents are in
 
 | Directory | Planned contents |
 | --- | --- |
-| `src/gsir` | GSIR reader and schema |
 | `src/mir` | Mid-level IR, builder, verifier, printer |
 | `src/lower` | GSIR to MIR |
 | `src/analysis` | Call graph, escape analysis, cycle types, summaries |

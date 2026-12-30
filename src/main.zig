@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const versions = @import("versions");
 const llvm = @import("codegen/llvm/llvm.zig");
+const dump = @import("dump.zig");
 const Writer = std.Io.Writer;
 
 const usage =
@@ -10,6 +11,9 @@ const usage =
     \\Usage: zgo <command>
     \\
     \\Commands:
+    \\  dump gsir [packages]
+    \\           print what the frontend makes of the packages, as text;
+    \\           GOOS and GOARCH select the target, as for the go command
     \\  help     print this help
     \\  version  print the versions of zgo and of the toolchain that built it
     \\
@@ -23,27 +27,35 @@ pub fn main(init: std.process.Init) !u8 {
     var err_buffer: [1024]u8 = undefined;
     var err: std.Io.File.Writer = .initStreaming(.stderr(), init.io, &err_buffer);
 
-    const exit_code = try run(args[@min(1, args.len)..], &out.interface, &err.interface);
+    const exit_code = try run(init, args[@min(1, args.len)..], &out.interface, &err.interface);
     try out.interface.flush();
     try err.interface.flush();
     return exit_code;
 }
 
 /// Runs one command line, without the program name, and returns the exit code.
-fn run(args: []const []const u8, out: *Writer, err: *Writer) Writer.Error!u8 {
+fn run(init: std.process.Init, args: []const []const u8, out: *Writer, err: *Writer) !u8 {
     if (args.len == 0) {
         try err.writeAll(usage);
         return 2;
     }
-    const command = std.meta.stringToEnum(enum { help, version }, args[0]) orelse {
+    const command = std.meta.stringToEnum(enum { dump, help, version }, args[0]) orelse {
         try err.print("zgo: unknown command \"{s}\"; run \"zgo help\" for the list\n", .{args[0]});
         return 2;
     };
+    if (command == .dump) {
+        if (args.len < 2 or !std.mem.eql(u8, args[1], "gsir")) {
+            try err.writeAll("zgo dump: say what to print; \"zgo dump gsir\" is all there is\n");
+            return 2;
+        }
+        return dump.gsir(init, args[2..], out, err);
+    }
     if (args.len > 1) {
         try err.print("zgo {t}: unexpected argument \"{s}\"\n", .{ command, args[1] });
         return 2;
     }
     switch (command) {
+        .dump => unreachable,
         .help => try out.writeAll(usage),
         .version => try out.print("zgo {s}\nzig {s}\nllvm {f}\ngo {s}\n", .{
             versions.zgo, builtin.zig_version_string, llvm.version(), versions.go,
@@ -57,7 +69,7 @@ fn expectRun(args: []const []const u8, exit_code: u8, out: []const u8, err: []co
     var err_buffer: [1024]u8 = undefined;
     var out_writer: Writer = .fixed(&out_buffer);
     var err_writer: Writer = .fixed(&err_buffer);
-    try std.testing.expectEqual(exit_code, try run(args, &out_writer, &err_writer));
+    try std.testing.expectEqual(exit_code, try run(undefined, args, &out_writer, &err_writer));
     try std.testing.expectEqualStrings(out, out_writer.buffered());
     try std.testing.expectEqualStrings(err, err_writer.buffered());
 }
@@ -70,8 +82,11 @@ test "help goes to stdout, missing command is a usage error" {
 test "unknown commands and extra arguments are errors" {
     try expectRun(&.{"frob"}, 2, "", "zgo: unknown command \"frob\"; run \"zgo help\" for the list\n");
     try expectRun(&.{ "version", "-x" }, 2, "", "zgo version: unexpected argument \"-x\"\n");
+    try expectRun(&.{"dump"}, 2, "", "zgo dump: say what to print; \"zgo dump gsir\" is all there is\n");
+    try expectRun(&.{ "dump", "x" }, 2, "", "zgo dump: say what to print; \"zgo dump gsir\" is all there is\n");
 }
 
 test {
     _ = llvm;
+    _ = @import("gsir/test.zig");
 }

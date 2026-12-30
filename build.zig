@@ -58,8 +58,12 @@ pub fn build(b: *std.Build) void {
     const unit_tests = b.addTest(.{ .root_module = exe.root_module });
     const test_options = b.addOptions();
     test_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
+    test_options.addOptionPath("zgo_front", front);
     unit_tests.root_module.addOptions("test_options", test_options);
-    test_step.dependOn(&b.addRunArtifact(unit_tests).step);
+    const run_unit_tests = b.addRunArtifact(unit_tests);
+    // They read files of the repository, and run zgo-front in other directories.
+    run_unit_tests.setCwd(b.path("."));
+    test_step.dependOn(&run_unit_tests.step);
     test_step.dependOn(&goCommand(b, &.{ "test", "./..." }).step);
 
     // Through a shared file, where zgo must not overwrite earlier output.
@@ -74,6 +78,16 @@ pub fn build(b: *std.Build) void {
     }));
     test_step.dependOn(&version_test.step);
 
+    // zgo looks for zgo-front next to itself, so test the installed pair.
+    const dump_test = std.Build.Step.Run.create(b, "zgo dump gsir");
+    dump_test.step.dependOn(b.getInstallStep());
+    dump_test.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
+    dump_test.addArgs(&.{ "dump", "gsir", "errors" });
+    dump_test.setCwd(b.path("frontend"));
+    dump_test.expectStdOutMatch("package errors errors\n");
+    dump_test.expectStdErrEqual("");
+    test_step.dependOn(&dump_test.step);
+
     const harness_module = b.createModule(.{
         .root_source_file = b.path("test/harness.zig"),
         .target = target,
@@ -84,7 +98,6 @@ pub fn build(b: *std.Build) void {
         .name = "harness",
         .root_module = harness_module,
     }));
-    // zgo looks for zgo-front next to itself, so test the installed pair.
     run_programs.step.dependOn(b.getInstallStep());
     run_programs.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
     run_programs.addDirectoryArg2(b.graph.path(.install_prefix, "test-run"), .{ .make_absolute = true });
