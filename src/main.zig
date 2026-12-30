@@ -100,5 +100,7 @@ test {
     _ = @import("mir/test.zig");
     _ = @import("gsir/test.zig");
     _ = @import("lower/layout.zig");
+    _ = @import("lower/lower.zig");
+    _ = @import("codegen/llvm/function_test.zig");
     _ = @import("codegen/llvm/descriptor_test.zig");
 }

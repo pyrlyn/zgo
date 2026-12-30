@@ -102,6 +102,8 @@ pub const Signature = struct {
     nounwind: bool = false,
     /// The function does not return to the caller, but it can panic.
     noreturn: bool = false,
+    /// It has the calling convention of C, like the functions of the runtime.
+    c_abi: bool = false,
 };
 
 /// Where to go on, and the values of the parameters of that block.
@@ -275,6 +277,8 @@ pub const Block = struct {
 pub const Function = struct {
     name: []const u8,
     signature: Signature,
+    /// Other modules can have the function too, and the linker keeps one.
+    shared: bool = false,
     /// Empty if the function is somewhere else.
     blocks: std.ArrayList(Block) = .empty,
     /// By `Value`. Those that nothing defines have no meaning.

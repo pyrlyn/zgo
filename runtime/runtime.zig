@@ -3,6 +3,7 @@
 pub const abi = @import("abi.zig");
 
 comptime {
+    _ = @import("arithmetic.zig");
     _ = @import("compare.zig");
 }
 

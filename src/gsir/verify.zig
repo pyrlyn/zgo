@@ -566,16 +566,11 @@ const Body = struct {
 
     fn controlFlow(b: *Body) Error!void {
         const recover = @backingInt(b.f.recover);
-        const successors = try b.arena.alloc([]const u32, b.f.blocks.len);
-        for (b.f.blocks, successors, 0..) |block, *all, i| {
-            all.* = switch (block[block.len - 1].op) {
-                .jump => |to| try b.arena.dupe(u32, &.{@backingInt(to)}),
-                .@"if" => |branch| try b.arena.dupe(u32, &.{ @backingInt(branch.then), @backingInt(branch.@"else") }),
-                else => &.{},
-            };
+        const successors = try b.f.successors(b.arena);
+        for (b.f.blocks, successors, 0..) |block, all, i| {
             b.at(i, block.len - 1);
-            if (all.len == 2 and all.*[0] == all.*[1]) return b.fail("both ways lead to one block", .{});
-            for (all.*) |to| {
+            if (all.len == 2 and all[0] == all[1]) return b.fail("both ways lead to one block", .{});
+            for (all) |to| {
                 if (to == 0 or to == recover) return b.fail("nothing can jump to block {d}", .{to});
             }
         }

@@ -26,7 +26,7 @@ pub fn write(m: *const Module, w: *Writer) Writer.Error!void {
 }
 
 fn writeFunction(m: *const Module, f: *const mir.Function, w: *Writer) Writer.Error!void {
-    try w.print("func @\"{f}\"", .{std.zig.fmtString(f.name)});
+    try w.print("func {s}@\"{f}\"", .{ if (f.shared) "shared " else "", std.zig.fmtString(f.name) });
     try writeField(m, f.signature, w);
     if (f.blocks.items.len == 0) return w.writeByte('\n');
     try w.writeAll(" {\n");
@@ -116,6 +116,7 @@ fn writeField(m: *const Module, field: anytype, w: *Writer) Writer.Error!void {
             }
             if (field.nounwind) try w.writeAll(" nounwind");
             if (field.noreturn) try w.writeAll(" noreturn");
+            if (field.c_abi) try w.writeAll(" c_abi");
         },
         else => |T| @compileError("no text for " ++ @typeName(T)),
     }
@@ -163,11 +164,13 @@ pub fn parse(arena: Allocator, source: []const u8, problem: *mir.Problem) mir.Er
     var lines = p.start(source);
     while (p.next(&lines)) {
         if (!p.eat("func ")) continue;
+        const shared = p.eat("shared ");
         const name = try p.symbol();
         const signature = try p.field(mir.Signature);
         const entry = try names.getOrPut(arena, name);
         if (entry.found_existing) return p.fail("the function has a second definition", .{});
         entry.value_ptr.* = try p.module.addFunction(name, signature);
+        p.module.functionAt(entry.value_ptr.*).shared = shared;
     }
     p.names = names;
 
@@ -180,6 +183,7 @@ pub fn parse(arena: Allocator, source: []const u8, problem: *mir.Problem) mir.Er
         } else if (p.eat("func ")) {
             const f = &p.module.functions.items[functions];
             functions += 1;
+            _ = p.eat("shared ");
             _ = try p.symbol();
             _ = try p.field(mir.Signature);
             if (p.eat("{")) {
@@ -415,6 +419,7 @@ const Parser = struct {
                 if (p.eat("->")) result.results = try p.types();
                 result.nounwind = p.eat("nounwind");
                 result.noreturn = p.eat("noreturn");
+                result.c_abi = p.eat("c_abi");
                 return result;
             },
             else => @compileError("no text for " ++ @typeName(T)),
