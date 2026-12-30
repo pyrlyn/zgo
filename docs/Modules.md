@@ -64,7 +64,8 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 - **Tests:** [frontend/load/load_test.go](../frontend/load/load_test.go) and
   [frontend/main_test.go](../frontend/main_test.go). The `txtar` files in
   [frontend/load/testdata/broken](../frontend/load/testdata/broken) are programs with errors.
-- `frontend/emit` is a placeholder for the GSIR writer.
+- `frontend/emit` is the place of the GSIR writer. So far it has a test that [[gsir]] covers everything
+  `go/ssa` can produce.
 
 ## Run-pass harness
 

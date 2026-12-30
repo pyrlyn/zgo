@@ -16,6 +16,8 @@ repository as it is today; the design and the task list live in the plan.
 - [[Architecture]]: the planned pipeline and the parts of it that exist.
 - [[Modules]]: every source directory, its entry points and its dependencies.
 
+- [[gsir|GSIR version 1]]: the file between the frontend and the backend. Specified, not implemented.
+
 ## Guides
 
 - [[Build]]: the pinned toolchain, build steps, tests, formatting and CI.

@@ -21,7 +21,7 @@ It is licensed under the Apache License 2.0.
 > [!warning]
 > zgo cannot compile Go programs yet. The `zgo` command has only `help` and `version`.
 
-The first five tasks of the plan are done (T01 to T05 in
+The first six tasks of the plan are done (T01 to T06 in
 [PLAN.md, section 17](../PLAN.md#17-task-index)). They produced:
 
 | Part | Where | What it does today |
@@ -31,17 +31,17 @@ The first five tasks of the plan are done (T01 to T05 in
 | LLVM binding | [src/codegen/llvm](../src/codegen/llvm) | Builds a module through the LLVM C API, verifies it, runs pass pipelines and writes object files, bitcode and textual IR. Apart from the LLVM version that `zgo version` prints, only its tests use it so far. |
 | `zgo-front` | [frontend](../frontend) | Loads, parses and type-checks Go packages, reports their errors and builds their SSA form. It does not write anything yet. |
 | Run-pass harness | [test/harness.zig](../test/harness.zig), [test/run](../test/run) | Compares programs built with stock Go and with zgo. Every program is marked `unsupported` for now, so the harness checks that `zgo build` refuses them. |
+| GSIR | [[gsir]] | Specifies the file between `zgo-front` and the backend. No code reads or writes it yet. |
 | ARC cost spike | [test/bench/arc-cost](../test/bench/arc-cost), [[arc-cost]] | Measures what reference counting costs on Go-shaped workloads, with a go/no-go recommendation. |
 
 The directories `src/gsir`, `src/mir`, `src/lower`, `src/analysis`, `src/arc`, `src/link`,
-`frontend/emit`, `runtime/*`, `overlay`, `third_party/goroot` and `test/{diff,fuzz,golden,gotest}`
+`runtime/*`, `overlay`, `third_party/goroot` and `test/{diff,fuzz,golden,gotest}`
 hold only a `.gitkeep` file. They mark the layout of
 [PLAN.md, section 12.2](../PLAN.md#122-planned-layout).
 
 ## Planned
 
-Everything else in the plan is not implemented: the GSIR format between frontend and backend,
-the mid-level IR, lowering to LLVM, the ARC memory model, cycle detection and the opt-in cycle
+Everything else in the plan is not implemented: writing and reading GSIR, the mid-level IR, lowering to LLVM, the ARC memory model, cycle detection and the opt-in cycle
 collector, the goroutine runtime, the standard library overlays, `zgo build`, `zgo run` and
 `zgo test`, and C interop. [PLAN.md, section 14](../PLAN.md#14-milestones) gives the milestones
 and section 18 the tasks with their acceptance criteria. [[Architecture]] summarizes the planned
