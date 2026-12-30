@@ -412,8 +412,13 @@ pub const Builder = struct {
 
     /// Calls a function of the module with its calling convention.
     pub fn call(builder: Builder, function: *Value, args: []const *Value) *Value {
-        const result = c.LLVMBuildCall2(builder.handle, c.LLVMGlobalGetValueType(function), function, args.ptr, @intCast(args.len), "");
-        c.LLVMSetInstructionCallConv(result, c.LLVMGetFunctionCallConv(function));
+        return builder.callAddress(c.LLVMGlobalGetValueType(function), function, args, c.LLVMGetFunctionCallConv(function));
+    }
+
+    /// Calls the code at an address, which has to be a function like that.
+    pub fn callAddress(builder: Builder, function_type: *Type, address: *Value, args: []const *Value, convention: c.CallConv) *Value {
+        const result = c.LLVMBuildCall2(builder.handle, function_type, address, args.ptr, @intCast(args.len), "");
+        c.LLVMSetInstructionCallConv(result, convention);
         return result;
     }
 

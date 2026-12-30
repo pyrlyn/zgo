@@ -336,6 +336,7 @@ const T = struct {
     const ptr_stack = t(28);
     const selected = t(29);
     const next_text = t(30);
+    const ptr_named = t(31);
 
     fn t(i: u32) TypeIndex {
         return @fromBackingInt(TypeIndex.first + i);
@@ -376,6 +377,7 @@ const T = struct {
         .{ .pointer = stack },
         .{ .tuple = &.{ .int, .bool, .int } },
         .{ .tuple = &.{ .bool, .int, .int32 } },
+        .{ .pointer = named },
     };
 
     /// The parameters of the function `ex.F`, so that tests have a value of
@@ -718,8 +720,8 @@ test "the rules of types" {
     named.underlying = T.named;
     try expectType(.{ .named = named }, "the underlying type has a name");
 
-    // Type 49 is the last one.
-    const last = T.next_text;
+    // Type 50 is the last one.
+    const last = T.ptr_named;
     try expectType(.{ .pointer = last }, "the type contains itself");
     named.underlying = .int;
     named.args = &.{last};
@@ -1180,6 +1182,8 @@ test "the rules of calls" {
     try expectBlocks(&.{&.{.{ .op = .{ .panic = v(T.any) } }}}, 0, "", "");
     try expectBlocks(&.{&.{.{ .op = .{ .panic = v(T.iface) } }}}, 0, place, "a panic needs an interface without methods");
     try expectBlocks(&.{&.{.{ .op = .{ .panic = v(.int) } }}}, 0, place, "a panic needs an interface without methods");
+    try expectBlocks(&.{&.{.{ .op = .{ .panicrange = v(.int) } }}}, 0, "", "");
+    try expectBlocks(&.{&.{.{ .op = .{ .panicrange = v(.string) } }}}, 0, place, "an operand has type 17 instead of 2");
     const wrong: Instruction = .{ .op = .{ .@"if" = .{ .cond = v(.int), .then = @fromBackingInt(1), .@"else" = @fromBackingInt(2) } } };
     try expectBlocks(&.{ &.{wrong}, &.{ret}, &.{ret} }, 0, place, "type 2 is not a boolean");
     {
@@ -1224,10 +1228,20 @@ test "the rules of builtins" {
         .{ T.ptr_int, .slicedata, &.{x} },
         .{ .string, .stringfrom, &.{ v(T.ptr_uint8), v(.int) } },
         .{ T.ptr_uint8, .stringdata, &.{v(.string)} },
-        .{ T.ptr_int, .wrapnilchk, &.{ v(T.ptr_int), v(.string), v(.string) } },
     }) |case| {
         try accept(call(case[0], case[1], case[2]));
-        if (case[1] != .wrapnilchk) try accept(.{ .op = .{ .go = .{ .callee = .{ .builtin = case[1] }, .args = case[2] } } });
+        try accept(.{ .op = .{ .go = .{ .callee = .{ .builtin = case[1] }, .args = case[2] } } });
+    }
+
+    // The backend makes a text of its operands.
+    const receiver = give(T.ptr_named, .{ .new = .empty });
+    for ([_]struct { []const Operand, []const u8 }{
+        .{ &.{ local(first), const_string, const_string }, "" },
+        .{ &.{ local(first), v(.string), const_string }, "wrong arguments for wrapnilchk" },
+        .{ &.{ local(first), const_string, v(.string) }, "wrong arguments for wrapnilchk" },
+    }) |case| {
+        const place = if (case[1].len > 0) ", block 0, instruction 1" else "";
+        try expectBlocks(&.{&.{ receiver, call(T.ptr_named, .wrapnilchk, case[0]), ret }}, 0, place, case[1]);
     }
 
     const Wrong = struct { TypeIndex, gsir.Builtin, []const Operand, []const u8 };
@@ -1268,6 +1282,7 @@ test "the rules of builtins" {
         .{ T.ptr_int, .stringdata, &.{v(.string)}, "the result is not a pointer to type 8" },
         .{ T.ptr_uint8, .stringdata, &.{x}, "wrong arguments for stringdata" },
         .{ .int, .wrapnilchk, &.{ v(.int), v(.string), v(.string) }, "wrong arguments for wrapnilchk" },
+        .{ T.ptr_int, .wrapnilchk, &.{ v(T.ptr_int), const_string, const_string }, "wrong arguments for wrapnilchk" },
         .{ T.ptr_int, .wrapnilchk, &.{ v(T.ptr_int), v(.int), v(.string) }, "an operand has type 2 instead of 17" },
     }) |case| try reject(call(case[0], case[1], case[2]), case[3]);
 

@@ -7,6 +7,7 @@ const static = @import("../mir/static.zig");
 const abi = @import("abi");
 const Graph = @import("../graph.zig").Graph;
 const layout = @import("layout.zig");
+const Closures = @import("closure.zig").Closures;
 const Allocator = std.mem.Allocator;
 const Code = gsir.Op.Code;
 const Operand = gsir.Operand;
@@ -17,6 +18,8 @@ pub const Error = gsir.Error || error{Unsupported};
 
 pub const Result = struct {
     module: mir.Module,
+    /// The file, with the types that lowering has added.
+    file: *const gsir.File,
     /// The types whose descriptors the module needs.
     descriptors: []const TypeIndex,
     /// Whether the function `init` of the package has something to do. The
@@ -27,9 +30,12 @@ pub const Result = struct {
 /// Lowers the functions with a body in a verified file. The result refers to
 /// the names in the file. If something in it is not supported yet, or a type
 /// is too large, `problem` says what and where.
-pub fn lower(arena: Allocator, gpa: Allocator, file: *const gsir.File, problem: *gsir.Problem) Error!Result {
+pub fn lower(arena: Allocator, gpa: Allocator, verified: *const gsir.File, problem: *gsir.Problem) Error!Result {
+    const closures: Closures = try .init(arena, verified);
+    const file = closures.file;
     var l: Lowering = .{
         .file = file,
+        .closures = closures.types,
         .module = .{ .arena = arena },
         .layouts = try .init(arena, file, problem),
         .texts = try gsir.typeTexts(arena, file),
@@ -58,6 +64,7 @@ pub fn lower(arena: Allocator, gpa: Allocator, file: *const gsir.File, problem: 
         var body: Body = .{
             .l = &l,
             .f = f,
+            .number = @intCast(i),
             .scratch = scratch.allocator(),
             .b = .{ .module = &l.module, .function = try l.function(@intCast(i)) },
         };
@@ -76,7 +83,7 @@ pub fn lower(arena: Allocator, gpa: Allocator, file: *const gsir.File, problem: 
             if (!has_init) blocks.* = .empty;
         }
     }
-    return .{ .module = l.module, .descriptors = l.descriptors.keys(), .has_init = has_init };
+    return .{ .module = l.module, .file = file, .descriptors = l.descriptors.keys(), .has_init = has_init };
 }
 
 /// Whether there is code for an instruction, for some types at least.
@@ -85,10 +92,10 @@ fn isSupported(code: Code) bool {
         .phi, .add, .sub, .mul, .quo, .rem, .@"and", .@"or", .xor, .andnot, .shl, .shr => true,
         .eql, .neq, .lss, .leq, .gtr, .geq, .not, .neg, .com, .changetype, .convert => true,
         .local, .load, .store, .slicetoarray, .slice, .fieldaddr, .field, .indexaddr, .index => true,
-        .new, .makeslice, .range, .next, .typeassert, .typeassertok => true,
-        .extract, .call, .jump, .@"if", .@"return" => true,
+        .new, .makeclosure, .makeslice, .range, .next, .typeassert, .typeassertok => true,
+        .extract, .call, .jump, .@"if", .@"return", .panicrange => true,
         .changeinterface, .makeinterface => false,
-        .makeclosure, .makemap, .makechan => false,
+        .makemap, .makechan => false,
         .lookup, .lookupok, .mapupdate => false,
         .recv, .recvok, .send, .select, .trysel => false,
         .go, .@"defer", .rundefers, .panic => false,
@@ -101,6 +108,8 @@ const Runtime = enum {
     zgo_panic_divide,
     zgo_panic_shift,
     zgo_panic_nil,
+    zgo_panic_text,
+    zgo_panic_range,
     zgo_panic_bounds,
     zgo_panic_assertion,
     zgo_make_slice,
@@ -132,6 +141,8 @@ const Runtime = enum {
             .zgo_complex_div => .{ .params = f64s, .results = f64s[0..2], .nounwind = true, .c_abi = true },
             .zgo_panic_divide, .zgo_panic_shift, .zgo_panic_nil => panic(&.{}),
             .zgo_panic_bounds => panic(&.{ .{ .type = .i64 }, .{ .type = .i64 }, .{ .type = .i32 } }),
+            .zgo_panic_text => panic(&.{ address, size }),
+            .zgo_panic_range => panic(&.{.{ .type = .i64 }}),
             .zgo_panic_assertion => panic(&.{ descriptor, descriptor, descriptor }),
             .zgo_make_slice => known(&.{ descriptor, size, size }, &.{object}),
             .zgo_grow => known(&.{ descriptor, address, size, size, size }, &.{ object, size }),
@@ -171,10 +182,14 @@ const Lowering = struct {
     texts: []const []const u8,
     types: []?mir.Type,
     descriptors: std.AutoArrayHashMapUnmanaged(TypeIndex, void) = .empty,
+    /// The types of closure objects, by the number of the function.
+    closures: []const TypeIndex,
     /// By the number in the file. Null for those that nothing has used yet.
     functions: []?mir.FunctionIndex,
     /// The same by name. A program can have two names for one function.
     names: std.StringHashMapUnmanaged(mir.FunctionIndex) = .empty,
+    /// The data that `functionValue` has made.
+    function_values: std.StringHashMapUnmanaged(void) = .empty,
     problem: *gsir.Problem,
     /// How many places make objects.
     sites: u32 = 0,
@@ -256,15 +271,10 @@ const Lowering = struct {
         // Of the runtime, which has C's calling convention.
         const is_runtime = f.kind == .external and std.mem.startsWith(u8, name, "zgo_");
         if (f.kind == .external and !is_runtime) return l.unsupported("{s}, a function without a body,", .{name});
-        if (f.free.len > 0) return l.unsupported("the closure {s}", .{name});
         const func = l.file.typ(f.type).func;
-        const signature: mir.Signature = .{
-            .params = try l.typesOf(func.params, .borrowed),
-            .results = try l.typesOf(func.results, .owned),
-            // A panic ends the program until T34.
-            .nounwind = true,
-            .c_abi = is_runtime,
-        };
+        // Only a call of its value gets to a function that captures something.
+        var signature = if (f.free.len > 0) try l.closureSignature(func) else try l.goSignature(func);
+        signature.c_abi = is_runtime;
         const entry = try l.names.getOrPut(l.module.arena, name);
         if (!entry.found_existing) {
             entry.value_ptr.* = try l.module.addFunction(name, signature);
@@ -277,6 +287,47 @@ const Lowering = struct {
         }
         l.functions[i] = entry.value_ptr.*;
         return entry.value_ptr.*;
+    }
+
+    fn goSignature(l: *Lowering, func: gsir.Type.Func) Error!mir.Signature {
+        return .{
+            .params = try l.typesOf(func.params, .borrowed),
+            .results = try l.typesOf(func.results, .owned),
+            // A panic ends the program until T34.
+            .nounwind = true,
+        };
+    }
+
+    /// Of the code to which a closure object points. It gets the object first.
+    fn closureSignature(l: *Lowering, func: gsir.Type.Func) Error!mir.Signature {
+        var signature = try l.goSignature(func);
+        signature.params = try std.mem.concat(l.module.arena, mir.Typed, &.{ &.{.{ .type = .ref, .kind = .borrowed }}, signature.params });
+        return signature;
+    }
+
+    /// The name of the closure object of a function that captures nothing. It
+    /// is static data, and its code calls the function.
+    fn functionValue(l: *Lowering, i: u32) Error![]const u8 {
+        const arena = l.module.arena;
+        const f = try l.function(i);
+        // No other name in a program ends like that.
+        const name = try std.fmt.allocPrint(arena, "{s}$value", .{l.module.functionAt(f).name});
+        if ((try l.function_values.getOrPut(arena, name)).found_existing) return name;
+        const signature = try l.closureSignature(l.file.typ(l.file.functions[i].type).func);
+        const code = try l.module.addFunction(try std.fmt.allocPrint(arena, "{s}$code", .{l.module.functionAt(f).name}), signature);
+        l.module.functionAt(code).shared = true;
+        var b: mir.Builder = .{ .module = &l.module, .function = code };
+        const params = l.module.functionAt(code).blocks.items[@backingInt(try b.startBlock(signature.params))].params;
+        const results = try b.add(.{ .call = .{ .function = f, .args = params[1..] } }, signature.results);
+        try b.end(.{ .ret = .{ .values = results } });
+        try l.module.data.append(arena, .{
+            .name = name,
+            .shared = true,
+            .size = abi.word,
+            .alignment = abi.word,
+            .parts = try arena.dupe(mir.Data.Part, &.{.{ .offset = 0, .value = .{ .function = code } }}),
+        });
+        return name;
     }
 
     /// The symbol of a package-level variable.
@@ -305,6 +356,8 @@ const Lowering = struct {
 const Body = struct {
     l: *Lowering,
     f: *const gsir.Function,
+    /// The number of the function in the file.
+    number: u32,
     scratch: Allocator,
     b: mir.Builder,
     /// By the number of the local value. A tuple has several values, and a
@@ -343,6 +396,7 @@ const Body = struct {
         body.firsts = try body.scratch.alloc(u32, f.blocks.len);
         var types: std.ArrayList(TypeIndex) = .empty;
         try types.appendSlice(body.scratch, func.params);
+        for (f.free) |variable| try types.append(body.scratch, variable.type);
         for (f.blocks, body.firsts) |block, *first| {
             first.* = @intCast(types.items.len);
             for (block) |in| if (in.type != .none) try types.append(body.scratch, in.type);
@@ -415,7 +469,13 @@ const Body = struct {
         const params = body.l.module.functionAt(body.b.function).blocks.items[i].params;
         var next = body.firsts[i];
         if (i == 0) {
-            for (params, body.locals[0..params.len]) |*param, *local| local.* = param[0..1];
+            const free = body.f.free;
+            const given = if (free.len > 0) params[1..] else params;
+            for (given, body.locals[0..given.len]) |*param, *local| local.* = param[0..1];
+            const offsets = body.l.layouts.of(body.l.closures[body.number]).offsets;
+            for (free, body.locals[given.len..][0..free.len], 1..) |variable, *local, field| {
+                local.* = try body.one(try body.load(try body.l.typeOf(variable.type), try body.offset(params[0], offsets[field])));
+            }
         } else {
             for (params, body.locals[next..][0..params.len]) |*param, *local| local.* = param[0..1];
             next += @intCast(params.len);
@@ -441,7 +501,7 @@ const Body = struct {
     /// operand that could be null, it panics.
     fn isNotNull(op: gsir.Op) bool {
         return switch (op) {
-            .local, .new, .fieldaddr, .indexaddr => true,
+            .local, .new, .makeclosure, .fieldaddr, .indexaddr => true,
             else => false,
         };
     }
@@ -480,6 +540,7 @@ const Body = struct {
             .convert => |x| return body.one(try body.conversion(body.typeOf(x), in.type, try body.value(x))),
 
             .local => return body.one(try body.makeLocal(in)),
+            .makeclosure => |o| return body.one(try body.makeClosure(o)),
             .new => {
                 const t = body.l.file.typ(in.type).pointer;
                 _ = try body.l.typeOf(t);
@@ -539,6 +600,10 @@ const Body = struct {
                 .@"else" = try body.edge(branch.@"else"),
             } }),
             .@"return" => |operands| try body.end(.{ .ret = .{ .values = try body.valuesOf(operands) } }),
+            .panicrange => |state| {
+                _ = try body.callRuntime(.zgo_panic_range, &.{try body.value(state)});
+                try body.end(.@"unreachable");
+            },
             else => unreachable,
         }
         return &.{};
@@ -570,7 +635,7 @@ const Body = struct {
                 const name = try body.l.variable(&g);
                 return body.add(.{ .address = .{ .symbol = .{ .name = name } } }, try body.l.typeOf(g.type));
             },
-            .function => return body.l.unsupported("a function as a value", .{}),
+            .function => return body.add(.{ .address = .{ .symbol = .{ .name = try body.l.functionValue(operand.index()) } } }, .ref),
         }
     }
 
@@ -730,7 +795,7 @@ const Body = struct {
     /// An address that is not null.
     fn checked(body: *Body, p: Operand) Error!Value {
         const v = try body.value(p);
-        if (p.kind() == .global or (p.kind() == .local and body.not_null.isSet(p.index()))) return v;
+        if (p.kind() == .global or p.kind() == .function or (p.kind() == .local and body.not_null.isSet(p.index()))) return v;
         try body.failIf(try body.add(.{ .eq = .{ .a = v, .b = try body.add(.zero, body.typed(v).type) } }, .i1), .zgo_panic_nil, &.{});
         return v;
     }
@@ -1494,10 +1559,60 @@ const Body = struct {
 
     // Calls
 
+    /// A new closure object with the captured values.
+    fn makeClosure(body: *Body, o: gsir.Op.MakeClosure) Error!Value {
+        const l = body.l;
+        const i = o.function.index();
+        const t = l.closures[i];
+        const offsets = l.layouts.of(t).offsets;
+        const object = try body.new(t);
+        try body.store(try body.add(.{ .function = .{ .function = try l.function(i) } }, .ptr), try body.offset(object, offsets[0]));
+        for (o.free, offsets[1..]) |captured, bytes| {
+            try body.store(try body.value(captured), try body.offset(object, bytes));
+        }
+        return object;
+    }
+
+    fn callValue(body: *Body, callee: Operand, args: []const Operand) Error![]const Value {
+        const l = body.l;
+        const func = l.file.typ(l.file.underlying(body.typeOf(callee))).func;
+        // The arguments come first in Go, but nothing sees the difference:
+        // they are only operands here.
+        const object = try body.checked(callee);
+        const signature = try l.closureSignature(func);
+        const all = try std.mem.concat(l.module.arena, Value, &.{ &.{object}, try body.valuesOf(args) });
+        const code = try body.load(.ptr, object);
+        return body.b.add(.{ .call_indirect = .{ .callee = code, .args = all, .signature = signature } }, signature.results);
+    }
+
+    /// `p`, the receiver of a method that a wrapper calls with the value behind
+    /// it. The text for a nil pointer is that of `gc`.
+    fn checkReceiver(body: *Body, args: []const Operand) Error!Value {
+        const l = body.l;
+        const p = try body.value(args[0]);
+        const elem = l.file.typ(l.file.underlying(body.typeOf(args[0]))).pointer;
+        const named = l.file.typ(elem).named;
+        const package = l.file.packages[@backingInt(named.package) - 1];
+        const name = l.file.string(package.name);
+        const type_name = try std.fmt.allocPrint(l.module.arena, "{s}{s}", .{ l.file.string(named.name), if (named.args.len > 0) "[...]" else "" });
+        const text = try std.fmt.allocPrint(l.module.arena, "value method {s}.{s}.{s} called using nil *{s} pointer", .{
+            if (std.mem.eql(u8, name, "main")) name else l.file.string(package.path),
+            type_name,
+            l.file.string(l.file.constants[args[2].index()].value.string),
+            type_name,
+        });
+        const is_nil = try body.add(.{ .eq = .{ .a = p, .b = try body.add(.zero, body.typed(p).type) } }, .i1);
+        try body.failIf(is_nil, .zgo_panic_text, &.{
+            try body.add(.{ .bytes = .{ .content = .{ .text = text } } }, .ref),
+            try body.int(.i64, @intCast(text.len)),
+        });
+        return p;
+    }
+
     fn callFunction(body: *Body, call: gsir.Op.Call, result: TypeIndex) Error![]const Value {
         switch (call.callee) {
             .value => |callee| {
-                if (callee.kind() != .function) return body.l.unsupported("a call of a function value", .{});
+                if (callee.kind() != .function) return body.callValue(callee, call.args);
                 const i = try body.l.function(callee.index());
                 const args = try body.valuesOf(call.args);
                 return body.b.add(.{ .call = .{ .function = i, .args = args } }, body.l.module.functionAt(i).signature.results);
@@ -1545,6 +1660,7 @@ const Body = struct {
                     return &.{};
                 },
                 .min, .max => return body.one(try body.extreme(builtin, result, call.args)),
+                .wrapnilchk => return body.one(try body.checkReceiver(call.args)),
                 .add => return body.one(try body.offsetBy(try body.value(call.args[0]), (try body.index(call.args[1])).value)),
                 .slicedata, .stringdata => return body.one(try body.partOf(try body.value(call.args[0]), 0)),
                 .slicefrom, .stringfrom => {
@@ -1591,7 +1707,7 @@ fn expectUnsupportedWith(global: gsir.Global, expected: []const u8, body: []cons
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const file: gsir.File = .{
-        .strings = &.{ "", "p.f", "f.go", "p.external", "p.closure", "p.variable", "p" },
+        .strings = &.{ "", "p.f", "f.go", "p.external", "", "p.variable", "p" },
         .packages = &.{.{ .path = @fromBackingInt(6), .name = @fromBackingInt(6), .direct = false }},
         .files = &.{@fromBackingInt(2)},
         .types = &(@as([TypeIndex.first]gsir.Type, @splat(.predeclared)) ++ [_]gsir.Type{
@@ -1609,9 +1725,7 @@ fn expectUnsupportedWith(global: gsir.Global, expected: []const u8, body: []cons
             .{ .type = .unsafe_pointer, .value = .{ .uint = 1 } },
         },
         .globals = &.{global},
-        .functions = &.{ testFunction(1, .defined, &.{}, &.{body}), testFunction(3, .external, &.{}, &.{}), testFunction(4, .defined, &.{
-            .{ .name = .empty, .type = .int },
-        }, &.{}) },
+        .functions = &.{ testFunction(1, .defined, &.{body}), testFunction(3, .external, &.{}) },
     };
     var problem: gsir.Problem = .{};
     try testing.expectError(error.Unsupported, lower(arena.allocator(), testing.allocator, &file, &problem));
@@ -1619,7 +1733,7 @@ fn expectUnsupportedWith(global: gsir.Global, expected: []const u8, body: []cons
     try testing.expectEqualStrings(text, problem.text);
 }
 
-fn testFunction(name: u32, kind: gsir.Function.Kind, free: []const gsir.Function.Variable, blocks: []const []const gsir.Instruction) gsir.Function {
+fn testFunction(name: u32, kind: gsir.Function.Kind, blocks: []const []const gsir.Instruction) gsir.Function {
     return .{
         .symbol = @fromBackingInt(name),
         .package = .none,
@@ -1629,7 +1743,7 @@ fn testFunction(name: u32, kind: gsir.Function.Kind, free: []const gsir.Function
         .link_name = .empty,
         .pos = .{},
         .params = &.{},
-        .free = free,
+        .free = &.{},
         .parent = .none,
         .blocks = blocks,
     };
@@ -1658,7 +1772,6 @@ test "operands, types and calls that are not supported yet give an error" {
     const int: Operand = .init(.constant, 0);
     const no_shape: Operand = .init(.constant, 3);
     const shape: TypeIndex = @fromBackingInt(TypeIndex.first + 2);
-    const function: Operand = .init(.function, 0);
     const Case = struct { []const u8, TypeIndex, gsir.Op };
     const cases: []const Case = &.{
         .{ "an address as a constant", .unsafe_pointer, .{ .changetype = .init(.constant, 5) } },
@@ -1666,15 +1779,12 @@ test "operands, types and calls that are not supported yet give an error" {
         .{ "the builtin clear for a value of type map[int]int", .none, .{ .call = .{ .callee = .{ .builtin = .clear }, .args = &.{.init(.constant, 4)} } } },
         .{ "a loop over a value of type map[int]int", .none, .{ .range = .init(.constant, 4) } },
         .{ "an assertion to an interface with methods", shape, .{ .typeassert = .{ .x = no_shape, .type = shape } } },
-        .{ "a function as a value", .int, .{ .neg = function } },
-        .{ "a call of a function value", .none, .{ .call = .{ .callee = .{ .value = int }, .args = &.{} } } },
         .{ "a call of an interface method", .none, .{ .call = .{ .callee = .{ .invoke = .{ .value = int, .method = 0 } }, .args = &.{} } } },
         .{ "p.external, a function without a body,", .none, .{ .call = .{ .callee = .{ .value = .init(.function, 1) }, .args = &.{} } } },
-        .{ "the closure p.closure", .none, .{ .call = .{ .callee = .{ .value = .init(.function, 2) }, .args = &.{} } } },
     };
     for (cases) |case| try expectUnsupported(case[0], &.{.{ .pos = test_pos, .type = case[1], .op = case[2] }});
 
-    inline for (.{ .delete, .close, .panic, .recover, .wrapnilchk }) |builtin| {
+    inline for (.{ .delete, .close, .panic, .recover }) |builtin| {
         try expectUnsupported("the builtin " ++ @tagName(builtin), &.{.{
             .pos = test_pos,
             .op = .{ .call = .{ .callee = .{ .builtin = builtin }, .args = &.{} } },

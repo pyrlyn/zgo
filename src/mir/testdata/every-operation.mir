@@ -2,6 +2,7 @@
 file 0 "main.go"
 data @"zeros" size 1000 align 8
 data @"table" size 48 align 16 [0: i8 -128, 2: i16 -1, 4: i32 7, 8: i64 -9223372036854775808, 16: @"zeros" + 24, 24: @"other data", 32: "a\tstring", 40: i64 8]
+data shared @"code" size 8 align 8 [0: function @"quiet"]
 
 func @"other"(ref borrowed, i64) -> (ref owned, i64)
 func @"quiet"(ref borrowed) -> (i64) nounwind

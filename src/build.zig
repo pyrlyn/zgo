@@ -150,7 +150,7 @@ const Build = struct {
                 return null;
             },
         };
-        if (!try build.addObject(scratch, &lowered.module, .{ .file = file, .used = lowered.descriptors })) return null;
+        if (!try build.addObject(scratch, &lowered.module, .{ .file = lowered.file, .used = lowered.descriptors })) return null;
         return lowered.has_init;
     }
 

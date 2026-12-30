@@ -728,7 +728,7 @@ overlays that call into it (§11.3).
 ### 9.9 Closures and method values
 
 - Closures are heap (or stack, if non-escaping) objects
-  `{header, fn, captured...}`; captured variables that are mutated are
+  `{header, fn, captured...}`, and functions that capture nothing are data; captured variables that are mutated are
   boxed per Go semantics (`ssa.Alloc` heap cells).
 - Method values bind the receiver in a closure; method expressions are
   plain functions.
@@ -1125,7 +1125,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 - [x] [T12](#t12-implicit-checks-and-runtime-panics) Implicit checks and runtime panics ([#12](https://github.com/pyrlyn/zgo/issues/12)). Depends on: T11
 - [x] [T13](#t13-arrays-structs-strings-and-slices) Arrays, structs, strings and slices ([#13](https://github.com/pyrlyn/zgo/issues/13)). Depends on: T11, T12
 - [x] [T14](#t14-program-entry-package-initialization-and-the-minimal-runtime) Program entry, package initialization and the minimal runtime ([#14](https://github.com/pyrlyn/zgo/issues/14)). Depends on: T11
-- [ ] [T15](#t15-closures-function-values-and-method-values) Closures, function values and method values ([#15](https://github.com/pyrlyn/zgo/issues/15)). Depends on: T13, T14
+- [x] [T15](#t15-closures-function-values-and-method-values) Closures, function values and method values ([#15](https://github.com/pyrlyn/zgo/issues/15)). Depends on: T13, T14
 - [ ] [T16](#t16-interfaces-type-assertions-and-dynamic-dispatch) Interfaces, type assertions and dynamic dispatch ([#16](https://github.com/pyrlyn/zgo/issues/16)). Depends on: T10, T15
 - [ ] [T17](#t17-defer-on-normal-return) Defer on normal return ([#17](https://github.com/pyrlyn/zgo/issues/17)). Depends on: T15
 - [ ] [T18](#t18-debug-information-and-symbolized-stack-traces) Debug information and symbolized stack traces ([#18](https://github.com/pyrlyn/zgo/issues/18)). Depends on: T11, T14

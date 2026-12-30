@@ -1007,6 +1007,7 @@ const Body = struct {
                 for (results, b.file.typ(b.f.type).func.results) |o, t| try use.is(o, t);
             },
             .panic => |x| try b.anyInterface(use, x),
+            .panicrange => |x| try use.is(x, .int),
         }
     }
 
@@ -1170,9 +1171,11 @@ const Body = struct {
                 if (valid and when == .call) return b.resultPointer(in, .uint8);
             },
             .wrapnilchk => {
-                valid = t == .pointer;
-                try use.is(args[1], .string);
-                try use.is(args[2], .string);
+                valid = t == .pointer and b.file.typ(t.pointer).* == .named and b.file.typ(t.pointer).named.package != .none;
+                for (args[1..]) |text| {
+                    try use.is(text, .string);
+                    valid = valid and text.kind() == .constant and b.file.constants[text.index()].value == .string;
+                }
                 gives = x;
             },
             .deferstack => return b.need(b.file.typ(in.type).* == .defer_stack, "the result is not a defer stack", .{}),

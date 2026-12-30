@@ -46,6 +46,22 @@ What two objects of one program have to agree on when a function of one calls a 
 
 A parameter with references is `borrowed`, and a result `owned`, which [[mir#Kinds of references]] explains.
 
+## Function values
+
+A value of a function type is null for nil, or the address of a **closure object**: the address of the code, and the
+captured values behind it. go/ssa has already moved captured variables that the program can change to the heap, so the
+object has their addresses.
+
+- The object of a function literal with captures, or of a method value, is a new one on the heap. Its type is a struct
+  `struct{ F uintptr; X0 T0; X1 T1; ... }` that [src/lower/closure.zig](../src/lower/closure.zig) adds to the types of
+  the package, so it has a [[arc#Descriptors|descriptor]] like every other object.
+- A function that captures nothing has one object, `path.F$value`, which is data. It needs no header, because nothing
+  frees data. The code there is `path.F$code`, which only calls `path.F`. Each package that uses the value has both,
+  and the linker keeps one.
+- The code gets the address of the object first, as a borrowed `ref`, and then the arguments. The rest is as for other
+  functions. So a caller does not have to know which of the two it calls, and `path.F$code` ignores the object.
+- A call checks the value for nil, loads the code from the object and calls it.
+
 ## Large values
 
 LLVM can use a whole struct or array as one value, but it splits it into scalars. That gets slow for hundreds of them, and
@@ -72,6 +88,8 @@ rejects a signature with an integer below 32 bits, with an aggregate, or with mo
 | `zgo_panic_divide()` | ends the program: integer division by zero |
 | `zgo_panic_shift()` | ends the program: negative shift count |
 | `zgo_panic_nil()` | ends the program: a nil pointer |
+| `zgo_panic_text(ref text, i64 length)` | ends the program with the text: a method with a value receiver is called through a nil pointer, and only the wrapper that go/ssa makes knows its name |
+| `zgo_panic_range(i64 state)` | ends the program: an iterator broke the rules of a range-over-func loop, [[gsir#Terminators|`panicrange`]] |
 | `zgo_panic_bounds(i64 index, i64 limit, i32 check)` | ends the program: an index or the bound of a slice is out of range. `check` is a `BoundsCheck` in [runtime/abi.zig](../runtime/abi.zig), which says what `index` and `limit` are |
 | `zgo_panic_assertion(ptr interface, ptr dynamic, ptr asserted)` | ends the program: a type assertion failed. The arguments are descriptors, and `dynamic` is null for a nil interface |
 

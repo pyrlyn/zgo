@@ -116,7 +116,7 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 
 ## Lowering and code generation
 
-- **Path:** [src/lower/lower.zig](../src/lower/lower.zig),
+- **Path:** [src/lower/lower.zig](../src/lower/lower.zig), [src/lower/closure.zig](../src/lower/closure.zig),
   [src/mir/static.zig](../src/mir/static.zig),
   [src/codegen/llvm/function.zig](../src/codegen/llvm/function.zig),
   [src/codegen/llvm/object.zig](../src/codegen/llvm/object.zig)
@@ -128,7 +128,7 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
   `generate(module, gpa, mir_module, problem)` adds the functions and data of a verified MIR module to an LLVM module.
   `object.make` does all that LLVM has to do for a MIR module, and returns the bytes of the object file.
 - **Behaviour worth knowing:** both support numbers, control flow, direct calls, memory, package-level variables, `print`, arrays, structs, strings, slices
-  and type assertions to types without methods so far. Anything else is `error.Unsupported`, and `problem` names it, in lowering with the
+  closures, function values and type assertions to types without methods so far. Anything else is `error.Unsupported`, and `problem` names it, in lowering with the
   position in the source. Nothing counts references yet.
 - **Depends on:** the GSIR reader, type layouts, MIR and the LLVM binding.
 - **Tests:** in `lower.zig`, and `function_test.zig`, which compiles the packages of three programs, runs them with and

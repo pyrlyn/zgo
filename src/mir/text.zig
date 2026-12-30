@@ -19,15 +19,15 @@ pub fn write(m: *const Module, w: *Writer) Writer.Error!void {
     for (m.files.items, 0..) |file, i| {
         try w.print("file {d} \"{f}\"\n", .{ i, std.zig.fmtString(file) });
     }
-    for (m.data.items) |data| try writeData(data, w);
+    for (m.data.items) |data| try writeData(m, data, w);
     for (m.functions.items, 0..) |*f, i| {
         if (i > 0 or m.files.items.len > 0 or m.data.items.len > 0) try w.writeByte('\n');
         try writeFunction(m, f, w);
     }
 }
 
-fn writeData(data: mir.Data, w: *Writer) Writer.Error!void {
-    try w.print("data @\"{f}\" size {d} align {d}", .{ std.zig.fmtString(data.name), data.size, data.alignment });
+fn writeData(m: *const Module, data: mir.Data, w: *Writer) Writer.Error!void {
+    try w.print("data {s}@\"{f}\" size {d} align {d}", .{ if (data.shared) "shared " else "", std.zig.fmtString(data.name), data.size, data.alignment });
     for (data.parts, 0..) |part, i| {
         try w.print("{s}{d}: ", .{ if (i == 0) " [" else ", ", part.offset });
         switch (part.value) {
@@ -37,6 +37,7 @@ fn writeData(data: mir.Data, w: *Writer) Writer.Error!void {
                 if (address.offset > 0) try w.print(" + {d}", .{address.offset});
             },
             .bytes => |bytes| try w.print("\"{f}\"", .{std.zig.fmtString(bytes.text)}),
+            .function => |function| try w.print("function @\"{f}\"", .{std.zig.fmtString(m.functionAt(function).name)}),
         }
     }
     try w.writeAll(if (data.parts.len > 0) "]\n" else "\n");
@@ -309,7 +310,7 @@ const Parser = struct {
     }
 
     fn data(p: *Parser) mir.Error!mir.Data {
-        var result: mir.Data = .{ .name = try p.symbol(), .size = undefined, .alignment = undefined };
+        var result: mir.Data = .{ .shared = p.eat("shared "), .name = try p.symbol(), .size = undefined, .alignment = undefined };
         try p.expect("size ");
         result.size = try p.number(u64);
         try p.expect("align ");
@@ -323,6 +324,8 @@ const Parser = struct {
         try p.expect(":");
         const value: mir.Data.Content = if (std.mem.startsWith(u8, p.rest, "\""))
             .{ .bytes = .{ .text = try p.string() } }
+        else if (p.eat("function "))
+            .{ .function = try p.field(mir.FunctionIndex) }
         else if (std.mem.startsWith(u8, p.rest, "@"))
             .{ .address = .{ .symbol = .{ .name = try p.symbol() }, .offset = if (p.eat("+")) try p.number(u64) else 0 } }
         else

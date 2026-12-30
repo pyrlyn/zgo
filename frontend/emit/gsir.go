@@ -252,6 +252,7 @@ const (
 	opIf              Op = 129
 	opReturn          Op = 130
 	opPanic           Op = 131
+	opPanicRange      Op = 132
 )
 
 var opNames = [256]string{
@@ -269,6 +270,7 @@ var opNames = [256]string{
 	opRange: "range", opNext: "next", opRecv: "recv", opRecvOk: "recvok", opSend: "send",
 	opSelect: "select", opTrySelect: "trysel", opCall: "call", opGo: "go", opDefer: "defer",
 	opRunDefers: "rundefers", opJump: "jump", opIf: "if", opReturn: "return", opPanic: "panic",
+	opPanicRange: "panicrange",
 }
 
 // builtins are numbered from 1.
@@ -634,7 +636,7 @@ func (w *writer) instruction(in *Instruction) {
 // call is 0 if there is no result.
 func (op Op) hasResult() bool {
 	switch op {
-	case opStore, opMapUpdate, opSend, opGo, opDefer, opRunDefers, opJump, opIf, opReturn, opPanic:
+	case opStore, opMapUpdate, opSend, opGo, opDefer, opRunDefers, opJump, opIf, opReturn, opPanic, opPanicRange:
 		return false
 	}
 	return true

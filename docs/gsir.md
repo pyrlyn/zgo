@@ -381,6 +381,7 @@ A callee is a byte and its content, then the count of arguments and the argument
 | 129 | `if x, b1, b2` | `ssa.If` | `b1` if `x` is true |
 | 130 | `return x, y` | `ssa.Return` | one value per result. It does not run deferred calls |
 | 131 | `panic x` | `ssa.Panic` | panics with an interface without methods. A nil one becomes `*runtime.PanicNilError`. Deferred calls run |
+| 132 | `panicrange x` | `ssa.Panic` with a text of `go/ssa` | panics with a `runtime.Error`, because an iterator broke the rules of a range-over-func loop. `x` is an `int`, the state of the loop when its body was called: -1 if the body runs, or ended with a panic, -2 behind the loop, and more than 0 if it returned false. 0 stands for an iterator that returns although the body panicked. Deferred calls run |
 
 ## Builtins
 
@@ -409,7 +410,7 @@ A callee is a byte and its content, then the count of arguments and the argument
 | 19 | `slicedata(s)` | `unsafe.SliceData` | |
 | 20 | `stringfrom(p, n)` | `unsafe.String` | as `slicefrom` |
 | 21 | `stringdata(s)` | `unsafe.StringData` | |
-| 22 | `wrapnilchk(p, "T", "M")` | `ssa:wrapnilchk`: `p`, in the wrapper that calls a value method through a pointer | nil |
+| 22 | `wrapnilchk(p, "T", "M")` | `ssa:wrapnilchk`: `p`, in the wrapper that calls a value method through a pointer. `T` is a declared type, and both texts are constants | nil |
 | 23 | `deferstack()` | `ssa:deferstack`: this function's defer stack, which its loop bodies use | |
 
 These never reach the file as builtins:
@@ -737,21 +738,21 @@ b2:
   t9 = load t1 : int
   return t9
 b3:
-  t10 = makeinterface "iterator call did not preserve panic" : interface{}
-  panic t10
+  panicrange 0
 b4:
-  t11 = eql t6, 0 : bool
-  if t11, b5, b6
+  store t4, -2
+  t10 = eql t6, 0 : bool
+  if t10, b5, b6
 b5:
   store t4, -2
   jump b1
 b6:
-  t12 = eql t6, 1 : bool  @56:3
-  if t12, b7, b1
+  t11 = eql t6, 1 : bool  @56:3
+  if t11, b7, b1
 b7:
   rundefers
-  t13 = load t1 : int
-  return t13  @56:3
+  t12 = load t1 : int
+  return t12  @56:3
 }
 ```
 
@@ -769,10 +770,9 @@ b1:
   store t1, 1  @56:3
   return false  @56:3
 b2:
-  t7 = makeinterface "yield function called after range loop exit" : interface{}
-  panic t7
+  panicrange t4
 }
 ```
 
 The loop body puts its call on the stack of `First`. The two `rundefers` are the ones that `go/ssa` removes and the
-encoder puts back.
+encoder puts back. The encoder also makes both `panicrange` from panics of `go/ssa`, and adds the store in `b4`.

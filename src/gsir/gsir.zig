@@ -365,6 +365,7 @@ pub const Op = union(enum(u8)) {
     @"if": If = 129,
     @"return": []const Operand = 130,
     panic: Operand = 131,
+    panicrange: Operand = 132,
 
     pub const Code = std.meta.Tag(Op);
 
@@ -420,14 +421,14 @@ pub const Op = union(enum(u8)) {
     pub fn hasResult(code: Code) bool {
         return switch (code) {
             .store, .mapupdate, .send, .go, .@"defer", .rundefers => false,
-            .jump, .@"if", .@"return", .panic => false,
+            .jump, .@"if", .@"return", .panic, .panicrange => false,
             else => true,
         };
     }
 
     pub fn isTerminator(code: Code) bool {
         return switch (code) {
-            .jump, .@"if", .@"return", .panic => true,
+            .jump, .@"if", .@"return", .panic, .panicrange => true,
             else => false,
         };
     }

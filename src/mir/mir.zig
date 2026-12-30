@@ -310,9 +310,11 @@ pub const Function = struct {
     }
 };
 
-/// Static data that the program can change, such as a package-level variable.
+/// Static data, such as a package-level variable.
 pub const Data = struct {
     name: []const u8,
+    /// Nothing changes it, and other modules can have it too.
+    shared: bool = false,
     size: u64,
     alignment: u32,
     /// In order and without overlaps. All other bytes are zero.
@@ -332,6 +334,8 @@ pub const Data = struct {
         address: Address,
         /// The address of these bytes, which nothing changes.
         bytes: Bytes,
+        /// The address of the code.
+        function: FunctionIndex,
 
         pub const Int = struct { type: Type, value: i64 };
         pub const Address = struct { symbol: Symbol, offset: u64 = 0 };
@@ -339,7 +343,7 @@ pub const Data = struct {
         pub fn size(content: Content) u64 {
             return switch (content) {
                 .int => |int| @divExact(int.type.bits().?, 8),
-                .address, .bytes => 8,
+                .address, .bytes, .function => 8,
             };
         }
     };
