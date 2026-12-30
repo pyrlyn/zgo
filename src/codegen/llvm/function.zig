@@ -10,7 +10,7 @@ const Allocator = std.mem.Allocator;
 
 pub const Error = Allocator.Error || error{Unsupported};
 
-/// Adds the functions of a verified MIR module to `module`, which has none of
+/// Adds the functions and data of a verified MIR module to `module`, which has none of
 /// them yet. If something is not supported yet, `problem` says what. Its text
 /// is in the arena of `m`.
 pub fn generate(module: llvm.Module, gpa: Allocator, m: *const mir.Module, problem: *mir.Problem) Error!void {
@@ -44,6 +44,11 @@ pub fn generate(module: llvm.Module, gpa: Allocator, m: *const mir.Module, probl
             .array => |array| array.len *| g.scalars(array.elem),
         };
     }
+    _ = scratch.reset(.retain_capacity);
+    // One can have the address of another.
+    const variables = try scratch.allocator().alloc(*llvm.Value, m.data.items.len);
+    for (m.data.items, variables) |data, *variable| variable.* = try g.addData(scratch.allocator(), data);
+    for (m.data.items, variables) |data, variable| try g.fill(scratch.allocator(), data, variable);
     g.functions = try gpa.alloc(*llvm.Value, m.functions.items.len);
     defer gpa.free(g.functions);
     for (m.functions.items, g.functions) |*f, *function| {
@@ -133,6 +138,46 @@ const Generator = struct {
         // It ends the program if there is no memory.
         g.context.promise(function, .nounwind);
         return function;
+    }
+
+    /// The bytes before `end` that no part has.
+    fn gap(g: *const Generator, before: ?mir.Data.Part, end: u64) *llvm.Type {
+        return llvm.arrayType(g.context.intType(8), end - if (before) |part| part.end() else 0);
+    }
+
+    /// Adds a variable that has a gap and a part for each part, and a last gap.
+    fn addData(g: *Generator, arena: Allocator, data: mir.Data) Allocator.Error!*llvm.Value {
+        const types = try arena.alloc(*llvm.Type, 2 * data.parts.len + 1);
+        var last: ?mir.Data.Part = null;
+        for (data.parts, 0..) |part, i| {
+            types[2 * i] = g.gap(last, part.offset);
+            types[2 * i + 1] = switch (part.value) {
+                .int => |int| g.typeOf(int.type),
+                .address, .bytes => g.context.pointerType(),
+            };
+            last = part;
+        }
+        types[2 * data.parts.len] = g.gap(last, data.size);
+        return g.module.addVariable(try arena.dupeSentinel(u8, data.name, 0), g.context.packedType(types), data.alignment);
+    }
+
+    fn fill(g: *Generator, arena: Allocator, data: mir.Data, variable: *llvm.Value) Allocator.Error!void {
+        const values = try arena.alloc(*llvm.Value, 2 * data.parts.len + 1);
+        var last: ?mir.Data.Part = null;
+        for (data.parts, 0..) |part, i| {
+            values[2 * i] = llvm.constZero(g.gap(last, part.offset));
+            values[2 * i + 1] = switch (part.value) {
+                .int => |int| llvm.constInt(g.typeOf(int.type), @bitCast(int.value)),
+                .address => |address| g.context.constOffset(
+                    g.module.external(try arena.dupeSentinel(u8, address.symbol.name, 0)),
+                    address.offset,
+                ),
+                .bytes => |bytes| g.module.addBytes(bytes.text),
+            };
+            last = part;
+        }
+        values[2 * data.parts.len] = llvm.constZero(g.gap(last, data.size));
+        llvm.setInitializer(variable, g.context.constPacked(values));
     }
 
     fn declare(g: *Generator, arena: Allocator, f: *const mir.Function) Error!*llvm.Value {

@@ -16,13 +16,40 @@ pub fn verify(gpa: Allocator, m: *const Module, problem: *mir.Problem) Error!voi
     defer scratch.deinit();
     var names: std.StringHashMapUnmanaged(void) = .empty;
     defer names.deinit(gpa);
+    for (m.data.items) |data| {
+        if (try wrong(&names, gpa, data)) |what| {
+            problem.* = .{ .text = try std.fmt.allocPrint(m.arena, "@\"{f}\": {s}", .{ std.zig.fmtString(data.name), what }) };
+            return error.BadMir;
+        }
+    }
     for (m.functions.items) |*f| {
         _ = scratch.reset(.retain_capacity);
         var v: Verifier = .{ .m = m, .f = f, .arena = scratch.allocator(), .problem = problem };
-        if ((try names.getOrPut(gpa, f.name)).found_existing) return v.fail("two functions have the name", .{});
+        if ((try names.getOrPut(gpa, f.name)).found_existing) return v.fail("something else has the name", .{});
         try v.signature(f.signature);
         if (f.blocks.items.len > 0) try v.body();
     }
+}
+
+fn wrong(names: *std.StringHashMapUnmanaged(void), gpa: Allocator, data: mir.Data) Allocator.Error!?[]const u8 {
+    if ((try names.getOrPut(gpa, data.name)).found_existing) return "something else has the name";
+    if (@popCount(data.alignment) != 1) return "the alignment is not a power of two";
+    var end: u64 = 0;
+    for (data.parts) |part| {
+        switch (part.value) {
+            .int => |int| {
+                const bits = int.type.bits() orelse 0;
+                if (bits < 8) return "a part has a wrong type";
+                const spare: u6 = @intCast(64 - bits);
+                if (int.value << spare >> spare != int.value) return "a part does not fit into its type";
+            },
+            .address, .bytes => {},
+        }
+        if (part.offset < end) return "the parts overlap";
+        end = std.math.add(u64, part.offset, part.value.size()) catch return "a part is outside";
+        if (end > data.size) return "a part is outside";
+    }
+    return null;
 }
 
 const Verifier = struct {

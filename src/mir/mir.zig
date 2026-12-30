@@ -310,6 +310,41 @@ pub const Function = struct {
     }
 };
 
+/// Static data that the program can change, such as a package-level variable.
+pub const Data = struct {
+    name: []const u8,
+    size: u64,
+    alignment: u32,
+    /// In order and without overlaps. All other bytes are zero.
+    parts: []const Part = &.{},
+
+    pub const Part = struct {
+        offset: u64,
+        value: Content,
+
+        pub fn end(part: Part) u64 {
+            return part.offset + part.value.size();
+        }
+    };
+
+    pub const Content = union(enum) {
+        int: Int,
+        address: Address,
+        /// The address of these bytes, which nothing changes.
+        bytes: Bytes,
+
+        pub const Int = struct { type: Type, value: i64 };
+        pub const Address = struct { symbol: Symbol, offset: u64 = 0 };
+
+        pub fn size(content: Content) u64 {
+            return switch (content) {
+                .int => |int| @divExact(int.type.bits().?, 8),
+                .address, .bytes => 8,
+            };
+        }
+    };
+};
+
 pub const Module = struct {
     /// Has everything of the module.
     arena: Allocator,
@@ -317,6 +352,7 @@ pub const Module = struct {
     aggregates: std.ArrayList(AggregateInfo) = .empty,
     aggregate_types: std.HashMapUnmanaged(Aggregate, Type, AggregateContext, 80) = .empty,
     files: std.ArrayList([]const u8) = .empty,
+    data: std.ArrayList(Data) = .empty,
     functions: std.ArrayList(Function) = .empty,
 
     const AggregateInfo = struct { aggregate: Aggregate, has_references: bool };

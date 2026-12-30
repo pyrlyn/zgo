@@ -66,6 +66,7 @@ fn expectSame(a: *const mir.Module, b: *const mir.Module, x: anytype, y: @TypeOf
 
 fn expectSameModule(a: *const mir.Module, b: *const mir.Module) !void {
     try expectSame(a, b, a.files.items, b.files.items);
+    try expectSame(a, b, a.data.items, b.data.items);
     try testing.expectEqual(a.functions.items.len, b.functions.items.len);
     for (a.functions.items, b.functions.items) |f, g| {
         try testing.expectEqualStrings(f.name, g.name);
@@ -172,7 +173,7 @@ fn some(r: *Random) !mir.Typed {
 test "wrong texts are errors in a line" {
     const Case = struct { []const u8, usize, []const u8 };
     for ([_]Case{
-        .{ "// nothing\nfn", 2, "expected \"func\" or \"file\"" },
+        .{ "// nothing\nfn", 2, "expected \"func\", \"data\" or \"file\"" },
         .{ "file 1 \"a\"", 1, "the files have the numbers 0, 1 and so on" },
         .{ "file 0 a", 1, "expected a string" },
         .{ "file 0 \"a", 1, "expected a string" },
@@ -224,7 +225,7 @@ test "every operation can be right" {
 }
 
 /// Each line that starts with `=== ` has the problem of the text behind it. If
-/// that has no function, it is the rest of a block that starts with `before`.
+/// that has no function or data, it is the rest of a block that starts with `before`.
 /// A `ret` can be missing.
 const broken = @embedFile("testdata/broken.mir");
 
@@ -237,7 +238,7 @@ const before =
 ;
 
 fn completed(arena: Allocator, text: []const u8) ![]const u8 {
-    if (std.mem.startsWith(u8, text, "func")) return text;
+    if (std.mem.startsWith(u8, text, "func") or std.mem.startsWith(u8, text, "data")) return text;
     var lines = std.mem.tokenizeScalar(u8, text, '\n');
     var last: []const u8 = "";
     while (lines.next()) |line| last = line;
@@ -273,7 +274,7 @@ test "every rule has a module that breaks it" {
             break :longest longest;
         };
         errdefer std.debug.print("no test has \"{s}\"\n", .{longest});
-        const other = [_][]const u8{ "there is no function ", " has no type", "two functions have the name" };
+        const other = [_][]const u8{ "there is no function ", " has no type", "something else has the name" };
         for (other) |message| {
             if (std.mem.eql(u8, longest, message)) break;
         } else try testing.expect(std.mem.find(u8, broken, longest) != null);
@@ -319,7 +320,7 @@ test "modules that no text can give" {
     _ = try m.addFunction("g", .{});
     for (m.functions.items) |*f| f.blocks = .empty;
     try testing.expectError(error.BadMir, mir.verify(testing.allocator, &m, &problem));
-    try testing.expectEqualStrings("@\"g\": two functions have the name", problem.text);
+    try testing.expectEqualStrings("@\"g\": something else has the name", problem.text);
 }
 
 test "the verifier runs after each pass" {

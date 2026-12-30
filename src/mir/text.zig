@@ -19,10 +19,27 @@ pub fn write(m: *const Module, w: *Writer) Writer.Error!void {
     for (m.files.items, 0..) |file, i| {
         try w.print("file {d} \"{f}\"\n", .{ i, std.zig.fmtString(file) });
     }
+    for (m.data.items) |data| try writeData(data, w);
     for (m.functions.items, 0..) |*f, i| {
-        if (i > 0 or m.files.items.len > 0) try w.writeByte('\n');
+        if (i > 0 or m.files.items.len > 0 or m.data.items.len > 0) try w.writeByte('\n');
         try writeFunction(m, f, w);
     }
+}
+
+fn writeData(data: mir.Data, w: *Writer) Writer.Error!void {
+    try w.print("data @\"{f}\" size {d} align {d}", .{ std.zig.fmtString(data.name), data.size, data.alignment });
+    for (data.parts, 0..) |part, i| {
+        try w.print("{s}{d}: ", .{ if (i == 0) " [" else ", ", part.offset });
+        switch (part.value) {
+            .int => |int| try w.print("{t} {d}", .{ int.type, int.value }),
+            .address => |address| {
+                try w.print("@\"{f}\"", .{std.zig.fmtString(address.symbol.name)});
+                if (address.offset > 0) try w.print(" + {d}", .{address.offset});
+            },
+            .bytes => |bytes| try w.print("\"{f}\"", .{std.zig.fmtString(bytes.text)}),
+        }
+    }
+    try w.writeAll(if (data.parts.len > 0) "]\n" else "\n");
 }
 
 fn writeFunction(m: *const Module, f: *const mir.Function, w: *Writer) Writer.Error!void {
@@ -181,6 +198,8 @@ pub fn parse(arena: Allocator, source: []const u8, problem: *mir.Problem) mir.Er
         if (p.eat("file ")) {
             if (try p.number(usize) != p.module.files.items.len) return p.fail("the files have the numbers 0, 1 and so on", .{});
             try p.module.files.append(arena, try p.string());
+        } else if (p.eat("data ")) {
+            try p.module.data.append(arena, try p.data());
         } else if (p.eat("func ")) {
             const f = &p.module.functions.items[functions];
             functions += 1;
@@ -191,7 +210,7 @@ pub fn parse(arena: Allocator, source: []const u8, problem: *mir.Problem) mir.Er
                 try p.end();
                 try p.body(f, &lines);
             }
-        } else return p.fail("expected \"func\" or \"file\"", .{});
+        } else return p.fail("expected \"func\", \"data\" or \"file\"", .{});
         try p.end();
     }
     return p.module;
@@ -287,6 +306,28 @@ const Parser = struct {
         if (!std.mem.startsWith(u8, p.rest, "@")) return p.fail("expected a symbol", .{});
         p.rest = p.rest[1..];
         return p.string();
+    }
+
+    fn data(p: *Parser) mir.Error!mir.Data {
+        var result: mir.Data = .{ .name = try p.symbol(), .size = undefined, .alignment = undefined };
+        try p.expect("size ");
+        result.size = try p.number(u64);
+        try p.expect("align ");
+        result.alignment = try p.number(u32);
+        if (std.mem.startsWith(u8, p.rest, "[")) result.parts = try p.list(mir.Data.Part, "[", "]", dataPart);
+        return result;
+    }
+
+    fn dataPart(p: *Parser, comptime Part: type) mir.Error!Part {
+        const offset = try p.number(u64);
+        try p.expect(":");
+        const value: mir.Data.Content = if (std.mem.startsWith(u8, p.rest, "\""))
+            .{ .bytes = .{ .text = try p.string() } }
+        else if (std.mem.startsWith(u8, p.rest, "@"))
+            .{ .address = .{ .symbol = .{ .name = try p.symbol() }, .offset = if (p.eat("+")) try p.number(u64) else 0 } }
+        else
+            .{ .int = .{ .type = try p.typ(0), .value = try p.number(i64) } };
+        return .{ .offset = offset, .value = value };
     }
 
     fn body(p: *Parser, f: *mir.Function, lines: *Lines) mir.Error!void {
