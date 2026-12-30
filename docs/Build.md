@@ -58,7 +58,9 @@ The mise tasks call steps of `build.zig`, so `mise run ci` and `zig build ci` ar
 `zig build test` runs:
 
 - the Zig unit tests of [src/main.zig](../src/main.zig), which include those of the LLVM binding and
-  of the GSIR reader and of MIR; those of the reader run `zgo-front` on `net/http`;
+  of the GSIR reader and of MIR; those of the reader run `zgo-front` on `net/http`. Another compares generated types with stock Go for every
+  target;
+- the unit tests of [runtime/runtime.zig](../runtime/runtime.zig);
 - `go test ./...` in `frontend`;
 - a check that `zgo version` prints the versions of zgo, Zig, LLVM and Go that the build found;
 - checks that the installed `zgo dump gsir` prints a package and `zgo dump mir` a file;

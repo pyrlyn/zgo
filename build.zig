@@ -39,7 +39,11 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("src/main.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "versions", .module = versions.createModule() }},
+            .imports = &.{
+                .{ .name = "versions", .module = versions.createModule() },
+                // What the runtime uses too.
+                .{ .name = "abi", .module = b.createModule(.{ .root_source_file = b.path("runtime/abi.zig") }) },
+            },
         }),
     });
     const llvm_version = linkLlvm(b, exe.root_module);
@@ -95,6 +99,12 @@ pub fn build(b: *std.Build) void {
     dump_mir_test.expectStdOutMatch("func @\"numbers\"(i64, f64) -> (i1) nounwind {\n");
     dump_mir_test.expectStdErrEqual("");
     test_step.dependOn(&dump_mir_test.step);
+
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("runtime/runtime.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) })).step);
 
     const harness_module = b.createModule(.{
         .root_source_file = b.path("test/harness.zig"),

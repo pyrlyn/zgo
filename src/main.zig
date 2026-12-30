@@ -99,4 +99,6 @@ test {
     _ = @import("graph.zig");
     _ = @import("mir/test.zig");
     _ = @import("gsir/test.zig");
+    _ = @import("lower/layout.zig");
+    _ = @import("codegen/llvm/descriptor_test.zig");
 }

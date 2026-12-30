@@ -21,7 +21,7 @@ It is licensed under the Apache License 2.0.
 > [!warning]
 > zgo cannot compile Go programs yet. The `zgo` command has only `dump`, `help` and `version`.
 
-The first eight tasks of the plan are done (T01 to T08 in
+Eleven tasks of the plan are done (T01 to T10 and T58 in
 [PLAN.md, section 17](../PLAN.md#17-task-index)). They produced:
 
 | Part | Where | What it does today |
@@ -32,10 +32,11 @@ The first eight tasks of the plan are done (T01 to T08 in
 | `zgo-front` | [frontend](../frontend) | Loads, parses and type-checks Go packages, reports their errors, builds their SSA form and writes it as GSIR. |
 | Run-pass harness | [test/harness.zig](../test/harness.zig), [test/run](../test/run) | Compares programs built with stock Go and with zgo. Every program is marked `unsupported` for now, so the harness checks that `zgo build` refuses them. |
 | GSIR reader | [src/gsir](../src/gsir), [[gsir]] | Decodes, checks and prints the files that `zgo-front` writes. The note specifies them. |
+| Type descriptors | [src/lower/layout.zig](../src/lower/layout.zig), [src/codegen/llvm/descriptor.zig](../src/codegen/llvm/descriptor.zig), [runtime](../runtime), [[arc]] | Computes the memory layout of Go types and writes the descriptors that the runtime reads. The runtime can compare and hash values with them. Only tests use this so far. |
 | MIR | [src/mir](../src/mir), [[mir]] | The form in which references are counted: data structures, text form, verifier and analyses. Nothing makes it from GSIR yet. |
 | ARC cost spike | [test/bench/arc-cost](../test/bench/arc-cost), [[arc-cost]] | Measures what reference counting costs on Go-shaped workloads, with a go/no-go recommendation. |
 
-The directories `src/lower`, `src/analysis`, `src/arc`, `src/link`,
+The directories `src/analysis`, `src/arc`, `src/link`,
 `runtime/*`, `overlay`, `third_party/goroot` and `test/{diff,fuzz,golden,gotest}`
 hold only a `.gitkeep` file. They mark the layout of
 [PLAN.md, section 12.2](../PLAN.md#122-planned-layout).

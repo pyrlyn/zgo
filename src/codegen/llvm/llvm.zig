@@ -55,6 +55,30 @@ pub const Context = struct {
         return c.LLVMIntTypeInContext(context.handle, bits);
     }
 
+    pub fn pointerType(context: *Context) *Type {
+        return c.LLVMPointerTypeInContext(context.handle, 0);
+    }
+
+    /// A struct without padding between its elements.
+    pub fn packedType(context: *Context, elements: []const *Type) *Type {
+        return c.LLVMStructTypeInContext(context.handle, elements.ptr, @intCast(elements.len), 1);
+    }
+
+    /// A value of `packedType`.
+    pub fn constPacked(context: *Context, elements: []const *Value) *Value {
+        return c.LLVMConstStructInContext(context.handle, elements.ptr, @intCast(elements.len), 1);
+    }
+
+    pub fn constBytes(context: *Context, bytes: []const u8) *Value {
+        return c.LLVMConstStringInContext2(context.handle, bytes.ptr, bytes.len, 1);
+    }
+
+    /// The address of a byte of `global`.
+    pub fn constOffset(context: *Context, global: *Value, offset: u64) *Value {
+        const index = constInt(context.intType(64), offset);
+        return c.LLVMConstInBoundsGEP2(context.intType(8), global, &.{index}, 1);
+    }
+
     fn onDiagnostic(info: *c.DiagnosticInfo, userdata: ?*anyopaque) callconv(.c) void {
         if (c.LLVMGetDiagInfoSeverity(info) != .@"error") return;
         const context: *Context = @ptrCast(@alignCast(userdata.?));
@@ -169,6 +193,40 @@ pub const Module = struct {
         return c.LLVMAddFunction(module.handle, name, function_type);
     }
 
+    /// Adds a constant that other modules can have too. All of them are equal,
+    /// and the linker keeps one. It has no value before `setInitializer`.
+    pub fn addShared(module: Module, name: [:0]const u8, value_type: *Type, alignment: u32) *Value {
+        const global = module.addConstant(name, value_type, alignment);
+        c.LLVMSetLinkage(global, .link_once_odr);
+        // ELF linkers drop a duplicate only if it is in a comdat. Mach-O has
+        // none, and its linkers drop weak definitions.
+        if (std.mem.find(u8, module.machine.triple, "-apple-") == null) {
+            c.LLVMSetComdat(global, c.LLVMGetOrInsertComdat(module.handle, name));
+        }
+        return global;
+    }
+
+    /// A constant without a value that no other module defines.
+    pub fn addConstant(module: Module, name: [:0]const u8, value_type: *Type, alignment: u32) *Value {
+        const global = c.LLVMAddGlobal(module.handle, value_type, name);
+        c.LLVMSetGlobalConstant(global, 1);
+        c.LLVMSetVisibility(global, .hidden);
+        c.LLVMSetAlignment(global, alignment);
+        return global;
+    }
+
+    /// The address of a variable, which another module can have.
+    pub fn external(module: Module, name: [:0]const u8) *Value {
+        return c.LLVMGetNamedGlobal(module.handle, name) orelse
+            c.LLVMAddGlobal(module.handle, module.context.intType(8), name);
+    }
+
+    /// The address of a function, which another module can have.
+    pub fn externalFunction(module: Module, name: [:0]const u8) *Value {
+        return c.LLVMGetNamedFunction(module.handle, name) orelse
+            module.addFunction(name, functionType(c.LLVMVoidTypeInContext(module.context.handle), &.{}));
+    }
+
     pub fn verify(module: Module) Error!void {
         var message: ?[*:0]u8 = null;
         if (c.LLVMVerifyModule(module.handle, .return_status, &message) != 0) return module.context.fail(message);
@@ -251,6 +309,10 @@ pub const Builder = struct {
         _ = c.LLVMBuildRet(builder.handle, value);
     }
 
+    pub fn retVoid(builder: Builder) void {
+        _ = c.LLVMBuildRetVoid(builder.handle);
+    }
+
     pub fn alloca(builder: Builder, value_type: *Type, name: [:0]const u8) *Value {
         return c.LLVMBuildAlloca(builder.handle, value_type, name);
     }
@@ -266,6 +328,14 @@ pub const Builder = struct {
 
 pub fn functionType(return_type: *Type, params: []const *Type) *Type {
     return c.LLVMFunctionType(return_type, params.ptr, @intCast(params.len), 0);
+}
+
+pub fn arrayType(element: *Type, count: u64) *Type {
+    return c.LLVMArrayType2(element, count);
+}
+
+pub fn setInitializer(global: *Value, constant: *Value) void {
+    c.LLVMSetInitializer(global, constant);
 }
 
 /// `value` holds the bits of the constant; LLVM drops those above the width.

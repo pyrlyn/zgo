@@ -98,6 +98,26 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
   [frontend/emit/testdata](../frontend/emit/testdata) and on `net/http` with everything it imports
   and compare the text; damage the files in thousands of ways; and break each rule of the verifier.
 
+## Layouts and type descriptors
+
+- **Path:** [src/lower/layout.zig](../src/lower/layout.zig),
+  [src/codegen/llvm/descriptor.zig](../src/codegen/llvm/descriptor.zig)
+- **Purpose:** size, alignment, offsets and references of Go types as stock Go has them, and the descriptors that the
+  runtime reads. [[arc]] specifies both.
+- **Entry points:** `Layouts.init` computes those of a verified GSIR file; `of` and `pointers` return them.
+  `Descriptors.get` returns the address of a descriptor in an LLVM module, and `finish` writes the contents.
+- **Depends on:** the GSIR reader, the LLVM binding and `runtime/abi.zig`.
+- **Tests:** in `layout.zig`, and `descriptor_test.zig` with the programs in [test/layout](../test/layout), which compares
+  1,200 generated types with stock Go for four targets.
+
+## Runtime
+
+- **Path:** [runtime](../runtime)
+- **Purpose:** the part of a compiled program that is not Go. It has no allocator or scheduler yet.
+- **Files:** `runtime.zig` is the root. `abi.zig` declares what the compiler and the runtime share, and is also a module
+  of the compiler. `compare.zig` has the comparisons and hashes to which type descriptors refer.
+- **Depends on:** the Zig standard library only.
+
 ## MIR
 
 - **Path:** [src/mir](../src/mir), and [src/graph.zig](../src/graph.zig) for GSIR too
@@ -149,7 +169,6 @@ These directories hold only a `.gitkeep` file. Their intended contents are in
 
 | Directory | Planned contents |
 | --- | --- |
-| `src/lower` | GSIR to MIR |
 | `src/analysis` | Call graph, escape analysis, cycle types, summaries |
 | `src/arc` | Retain and release insertion, optimizer, balance checker |
 | `src/link` | Linking |

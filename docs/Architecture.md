@@ -73,7 +73,8 @@ These are decisions of the plan that the existing code already follows.
 
 ## Memory model
 
-The memory model is not implemented. The plan specifies it in
+The memory layout of values, the descriptors of types and their symbols exist, see [[arc]]. Counting
+references does not. The plan specifies it in
 [PLAN.md, sections 6 to 8](../PLAN.md#6-arc-memory-model): object layout, retain and release
 insertion, the ARC optimizer, concurrency, weak references, cycle handling and escape analysis.
 [[arc-cost|The T04 spike]] measured the cost of that model with hand-written variants and

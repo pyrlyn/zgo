@@ -324,7 +324,8 @@ Every heap object starts with a 16-byte header:
   count then lives in the side table), *buffered* (in the cycle
   collector's candidate buffer).
 - `type descriptor`: size, pointer map (offsets of managed fields),
-  drop function, cycle-capable flag, and reflection metadata if retained.
+  drop function, cycle-capable flag, and reflection metadata if retained
+  ([docs/arc.md](docs/arc.md)).
 - Objects with no managed fields (e.g. `[]byte` backing arrays, numeric
   structs) use the same header; their drop is just `free`.
 
@@ -1115,7 +1116,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 - [x] [T07](#t07-encode-gossa-into-gsir) Encode go/ssa into GSIR ([#7](https://github.com/pyrlyn/zgo/issues/7)). Depends on: T06
 - [x] [T08](#t08-decode-verify-and-print-gsir-in-zig) Decode, verify and print GSIR in Zig ([#8](https://github.com/pyrlyn/zgo/issues/8)). Depends on: T06
 - [x] [T09](#t09-audit-gossa-against-the-go-specification) Audit go/ssa against the Go specification ([#9](https://github.com/pyrlyn/zgo/issues/9)). Depends on: T07
-- [ ] [T10](#t10-type-layouts-pointer-maps-and-type-descriptors) Type layouts, pointer maps and type descriptors ([#10](https://github.com/pyrlyn/zgo/issues/10)). Depends on: T08
+- [x] [T10](#t10-type-layouts-pointer-maps-and-type-descriptors) Type layouts, pointer maps and type descriptors ([#10](https://github.com/pyrlyn/zgo/issues/10)). Depends on: T08
 - [x] [T58](#t58-mir-data-structures-verifier-and-printer) MIR: data structures, verifier and printer ([#58](https://github.com/pyrlyn/zgo/issues/58)). Depends on: T08
 
 **Phase 2: Core code generation**
