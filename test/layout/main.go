@@ -95,7 +95,7 @@ func main() {
 				fmt.Printf(" %d", t.Field(i).Offset)
 			}
 		}
-		fmt.Printf(" name %v kind %d", t, t.Kind())
+		fmt.Printf(" name %v kind %d package %q", t, t.Kind(), t.PkgPath())
 		for i := range t.NumMethod() {
 			// Those of an interface can have a package.
 			fmt.Printf(" method %s %v", t.Method(i).Name, withoutReceiver(t, t.Method(i).Type))

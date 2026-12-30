@@ -134,6 +134,7 @@ pub extern fn LLVMBuildExtractValue(builder: *Builder, aggregate: *Value, index:
 pub extern fn LLVMBuildInsertValue(builder: *Builder, aggregate: *Value, part: *Value, index: c_uint, name: [*:0]const u8) *Value;
 pub extern fn LLVMBuildRet(builder: *Builder, value: *Value) *Value;
 pub extern fn LLVMBuildRetVoid(builder: *Builder) *Value;
+pub extern fn LLVMBuildGEP2(builder: *Builder, element: *Type, pointer: *Value, indices: [*]const *Value, count: c_uint, name: [*:0]const u8) *Value;
 pub extern fn LLVMBuildAlloca(builder: *Builder, value_type: *Type, name: [*:0]const u8) *Value;
 pub extern fn LLVMBuildLoad2(builder: *Builder, value_type: *Type, pointer: *Value, name: [*:0]const u8) *Value;
 pub extern fn LLVMBuildStore(builder: *Builder, value: *Value, pointer: *Value) *Value;

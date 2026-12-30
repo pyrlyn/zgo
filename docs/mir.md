@@ -13,9 +13,9 @@ everything that Go does without saying it is an operation: nil and bounds checks
 references. [[Architecture]] shows where it sits.
 
 [src/mir](../src/mir) has the data structures, a builder, the text form, the verifier and the analyses.
-[src/lower/lower.zig](../src/lower/lower.zig) makes MIR from GSIR, so far for functions with numbers only, and
-[src/codegen/llvm/function.zig](../src/codegen/llvm/function.zig) makes LLVM IR from the operations without memory,
-references and unwinding.
+[src/lower/lower.zig](../src/lower/lower.zig) makes MIR from GSIR, and [src/codegen/llvm/function.zig](../src/codegen/llvm/function.zig)
+makes LLVM IR from it. What they do not support yet is an error that names it. Checks are comparisons and branches until
+panics unwind (T34), as in [[abi#Checks]], and not `nil_check` and `bounds_check`.
 
 ```mir
 file 0 "main.go"

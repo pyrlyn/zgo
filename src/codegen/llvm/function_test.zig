@@ -6,21 +6,25 @@ const testing = std.testing;
 const io = testing.io;
 const gsir = @import("../../gsir/gsir.zig");
 const mir = @import("../../mir/mir.zig");
-const lower = @import("../../lower/lower.zig").lower;
+const lowering = @import("../../lower/lower.zig");
+const Descriptors = @import("descriptor.zig").Descriptors;
 const frontend = @import("../../gsir/test.zig");
 const programs = @import("descriptor_test.zig");
 const function = @import("function.zig");
 const llvm = @import("llvm.zig");
 const Target = programs.Target;
 
-fn lowered(arena: Allocator, file: *const gsir.File) !mir.Module {
+/// A package after lowering.
+const Package = struct { file: gsir.File, lowered: lowering.Result };
+
+fn lowered(arena: Allocator, file: *const gsir.File) !lowering.Result {
     var problem: gsir.Problem = .{};
-    const module = lower(arena, testing.allocator, file, &problem) catch |err| {
+    const result = lowering.lower(arena, testing.allocator, file, &problem) catch |err| {
         std.debug.print("{f}\n", .{problem});
         return err;
     };
-    try verifyMir(&module);
-    return module;
+    try verifyMir(&result.module);
+    return result;
 }
 
 fn verifyMir(module: *const mir.Module) !void {
@@ -48,104 +52,175 @@ fn addWrappers(m: *mir.Module, package: []const u8) !void {
     }
 }
 
+const Options = struct {
+    /// The host if null.
+    triple: ?[:0]const u8 = null,
+    passes: ?[:0]const u8 = null,
+};
+
 /// Makes an object, and returns it.
-fn compile(arena: Allocator, m: *const mir.Module, triple: ?[:0]const u8, passes: ?[:0]const u8) ![]const u8 {
+fn compile(arena: Allocator, m: *const mir.Module, package: ?*const Package, options: Options) ![]const u8 {
     const context: *llvm.Context = try .create(testing.allocator);
     defer context.destroy();
-    var machine: llvm.TargetMachine = try .init(context, .{ .triple = triple, .level = if (passes == null) .none else .default });
+    var machine: llvm.TargetMachine = try .init(context, .{ .triple = options.triple, .level = if (options.passes == null) .none else .default });
     defer machine.deinit();
     var module: llvm.Module = .init(&machine, "functions");
     defer module.deinit();
+    var gsir_problem: gsir.Problem = .{};
+    var descriptors: ?Descriptors = null;
+    if (package) |p| {
+        descriptors = try .init(arena, module, &p.file, .{ .reflection = false }, &gsir_problem);
+        for (p.lowered.descriptors) |t| _ = try descriptors.?.get(t);
+    }
     var problem: mir.Problem = .{};
     function.generate(module, testing.allocator, m, &problem) catch |err| {
         std.debug.print("{f}\n", .{problem});
         return err;
     };
+    if (descriptors) |*d| try d.finish();
     errdefer std.debug.print("{s}\n", .{context.message});
     try module.verify();
-    if (passes) |p| try module.runPasses(p);
+    if (options.passes) |p| try module.runPasses(p);
     var object: std.Io.Writer.Allocating = .init(arena);
     try module.writeObject(&object.writer);
     return object.written();
 }
 
-test "numbers and control flow are those of stock Go" {
+/// A program in test/ that calls the functions of packages. main.go does it
+/// with stock Go, and main.zig with the packages as zgo compiles them.
+const Program = struct {
+    arena: Allocator,
+    dir: std.Io.Dir,
+    name: []const u8,
+    names: []const []const u8,
+    /// For the host.
+    packages: []const Package,
+    stock: []const u8,
+
+    /// Compiles the packages for every target, for the verifiers. The first
+    /// one has the functions that main.zig calls.
+    fn init(arena: Allocator, dir: std.Io.Dir, name: []const u8, names: []const []const u8) !Program {
+        const repository = std.Io.Dir.cwd();
+        const module_path = try std.fmt.allocPrint(arena, "example.com/{s}", .{name});
+        try programs.writeFile(dir, "go.mod", try std.fmt.allocPrint(arena, "module {s}\n\ngo 1.27\n", .{module_path}));
+        var paths: std.ArrayList([]const u8) = .empty;
+        try paths.append(arena, "main.go");
+        for (names) |package| try paths.append(arena, try std.fmt.allocPrint(arena, "{s}/{s}.go", .{ package, package }));
+        for (paths.items) |path| {
+            const source = try std.fs.path.join(arena, &.{ "test", name, path });
+            try programs.writeFile(dir, path, try repository.readFileAlloc(io, source, arena, .unlimited));
+        }
+
+        const triples: []const [:0]const u8 = &.{ "arm64-apple-macosx13.0.0", "x86_64-apple-macosx13.0.0", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu" };
+        const packages = try arena.alloc(Package, names.len);
+        for (programs.targets, triples) |target, triple| {
+            const first = try std.fmt.allocPrint(arena, "./{s}", .{names[0]});
+            _ = try frontend.encode(arena, dir, first, target.goos, target.goarch);
+            const is_host = std.mem.eql(u8, target.goos, programs.host.goos) and std.mem.eql(u8, target.goarch, programs.host.goarch);
+            for (names, packages, 0..) |package_name, *for_host, i| {
+                const path = try std.fmt.allocPrint(arena, "{s}/{s}", .{ module_path, package_name });
+                const package = try arena.create(Package);
+                package.file = try programs.load(arena, dir, path);
+                package.lowered = try lowered(arena, &package.file);
+                if (i == 0) try addWrappers(&package.lowered.module, path);
+                try verifyMir(&package.lowered.module);
+                _ = try compile(arena, &package.lowered.module, package, .{ .triple = triple });
+                if (is_host) for_host.* = package.*;
+            }
+        }
+        try testing.expectEqualStrings("", try programs.run(arena, dir, &.{ "go", "build", "-o", "stock", "." }, null));
+        return .{
+            .arena = arena,
+            .dir = dir,
+            .name = name,
+            .names = names,
+            .packages = packages,
+            .stock = try dir.realPathFileAlloc(io, "stock", arena),
+        };
+    }
+
+    /// Makes the program with main.zig, and returns its path. `more` is another
+    /// object that belongs to it.
+    fn build(p: Program, passes: ?[:0]const u8, more: ?*const mir.Module) ![]const u8 {
+        const arena = p.arena;
+        var args: std.ArrayList([]const u8) = .empty;
+        try args.appendSlice(arena, &.{ @import("test_options").zig_exe, "build-exe", "-lc" });
+        for (p.names, p.packages) |name, *package| {
+            const object = try std.fmt.allocPrint(arena, "{s}.o", .{name});
+            try programs.writeFile(p.dir, object, try compile(arena, &package.lowered.module, package, .{ .passes = passes }));
+            try args.append(arena, object);
+        }
+        if (more) |m| {
+            try programs.writeFile(p.dir, "more.o", try compile(arena, m, null, .{ .passes = passes }));
+            try args.append(arena, "more.o");
+        }
+        const root = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", arena);
+        try args.appendSlice(arena, &.{
+            "--dep",
+            "runtime",
+            try std.fmt.allocPrint(arena, "-Mroot={s}/test/{s}/main.zig", .{ root, p.name }),
+            try std.fmt.allocPrint(arena, "-Mruntime={s}/runtime/runtime.zig", .{root}),
+            "-femit-bin=compiled",
+        });
+        _ = try programs.run(arena, p.dir, args.items, null);
+        return p.dir.realPathFileAlloc(io, "compiled", arena);
+    }
+
+    /// Runs both programs with this argument, which makes them panic.
+    fn expectSamePanic(p: Program, exe: []const u8, arg: []const u8) !void {
+        const wanted = try std.process.run(p.arena, io, .{ .argv = &.{ p.stock, arg } });
+        const actual = try std.process.run(p.arena, io, .{ .argv = &.{ exe, arg } });
+        const first = wanted.stderr[0 .. std.mem.findScalar(u8, wanted.stderr, '\n').? + 1];
+        try testing.expectEqualStrings(first, actual.stderr);
+        try testing.expectEqualStrings("", actual.stdout);
+        try testing.expectEqual(wanted.term, actual.term);
+    }
+};
+
+const levels = [_]?[:0]const u8{ null, "default<O2>" };
+
+/// The operations in all functions of the modules.
+fn operationsOf(modules: []const *const mir.Module, tested: *std.EnumSet(std.meta.Tag(mir.Op))) void {
+    for (modules) |m| for (m.functions.items) |f| for (f.blocks.items) |block| {
+        for (block.instructions.items) |in| tested.insert(in.op);
+    };
+}
+
+test "compiled programs do the same as those of stock Go" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const repository = std.Io.Dir.cwd();
-    try programs.writeFile(tmp.dir, "go.mod", "module example.com/scalars\n\ngo 1.27\n");
-    for ([_][]const u8{ "main.go", "cases/cases.go", "ops/ops.go" }) |path| {
-        const source = try std.fs.path.join(arena, &.{ "test/scalars", path });
-        try programs.writeFile(tmp.dir, path, try repository.readFileAlloc(io, source, arena, .unlimited));
-    }
-
-    // The verifiers pass for every target.
-    const triples: []const [:0]const u8 = &.{ "arm64-apple-macosx13.0.0", "x86_64-apple-macosx13.0.0", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu" };
-    var modules: [2]mir.Module = undefined;
-    for (programs.targets, triples) |target, triple| {
-        _ = try frontend.encode(arena, tmp.dir, "./cases", target.goos, target.goarch);
-        const is_host = std.mem.eql(u8, target.goos, programs.host.goos) and std.mem.eql(u8, target.goarch, programs.host.goarch);
-        inline for (.{ "cases", "ops" }, 0..) |package, i| {
-            const path = "example.com/scalars/" ++ package;
-            const file = try arena.create(gsir.File);
-            file.* = try programs.load(arena, tmp.dir, path);
-            var module = try lowered(arena, file);
-            if (i == 0) try addWrappers(&module, path);
-            try verifyMir(&module);
-            _ = try compile(arena, &module, triple, null);
-            if (is_host) modules[i] = module;
-        }
-    }
-
-    var parse_problem: mir.Problem = .{};
-    const operations = try mir.parse(arena, try repository.readFileAlloc(io, "test/scalars/operations.mir", arena, .unlimited), &parse_problem);
-    try verifyMir(&operations);
     var tested: std.EnumSet(std.meta.Tag(mir.Op)) = .empty;
-    for (modules ++ .{operations}) |m| for (m.functions.items) |f| for (f.blocks.items) |block| {
-        for (block.instructions.items) |in| tested.insert(in.op);
-    };
+
+    var scalars_dir = testing.tmpDir(.{});
+    defer scalars_dir.cleanup();
+    const scalars: Program = try .init(arena, scalars_dir.dir, "scalars", &.{ "cases", "ops" });
+    var problem: mir.Problem = .{};
+    const operations = try mir.parse(arena, try std.Io.Dir.cwd().readFileAlloc(io, "test/scalars/operations.mir", arena, .unlimited), &problem);
+    try verifyMir(&operations);
+    operationsOf(&.{ &scalars.packages[0].lowered.module, &scalars.packages[1].lowered.module, &operations }, &tested);
+    const numbers = try programs.run(arena, scalars.dir, &.{scalars.stock}, null);
+
+    var checks_dir = testing.tmpDir(.{});
+    defer checks_dir.cleanup();
+    const checks: Program = try .init(arena, checks_dir.dir, "checks", &.{"cases"});
+    operationsOf(&.{&checks.packages[0].lowered.module}, &tested);
+    const results = try programs.run(arena, checks.dir, &.{checks.stock}, null);
+
+    for (levels) |passes| {
+        errdefer std.debug.print("with the passes {?s}\n", .{passes});
+        const scalars_exe = try scalars.build(passes, &operations);
+        try expectSameLines(numbers, try programs.run(arena, scalars.dir, &.{scalars_exe}, null));
+        for ([_][]const u8{ "Divide", "Remainder", "Left", "Right" }) |name| try scalars.expectSamePanic(scalars_exe, name);
+
+        const checks_exe = try checks.build(passes, null);
+        try expectSameLines(results, try programs.run(arena, checks.dir, &.{checks_exe}, null));
+        for ([_][]const u8{ "Index", "Slice", "Pointer", "Assert" }) |name| try checks.expectSamePanic(checks_exe, name);
+    }
+
     for (std.enums.values(std.meta.Tag(mir.Op))) |op| {
         errdefer std.debug.print("{t}\n", .{op});
         try testing.expectEqual(function.isSupported(op), tested.contains(op));
-    }
-
-    const expected = try programs.run(arena, tmp.dir, &.{ "go", "build", "-o", "stock", "." }, null);
-    try testing.expectEqualStrings("", expected);
-    const stock = try tmp.dir.realPathFileAlloc(io, "stock", arena);
-    const output = try programs.run(arena, tmp.dir, &.{stock}, null);
-    const root = try repository.realPathFileAlloc(io, ".", arena);
-    for ([_]?[:0]const u8{ null, "default<O2>" }) |passes| {
-        errdefer std.debug.print("with the passes {?s}\n", .{passes});
-        try programs.writeFile(tmp.dir, "cases.o", try compile(arena, &modules[0], null, passes));
-        try programs.writeFile(tmp.dir, "ops.o", try compile(arena, &modules[1], null, passes));
-        try programs.writeFile(tmp.dir, "operations.o", try compile(arena, &operations, null, passes));
-        _ = try programs.run(arena, tmp.dir, &.{
-            @import("test_options").zig_exe,
-            "build-exe",
-            "cases.o",
-            "ops.o",
-            "operations.o",
-            "--dep",
-            "runtime",
-            try std.fmt.allocPrint(arena, "-Mroot={s}/test/scalars/main.zig", .{root}),
-            try std.fmt.allocPrint(arena, "-Mruntime={s}/runtime/runtime.zig", .{root}),
-            "-femit-bin=scalars",
-        }, null);
-        const exe = try tmp.dir.realPathFileAlloc(io, "scalars", arena);
-        try expectSameLines(output, try programs.run(arena, tmp.dir, &.{exe}, null));
-
-        for ([_][]const u8{ "Divide", "Remainder", "Left", "Right" }) |name| {
-            const wanted = try std.process.run(arena, io, .{ .argv = &.{ stock, name } });
-            const actual = try std.process.run(arena, io, .{ .argv = &.{ exe, name } });
-            const first = wanted.stderr[0 .. std.mem.findScalar(u8, wanted.stderr, '\n').? + 1];
-            try testing.expectEqualStrings(first, actual.stderr);
-            try testing.expectEqualStrings("", actual.stdout);
-            try testing.expectEqual(wanted.term, actual.term);
-        }
     }
 }
 
@@ -188,6 +263,11 @@ fn expectUnsupported(machine: *const llvm.TargetMachine, m: *const mir.Module, e
 fn expectSameLines(expected: []const u8, actual: []const u8) !void {
     var others = std.mem.splitScalar(u8, actual, '\n');
     var lines = std.mem.splitScalar(u8, expected, '\n');
-    while (lines.next()) |line| try testing.expectEqualStrings(line, others.next() orelse "");
+    var last: []const u8 = "";
+    while (lines.next()) |line| {
+        errdefer std.debug.print("after {s}\n", .{last});
+        try testing.expectEqualStrings(line, others.next() orelse "");
+        last = line;
+    }
     try testing.expectEqual(null, others.next());
 }

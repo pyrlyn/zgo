@@ -56,7 +56,7 @@ fn print(w: *std.Io.Writer, i: usize, t: *const Type) !void {
         try w.writeAll(" offsets");
         for (t.reflection.?.fields.get()) |field| try w.print(" {d}", .{field.offset});
     }
-    try w.print(" name {s} kind {d}", .{ t.name.get(), @backingInt(t.kind) });
+    try w.print(" name {s} kind {d} package \"{s}\"", .{ t.name.get(), @backingInt(t.kind), t.package.get() });
     for (t.methods.get()) |method| {
         if (t.kind != .interface and method.name.package.len > 0) continue;
         try w.print(" method {s} {s}", .{ method.name.text.get(), method.type.name.get() });
