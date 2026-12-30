@@ -315,7 +315,7 @@ test "modules that no text can give" {
 
     _ = try m.addFunction("g", .{});
     _ = try m.addFunction("g", .{});
-    m.functions.items[0].blocks = .empty;
+    for (m.functions.items) |*f| f.blocks = .empty;
     try testing.expectError(error.BadMir, mir.verify(testing.allocator, &m, &problem));
     try testing.expectEqualStrings("@\"g\": two functions have the name", problem.text);
 }
