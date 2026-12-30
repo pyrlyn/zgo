@@ -270,30 +270,6 @@ func (l *linker) check(t *testing.T) {
 	}
 }
 
-func TestOffsetof(t *testing.T) {
-	prog := loadFiles(t, []txtar.File{
-		{Name: "go.mod", Data: []byte("module m\n\ngo 1.27\n")},
-		{Name: "m.go", Data: []byte(`package m
-
-import "unsafe"
-
-type pair[T any] struct {
-	a T
-	b int
-}
-
-func offset[T any](p pair[T]) uintptr { return unsafe.Offsetof(p.b) }
-
-func F() { offset(pair[int]{}) }
-`)},
-	})
-	_, diags := NewProgram(prog).Encode(prog.Packages[0])
-	want := "m.go:10:63: unsafe.Offsetof of a field whose offset depends on a type parameter is not supported yet"
-	if len(diags) != 1 || !strings.HasSuffix(diags[0].String(), want) {
-		t.Errorf("the errors are %v, want %s", diags, want)
-	}
-}
-
 // TestBytes compares the file of a small package with one written by hand
 // from docs/gsir.md.
 func TestBytes(t *testing.T) {

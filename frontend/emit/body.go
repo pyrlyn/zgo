@@ -156,22 +156,27 @@ type body struct {
 	dropped map[ssa.Instruction]bool
 }
 
-// findSizes replaces unsafe.Sizeof and unsafe.Alignof, which are calls where
-// their argument has a type parameter, by constants. Go does not evaluate the
+// findSizes replaces unsafe.Sizeof, unsafe.Alignof and unsafe.Offsetof, which
+// are calls where their argument has a type parameter, by constants. Go does not evaluate the
 // argument, so sizeof(*(*T)(nil)) is fine, but go/ssa does.
 func (b *body) findSizes() {
 	b.dropped = make(map[ssa.Instruction]bool)
 	for _, block := range b.fn.Blocks {
 		for _, in := range block.Instrs {
 			name := builtinOf(in)
-			if name != "Sizeof" && name != "Alignof" {
+			if name != "Sizeof" && name != "Alignof" && name != "Offsetof" {
 				continue
 			}
 			call := in.(*ssa.Call)
 			arg := call.Call.Args[0]
-			size := b.sizes.Sizeof(arg.Type())
-			if name == "Alignof" {
+			var size int64
+			switch name {
+			case "Sizeof":
+				size = b.sizes.Sizeof(arg.Type())
+			case "Alignof":
 				size = b.sizes.Alignof(arg.Type())
+			case "Offsetof":
+				size = b.offset(arg)
 			}
 			b.values[call] = operand(operandConstant, b.constantOf(typeUintptr, constant.MakeInt64(size), call.Pos()))
 			b.dropped[call] = true
@@ -205,6 +210,48 @@ func (b *body) findSizes() {
 			drop(arg)
 		}
 	}
+}
+
+// offset returns the offset of a field in the struct x of the selector x.f. If
+// the field is promoted, x.f also selects the embedded fields that lead to it,
+// and those have the position of x.
+func (b *body) offset(v ssa.Value) int64 {
+	if load, ok := v.(*ssa.UnOp); ok {
+		v = load.X
+	}
+	total := int64(0)
+	for first := true; ; first = false {
+		var x ssa.Value
+		var field int
+		switch v := v.(type) {
+		case *ssa.FieldAddr:
+			x, field = v.X, v.Field
+		case *ssa.Field:
+			x, field = v.X, v.Field
+		}
+		if x == nil || !first && b.isExplicit(v) {
+			return total
+		}
+		t := x.Type().Underlying()
+		if p, ok := t.(*types.Pointer); ok {
+			t = p.Elem().Underlying()
+		}
+		fields := slices.Collect(t.(*types.Struct).Fields())
+		total += b.sizes.Offsetsof(fields)[field]
+		v = x
+	}
+}
+
+// isExplicit reports whether the source names the field that an instruction selects.
+func (b *body) isExplicit(v ssa.Value) bool {
+	found := false
+	ast.Inspect(b.fn.Syntax(), func(n ast.Node) bool {
+		if n, ok := n.(*ast.SelectorExpr); ok && n.Sel.Pos() == v.Pos() {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 func (b *body) operand(v ssa.Value, pos token.Pos) Operand {
@@ -368,9 +415,7 @@ func (b *body) call(i *Instruction, call *ssa.CallCommon) {
 		i.Callee = calleeBuiltin
 		name := cmp.Or(builtinNames[builtin.Name()], builtin.Name())
 		i.Target = slices.Index(builtins, name) + 1
-		if name == "Offsetof" {
-			b.errorf(call.Pos(), "unsafe.Offsetof of a field whose offset depends on a type parameter is not supported yet")
-		} else if i.Target == 0 {
+		if i.Target == 0 {
 			b.errorf(call.Pos(), "GSIR has no builtin %s", name)
 		}
 	default:

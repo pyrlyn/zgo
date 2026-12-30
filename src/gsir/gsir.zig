@@ -271,7 +271,8 @@ pub const Function = struct {
         no_escape: bool = false,
         uintptr_escapes: bool = false,
         loop_body: bool = false,
-        unused: u5 = 0,
+        wrapper: bool = false,
+        unused: u4 = 0,
     };
     pub const Variable = struct { name: String, type: TypeIndex };
 };

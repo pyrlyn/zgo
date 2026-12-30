@@ -281,7 +281,7 @@ test "malformed files are errors at a byte" {
 
     const globals = types ++ "\x01\x00" ++ "\x01\x00"; // to byte 31
     try expectMalformed(globals ++ "\x06\x01\x01\x01\x04\x00\x13", 35, "unknown code 4");
-    try expectMalformed(globals ++ "\x06\x01\x01\x01\x01\x08\x13", 36, "unknown flags");
+    try expectMalformed(globals ++ "\x06\x01\x01\x01\x01\x10\x13", 36, "unknown flags");
     try expectMalformed(globals ++ "\x06\x01\x01\x01\x01\x00\x02", 37, "a function needs a function type");
 
     // A function whose body has the bytes.
@@ -645,6 +645,7 @@ test "the rules of the tables" {
     try expectField("functions", 2, "link_name", str("A"), "function 2 (other.F): only the file of its package has the link name");
     try expectField("functions", 1, "package", .none, "function 1 (ex.closure): the function belongs to another package");
     try expectField("functions", 1, "flags", .{ .no_escape = true }, "function 1 (ex.closure): noescape on a function with a body");
+    try expectField("functions", 1, "flags", .{ .wrapper = true }, "function 1 (ex.closure): a wrapper has to be shared");
     try expectField("functions", 1, "flags", .{ .loop_body = true }, "function 1 (ex.closure): a loop body needs a parent");
     const free: []const Function.Variable = &.{.{ .name = .empty, .type = T.stack }};
     try expectField("functions", 1, "free", free, "function 1 (ex.closure): only local values have type 46");

@@ -62,6 +62,30 @@ type float interface{ ~float32 | ~float64 }
 func complexToFloat[T float]() T { return T(1.5 + 0i) }
 
 func Complex() float64 { return complexToFloat[float64]() }
+
+type inner[T any] struct {
+	pad T
+	Deep int8
+}
+
+type middle[T any] struct {
+	first T
+	inner[T]
+}
+
+type outer[T any] struct {
+	head int8
+	middle[T]
+	m middle[T]
+}
+
+// offsets has the offsets of a promoted field, of the same field in a named
+// path, where Go only counts the last part, and in a struct value.
+func offsets[T any](p *outer[T], v func() outer[T]) (a, b, c, d uintptr) {
+	return unsafe.Offsetof(p.Deep), unsafe.Offsetof(p.m.Deep), unsafe.Offsetof(p.m.inner.Deep), unsafe.Offsetof(v().Deep)
+}
+
+func Offsets() { offsets[string](nil, nil) }
 -- want.txt --
 gsir 1 linux/amd64
 package example.com/m values
@@ -71,6 +95,12 @@ type example.com/m.Float = float32  @values.go:7:2
 type example.com/m.Int8 = int8  @values.go:6:2
 
 type example.com/m.Tagged = struct{A int "json:\"a\""; example.com/m.b *example.com/m.Tagged; example.com/m._ int}  @values.go:8:2
+
+type example.com/m.inner[string] = struct{example.com/m.pad string; Deep int8}  @values.go:60:6
+
+type example.com/m.middle[string] = struct{example.com/m.first string; embed example.com/m.inner example.com/m.inner[string]}  @values.go:65:6
+
+type example.com/m.outer[string] = struct{example.com/m.head int8; embed example.com/m.middle example.com/m.middle[string]; example.com/m.m example.com/m.middle[string]}  @values.go:70:6
 
 func @example.com/m.Complex() (float64) {  @values.go:58:6
 b0:
@@ -168,6 +198,12 @@ b2:
   return t1  @50:2
 }
 
+func @example.com/m.Offsets() {  @values.go:82:6
+b0:
+  t0 = call @example.com/m.offsets[string](zero(*example.com/m.outer[string]), zero(func() (example.com/m.outer[string]))) : (uintptr, uintptr, uintptr, uintptr)  @82:33
+  return
+}
+
 func @example.com/m.Sizes[struct{example.com/m.a int8; example.com/m.b int64}](t0 *struct{example.com/m.a int8; example.com/m.b int64} "p", t1 func() (*struct{example.com/m.a int8; example.com/m.b int64}) "f") (uintptr, uintptr, uintptr) shared {  @values.go:34:6
 b0:
   return uintptr(16), uintptr(8), uintptr(16)  @35:2
@@ -193,4 +229,9 @@ b0:
 func @example.com/m.init() {
 b0:
   return
+}
+
+func @example.com/m.offsets[string](t0 *example.com/m.outer[string] "p", t1 func() (example.com/m.outer[string]) "v") (uintptr, uintptr, uintptr, uintptr) shared {  @values.go:78:6
+b0:
+  return uintptr(40), uintptr(32), uintptr(16), uintptr(40)  @79:2
 }
