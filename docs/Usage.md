@@ -42,22 +42,27 @@ Commands:
   load [-tags list] [-test] [-overlay file] [packages]
            load packages and everything they import, and report errors;
            GOOS and GOARCH select the target, as for the go command
+  encode [-tags list] [-overlay file] -o directory [packages]
+           load them like that, and write each as path.gsir to the directory;
+           an upper-case letter in a path becomes ! and the lower-case one
   version  print the version of Go that built zgo-front
 ```
 
 `zgo-front load` loads and type-checks the packages, prints one line per error to stderr and
-builds the SSA form if there are none. It writes no output file.
+builds the SSA form if there are none. It writes no output file. `zgo-front encode` also writes a
+[[gsir|GSIR]] file for each package and everything it imports. If there is an error, it writes none.
 
 | Flag | Meaning |
 | --- | --- |
 | `-tags list` | Build tags, separated by commas. Without it they come from `GOFLAGS`. The tags `zgo`, `purego` and `noasm` are always set. |
-| `-test` | Also load the test variants of the packages. |
+| `-test` | Also load the test variants of the packages. Only for `load`. |
 | `-overlay file` | A file in the format of `go build -overlay`. Without it, it comes from `GOFLAGS`. |
+| `-o directory` | Where `encode` writes the files. It makes directories that do not exist. |
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | The packages loaded without errors. |
-| 1 | The source has errors, or nothing could be loaded. |
+| 0 | The packages loaded without errors, and `encode` wrote all files. |
+| 1 | The source has errors, nothing could be loaded, or a file could not be written. |
 | 2 | Wrong usage. |
 
 It needs the `go` command of Go 1.27 on `PATH`, in any patch version. With cgo enabled in the

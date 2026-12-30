@@ -1104,7 +1104,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 
 - [x] [T05](#t05-frontend-driver-load-parse-and-type-check-go-packages) Frontend driver: load, parse and type-check Go packages ([#5](https://github.com/pyrlyn/zgo/issues/5)). Depends on: T01
 - [x] [T06](#t06-specify-gsir-version-1) Specify GSIR version 1 ([#6](https://github.com/pyrlyn/zgo/issues/6)). Depends on: T05
-- [ ] [T07](#t07-encode-gossa-into-gsir) Encode go/ssa into GSIR ([#7](https://github.com/pyrlyn/zgo/issues/7)). Depends on: T06
+- [x] [T07](#t07-encode-gossa-into-gsir) Encode go/ssa into GSIR ([#7](https://github.com/pyrlyn/zgo/issues/7)). Depends on: T06
 - [ ] [T08](#t08-decode-verify-and-print-gsir-in-zig) Decode, verify and print GSIR in Zig ([#8](https://github.com/pyrlyn/zgo/issues/8)). Depends on: T06
 - [ ] [T09](#t09-audit-gossa-against-the-go-specification) Audit go/ssa against the Go specification ([#9](https://github.com/pyrlyn/zgo/issues/9)). Depends on: T07
 - [ ] [T10](#t10-type-layouts-pointer-maps-and-type-descriptors) Type layouts, pointer maps and type descriptors ([#10](https://github.com/pyrlyn/zgo/issues/10)). Depends on: T08

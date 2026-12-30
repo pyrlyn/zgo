@@ -57,10 +57,25 @@ func (d Diagnostic) String() string {
 	return d.Pos.String() + ": " + d.Msg
 }
 
+// A Program is the result of loading.
+type Program struct {
+	GOOS, GOARCH string
+	Packages     []*packages.Package // those that match the patterns
+	overlay      map[string][]byte
+}
+
+// ReadFile returns the content of a source file or embedded file.
+func (p *Program) ReadFile(name string) ([]byte, error) {
+	if data, ok := p.overlay[name]; ok {
+		return data, nil
+	}
+	return os.ReadFile(name)
+}
+
 // Load loads the packages that match the patterns, with the syntax and types
-// of everything they import. The packages are only complete if there are no
+// of everything they import. The program is only complete if there are no
 // diagnostics. An error means that nothing could be loaded.
-func Load(cfg Config, patterns ...string) ([]*packages.Package, []Diagnostic, error) {
+func Load(cfg Config, patterns ...string) (*Program, []Diagnostic, error) {
 	dir, err := filepath.Abs(cfg.Dir)
 	if err != nil {
 		return nil, nil, err
@@ -122,6 +137,9 @@ func Load(cfg Config, patterns ...string) ([]*packages.Package, []Diagnostic, er
 		diags = cgoFiles(pkgs, goenv, tags, overlay)
 	}
 	diags = append(diags, packageErrors(pkgs, dir)...)
+	if len(diags) == 0 { // the compiler checks directives after the types
+		diags = directiveErrors(pkgs, goenv.GOROOT)
+	}
 	for i := range diags {
 		d := &diags[i]
 		d.Pos.Filename = shortPath(dir, d.Pos.Filename)
@@ -134,13 +152,14 @@ func Load(cfg Config, patterns ...string) ([]*packages.Package, []Diagnostic, er
 			cmp.Compare(a.Pos.Column, b.Pos.Column),
 		)
 	})
-	return pkgs, diags, nil
+	return &Program{goenv.GOOS, goenv.GOARCH, pkgs, overlay}, diags, nil
 }
 
-// SSA builds the SSA form of packages that loaded without diagnostics, and of
-// everything they import. Every generic function in use is instantiated.
-func SSA(pkgs []*packages.Package) *ssa.Program {
-	prog, _ := ssautil.AllPackages(pkgs, ssa.InstantiateGenerics)
+// SSA builds the SSA form of a program that loaded without diagnostics. Every
+// generic function in use is instantiated. The function init of a package only
+// initializes that package, once.
+func (p *Program) SSA() *ssa.Program {
+	prog, _ := ssautil.AllPackages(p.Packages, ssa.InstantiateGenerics|ssa.BareInits)
 	prog.Build()
 	return prog
 }

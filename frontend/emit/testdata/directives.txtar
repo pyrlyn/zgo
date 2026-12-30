@@ -1,0 +1,125 @@
+What the compiler directives say about functions and variables.
+-- go.mod --
+module example.com/m
+
+go 1.27
+-- directives.go --
+package directives
+
+import (
+	"embed"
+	"unsafe"
+
+	"example.com/m/other"
+)
+
+//go:linkname pulled runtime.pulled
+func pulled(p unsafe.Pointer) (n int)
+
+//go:linkname pushed example.com/m/other.wanted
+func pushed() {}
+
+//go:linkname marked
+func marked() {}
+
+//go:linkname variable runtime.variable
+var variable int
+
+//go:noescape
+func assembly(p *byte)
+
+//go:uintptrescapes
+func syscall(p uintptr) {}
+
+func Call(p *byte) {
+	assembly(p)
+	other.Syscall(uintptr(unsafe.Pointer(p)))
+	pulled(nil)
+}
+
+//go:embed hello.txt
+var text string
+
+var (
+	//go:embed "hello.txt"
+	data []byte
+
+	//go:embed tree `with space.txt`
+	//go:embed all:hidden
+	files embed.FS
+)
+-- directives.s --
+-- hello.txt --
+hello "world"	
+-- tree/a.txt --
+a
+-- tree/b/c.txt --
+c
+-- tree/.hidden --
+not here
+-- tree/_b/c.txt --
+not here
+-- hidden/_a --
+hidden
+-- with space.txt --
+space
+-- other/other.go --
+package other
+
+//go:uintptrescapes
+//go:noescape
+func Syscall(uintptr)
+-- other/other.s --
+-- want.txt --
+gsir 1 linux/amd64
+package example.com/m directives
+import embed
+import example.com/m/other
+
+type embed.FS = struct{embed.files *[]embed.file}  @embed.go:151:6
+
+type embed.file = struct{embed.name string; embed.data string; embed.hash [16]uint8}  @embed.go:206:6
+
+global @example.com/m.data []uint8 embed "hello.txt" "hello \"world\"\t\n"  @directives.go:39:2
+
+global @example.com/m.files embed.FS embed "hidden/_a" "hidden\n" embed "tree/a.txt" "a\n" embed "tree/b/c.txt" "c\n" embed "with space.txt" "space\n"  @directives.go:43:2
+
+global @example.com/m.text string embed "hello.txt" "hello \"world\"\t\n"  @directives.go:35:5
+
+global @example.com/m.variable int linkname "runtime.variable"  @directives.go:20:5
+
+func @example.com/m.Call(t0 *uint8 "p") {  @directives.go:28:6
+b0:
+  call @example.com/m.assembly(t0)  @29:10
+  t1 = convert t0 : unsafe.Pointer  @30:38
+  t2 = convert t1 : uintptr  @30:23
+  call @example.com/m/other.Syscall(t2)  @30:15
+  t3 = call @example.com/m.pulled(unsafe.Pointer(0)) : int  @31:8
+  return
+}
+
+func @example.com/m.assembly(t0 *uint8 "p") external noescape  @directives.go:23:6
+
+func @example.com/m.init() {
+b0:
+  return
+}
+
+func @example.com/m.marked() {  @directives.go:17:6
+b0:
+  return
+}
+
+func @example.com/m.pulled(t0 unsafe.Pointer "p") (int) external linkname "runtime.pulled"  @directives.go:11:6
+
+func @example.com/m.pushed() linkname "example.com/m/other.wanted" {  @directives.go:14:6
+b0:
+  return
+}
+
+func @example.com/m.syscall(t0 uintptr "p") uintptrescapes {  @directives.go:26:6
+b0:
+  return
+}
+
+func @example.com/m/other.Syscall(t0 uintptr "") imported noescape uintptrescapes  @other.go:5:6

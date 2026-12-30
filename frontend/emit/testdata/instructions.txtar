@@ -1,0 +1,307 @@
+Every instruction and builtin that the other programs do not have.
+-- go.mod --
+module example.com/m
+
+go 1.27
+-- instructions.go --
+package instructions
+
+type Reader interface{ Read() }
+type ReadCloser interface {
+	Reader
+	Close()
+}
+
+func Numbers(a, b int, u uint, x complex128) (int, bool) {
+	c := (a+b-a*b/b%b&a | b ^ a&^b) << u >> 1
+	return -c + ^c, !(a == b || a != b || a < b || a <= b || a > b || a >= b || real(x) == imag(x))
+}
+
+func Composite(s []int, a *[4]int, t string, i int) ([]int, byte, [2]int) {
+	p := (*[2]int)(s)
+	m := make([]int, i, 2*i)
+	fixed := make([]int, i, 10)
+	n := copy(m, a[1:2:3])
+	array := *p
+	return append(fixed[n:], array[i], cap(m)), t[1:][i], array
+}
+
+func Maps(m map[string]int, k string) (v int, ok bool) {
+	m[k] = m[k] + 1
+	v, ok = m[k]
+	delete(m, k)
+	clear(m)
+	for k, v := range m {
+		println(k, v)
+	}
+	for range m {
+	}
+	for i, r := range k {
+		print(i, r)
+	}
+	made := make(map[int]int)
+	made = make(map[int]int, v)
+	return len(made) + min(v, 1) + max(v, 2), ok
+}
+
+func Channels(c chan int, d chan<- int, e <-chan string) (int, bool) {
+	d = c
+	c <- 1
+	<-c
+	v, ok := <-c
+	var s string
+	select {
+	case d <- v:
+	case s, ok = <-e:
+		println(s, ok)
+	default:
+	}
+	close(d)
+	c = make(chan int, v)
+	select {}
+}
+
+func Interfaces(rc ReadCloser, x any) (r Reader) {
+	r = rc
+	r.Read()
+	switch x := x.(type) {
+	case Reader:
+		return x
+	case int:
+		panic(x)
+	}
+	return x.(Reader)
+}
+
+func Calls(r Reader, f func()) {
+	go f()
+	go r.Read()
+	go println()
+	defer r.Read()
+	defer func() { recover() }()
+	defer panic(1)
+	f()
+}
+
+func Convert(b []byte, s string, f float64) (string, []byte, []rune, int, string) {
+	return string(b), []byte(s), []rune(s), int(f), string(rune(1))
+}
+-- want.txt --
+gsir 1 linux/amd64
+package example.com/m instructions
+
+type example.com/m.ReadCloser = interface{Close(); Read()}  @instructions.go:4:6
+
+type example.com/m.Reader = interface{Read()}  @instructions.go:3:6
+
+func @example.com/m.Calls(t0 example.com/m.Reader "r", t1 func() "f") recover b1 {  @instructions.go:70:6
+b0:
+  go t1()  @71:2
+  go invoke t0.Read()  @72:2
+  go builtin println()  @73:2
+  defer invoke t0.Read()  @74:2
+  defer @example.com/m.Calls$1()  @75:2
+  t2 = makeinterface 1 : interface{}
+  defer builtin panic(t2)  @76:2
+  call t1()  @77:3
+  rundefers
+  return
+b1:
+  return
+}
+
+func @example.com/m.Calls$1() {  @instructions.go:75:8
+b0:
+  t0 = call builtin recover() : interface{}  @75:24
+  return
+}
+
+func @example.com/m.Channels(t0 chan (int) "c", t1 chan<- (int) "d", t2 <-chan (string) "e") (int, bool) {  @instructions.go:41:6
+b0:
+  t3 = changetype t0 : chan<- (int)
+  send t0, 1  @43:4
+  t4 = recv t0 : int  @44:2
+  t5 = recvok t0 : (int, bool)  @45:11
+  t6 = extract t5, #0 : int
+  t7 = extract t5, #1 : bool
+  t8 = trysel [send t3, t6; recv t2] : (int, bool, string)  @47:2
+  t9 = extract t8, #0 : int
+  t10 = eql t9, 0 : bool
+  if t10, b1, b2
+b1:
+  call builtin close(t3)  @53:7
+  t11 = makechan t6 : chan (int)  @54:10
+  t12 = select [] : (int, bool)  @55:2
+  t13 = extract t12, #0 : int
+  t14 = makeinterface "blocking select matched no case" : interface{}
+  panic t14
+b2:
+  t15 = eql t9, 1 : bool
+  if t15, b3, b1
+b3:
+  t16 = extract t8, #2 : string
+  t17 = extract t8, #1 : bool
+  call builtin println(t16, t17)  @50:10
+  jump b1
+}
+
+func @example.com/m.Composite(t0 []int "s", t1 *[4]int "a", t2 string "t", t3 int "i") ([]int, uint8, [2]int) {  @instructions.go:14:6
+b0:
+  t4 = slicetoarray t0 : *[2]int  @15:16
+  t5 = mul 2, t3 : int  @16:23
+  t6 = makeslice t3, t5 : []int  @16:11
+  t7 = new [10]int "makeslice" : *[10]int  @17:15
+  t8 = slice t7 [_:t3:_] : []int  @17:15
+  t9 = slice t1 [1:2:3] : []int  @18:16
+  t10 = call builtin copy(t6, t9) : int  @18:11
+  t11 = local [2]int "array" : *[2]int  @19:2
+  t12 = load t4 : [2]int  @19:11
+  store t11, t12  @19:2
+  t13 = slice t8 [t10:_:_] : []int  @20:21
+  t14 = indexaddr t11, t3 : *int  @20:32
+  t15 = load t14 : int  @20:32
+  t16 = call builtin cap(t6) : int  @20:40
+  t17 = new [2]int "varargs" : *[2]int  @20:43
+  t18 = indexaddr t17, 0 : *int
+  store t18, t15  @20:32
+  t19 = indexaddr t17, 1 : *int
+  store t19, t16  @20:40
+  t20 = slice t17 [_:_:_] : []int
+  t21 = call builtin append(t13, t20) : []int  @20:15
+  t22 = slice t2 [1:_:_] : string  @20:47
+  t23 = index t22, t3 : uint8  @20:51
+  t24 = load t11 : [2]int  @20:56
+  return t21, t23, t24  @20:2
+}
+
+func @example.com/m.Convert(t0 []uint8 "b", t1 string "s", t2 float64 "f") (string, []uint8, []int32, int, string) {  @instructions.go:80:6
+b0:
+  t3 = convert t0 : string  @81:15
+  t4 = convert t1 : []uint8  @81:26
+  t5 = convert t1 : []int32  @81:37
+  t6 = convert t2 : int  @81:45
+  return t3, t4, t5, t6, "\x01"  @81:2
+}
+
+func @example.com/m.Interfaces(t0 example.com/m.ReadCloser "rc", t1 interface{} "x") (example.com/m.Reader) {  @instructions.go:58:6
+b0:
+  t2 = changeinterface t0 : example.com/m.Reader
+  call invoke t2.Read()  @60:8
+  t3 = typeassertok t1, example.com/m.Reader : (example.com/m.Reader, bool)  @62:2
+  t4 = extract t3, #0 : example.com/m.Reader
+  t5 = extract t3, #1 : bool
+  if t5, b1, b2
+b1:
+  return t4  @63:3
+b2:
+  t6 = typeassertok t1, int : (int, bool)  @64:2
+  t7 = extract t6, #0 : int
+  t8 = extract t6, #1 : bool
+  if t8, b3, b4
+b3:
+  t9 = makeinterface t7 : interface{}
+  panic t9  @65:8
+b4:
+  t10 = typeassert t1, example.com/m.Reader : example.com/m.Reader  @67:11
+  return t10  @67:2
+}
+
+func @example.com/m.Maps(t0 map[string]int "m", t1 string "k") (int, bool) {  @instructions.go:23:6
+b0:
+  t2 = lookup t0, t1 : int  @24:10
+  t3 = add t2, 1 : int  @24:14
+  mapupdate t0, t1, t3  @24:3
+  t4 = lookupok t0, t1 : (int, bool)  @25:11
+  t5 = extract t4, #0 : int
+  t6 = extract t4, #1 : bool
+  call builtin delete(t0, t1)  @26:8
+  call builtin clear(t0)  @27:7
+  t7 = range t0 : rangeiter  @28:2
+  jump b1
+b1:
+  t8 = next t7 : (bool, string, int)
+  t9 = extract t8, #0 : bool
+  if t9, b2, b3
+b2:
+  t10 = extract t8, #1 : string
+  t11 = extract t8, #2 : int
+  call builtin println(t10, t11)  @29:10
+  jump b1
+b3:
+  t12 = range t0 : rangeiter  @31:2
+  jump b4
+b4:
+  t13 = next t12 : (bool, _, _)
+  t14 = extract t13, #0 : bool
+  if t14, b4, b5
+b5:
+  t15 = range t1 : rangeiter  @33:2
+  jump b6
+b6:
+  t16 = next t15 : (bool, int, int32)
+  t17 = extract t16, #0 : bool
+  if t17, b7, b8
+b7:
+  t18 = extract t16, #1 : int
+  t19 = extract t16, #2 : int32
+  call builtin print(t18, t19)  @34:8
+  jump b6
+b8:
+  t20 = makemap _ : map[int]int  @36:14
+  t21 = makemap t5 : map[int]int  @37:13
+  t22 = call builtin len(t21) : int  @38:12
+  t23 = call builtin min(t5, 1) : int  @38:24
+  t24 = add t22, t23 : int  @38:19
+  t25 = call builtin max(t5, 2) : int  @38:36
+  t26 = add t24, t25 : int  @38:31
+  return t26, t6  @38:2
+}
+
+func @example.com/m.Numbers(t0 int "a", t1 int "b", t2 uint "u", t3 complex128 "x") (int, bool) {  @instructions.go:9:6
+b0:
+  t4 = add t0, t1 : int  @10:9
+  t5 = mul t0, t1 : int  @10:13
+  t6 = quo t5, t1 : int  @10:15
+  t7 = rem t6, t1 : int  @10:17
+  t8 = and t7, t0 : int  @10:19
+  t9 = sub t4, t8 : int  @10:11
+  t10 = or t9, t1 : int  @10:22
+  t11 = andnot t0, t1 : int  @10:29
+  t12 = xor t10, t11 : int  @10:26
+  t13 = shl t12, t2 : int  @10:34
+  t14 = shr t13, uint(1) : int  @10:39
+  t15 = neg t14 : int  @11:9
+  t16 = com t14 : int  @11:14
+  t17 = add t15, t16 : int  @11:12
+  t18 = eql t0, t1 : bool  @11:22
+  if t18, b2, b7
+b1:
+  t19 = call builtin real(t3) : float64  @11:82
+  t20 = call builtin imag(t3) : float64  @11:93
+  t21 = eql t19, t20 : bool  @11:86
+  jump b2
+b2:
+  t22 = phi [b0: true, b1: t21, b3: true, b4: true, b5: true, b6: true, b7: true] "||" : bool  @11:75
+  t23 = not t22 : bool  @11:18
+  return t17, t23  @11:2
+b3:
+  t24 = geq t0, t1 : bool  @11:70
+  if t24, b2, b1
+b4:
+  t25 = gtr t0, t1 : bool  @11:61
+  if t25, b2, b3
+b5:
+  t26 = leq t0, t1 : bool  @11:51
+  if t26, b2, b4
+b6:
+  t27 = lss t0, t1 : bool  @11:42
+  if t27, b2, b5
+b7:
+  t28 = neq t0, t1 : bool  @11:32
+  if t28, b2, b6
+}
+
+func @example.com/m.init() {
+b0:
+  return
+}

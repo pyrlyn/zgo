@@ -1,0 +1,91 @@
+Directives that do not fit their declaration, and functions without a body.
+-- a.go --
+//go:noescape
+package broken
+
+//go:embed a.txt
+import _ "embed"
+
+//go:linkname noUnsafe runtime.x
+func noUnsafe()
+
+func noBody()
+
+type T struct{}
+
+func (t *T) noBody()
+
+//go:noescape
+func body() {}
+
+//go:noescape
+var x int
+
+//go:uintptrescapes
+type U int
+
+//go:uintptrescapes
+func h(uintptr) {}
+
+//go:embed a.txt
+func i() {}
+-- a.txt --
+a
+-- b.go --
+package broken
+
+import _ "unsafe"
+
+//go:linkname pull runtime.pull
+func pull()
+
+//go:linkname pull runtime.again
+
+//go:linkname
+var push int
+
+//go:linkname push
+//go:linkname undefined a
+//go:linkname T a
+//go:linkname push a[int]
+-- c/c.go --
+package c
+
+import "embed"
+
+//go:embed a.txt
+var a, b string
+
+//go:embed a.txt
+var c = "x"
+
+var fs embed.FS
+-- c/a.txt --
+a
+-- d/d.go --
+package d
+
+//go:embed d.go
+var noImport string
+-- e/e.go --
+package e
+
+func assembly()
+-- e/e.s --
+-- f/f.go --
+package f
+
+import "embed"
+
+//go:embed a.txt
+var number int
+
+//go:embed *.txt
+var many string
+
+//go:embed *.txt
+var fine embed.FS
+-- f/a.txt --
+a
+-- f/b.txt --
+b

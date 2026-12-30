@@ -13,7 +13,7 @@ zgo cannot compile Go programs yet. `PLAN.md` holds the design and every task.
 | Path | Role |
 | --- | --- |
 | `src/` | The `zgo` driver and backend (Zig) |
-| `frontend/` | `zgo-front`, the Go module that loads and type-checks packages |
+| `frontend/` | `zgo-front`, the Go module that loads and type-checks packages and writes them as GSIR |
 | `runtime/`, `overlay/` | Placeholders for the Zig runtime and the standard library overlays |
 | `test/` | Run-pass harness, its programs, and the ARC cost benchmark |
 | `docs/` | Documentation vault |
