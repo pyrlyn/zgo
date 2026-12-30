@@ -262,6 +262,13 @@ pub const Module = struct {
         return c.LLVMGetIntrinsicDeclaration(module.handle, id, types.ptr, types.len);
     }
 
+    pub const Layout = struct { size: u64, alignment: u32 };
+
+    pub fn layoutOf(module: Module, t: *Type) Layout {
+        const layout = c.LLVMGetModuleDataLayout(module.handle);
+        return .{ .size = c.LLVMABISizeOfType(layout, t), .alignment = c.LLVMABIAlignmentOfType(layout, t) };
+    }
+
     /// A constant without a value that no other module defines.
     pub fn addConstant(module: Module, name: [:0]const u8, value_type: *Type, alignment: u32) *Value {
         const global = c.LLVMAddGlobal(module.handle, value_type, name);
@@ -458,6 +465,16 @@ pub const Builder = struct {
     /// same object.
     pub fn offset(builder: Builder, i8_type: *Type, pointer: *Value, bytes: *Value) *Value {
         return c.LLVMBuildGEP2(builder.handle, i8_type, pointer, &.{bytes}, 1, "");
+    }
+
+    /// The address of a part of a struct or an array.
+    pub fn partAddress(builder: Builder, i32_type: *Type, aggregate_type: *Type, pointer: *Value, index: u32) *Value {
+        return c.LLVMBuildGEP2(builder.handle, aggregate_type, pointer, &.{ constInt(i32_type, 0), constInt(i32_type, index) }, 2, "");
+    }
+
+    /// The memory of the two values is the same or does not overlap.
+    pub fn copy(builder: Builder, to: *Value, from: *Value, layout: Module.Layout, size: *Value) void {
+        _ = c.LLVMBuildMemCpy(builder.handle, to, layout.alignment, from, layout.alignment, size);
     }
 
     pub fn load(builder: Builder, value_type: *Type, pointer: *Value, name: [:0]const u8) *Value {

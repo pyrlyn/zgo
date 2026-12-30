@@ -139,6 +139,7 @@ pub extern fn LLVMBuildInsertValue(builder: *Builder, aggregate: *Value, part: *
 pub extern fn LLVMBuildRet(builder: *Builder, value: *Value) *Value;
 pub extern fn LLVMBuildRetVoid(builder: *Builder) *Value;
 pub extern fn LLVMBuildGEP2(builder: *Builder, element: *Type, pointer: *Value, indices: [*]const *Value, count: c_uint, name: [*:0]const u8) *Value;
+pub extern fn LLVMBuildMemCpy(builder: *Builder, to: *Value, to_alignment: c_uint, from: *Value, from_alignment: c_uint, size: *Value) *Value;
 pub extern fn LLVMBuildAlloca(builder: *Builder, value_type: *Type, name: [*:0]const u8) *Value;
 pub extern fn LLVMBuildLoad2(builder: *Builder, value_type: *Type, pointer: *Value, name: [*:0]const u8) *Value;
 pub extern fn LLVMBuildStore(builder: *Builder, value: *Value, pointer: *Value) *Value;
@@ -162,6 +163,9 @@ pub extern fn LLVMVerifyModule(module: *Module, action: VerifierFailureAction, m
 pub extern fn LLVMWriteBitcodeToMemoryBuffer(module: *Module) *MemoryBuffer;
 
 // Target.h
+pub extern fn LLVMGetModuleDataLayout(module: *Module) *TargetData;
+pub extern fn LLVMABISizeOfType(layout: *TargetData, value_type: *Type) c_ulonglong;
+pub extern fn LLVMABIAlignmentOfType(layout: *TargetData, value_type: *Type) c_uint;
 pub extern fn LLVMSetModuleDataLayout(module: *Module, layout: *TargetData) void;
 pub extern fn LLVMDisposeTargetData(layout: *TargetData) void;
 pub extern fn LLVMInitializeAArch64TargetInfo() void;
