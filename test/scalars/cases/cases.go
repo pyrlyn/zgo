@@ -199,7 +199,7 @@ func Saturate(i uint64) uint64 {
 		x := float64(i) / 60
 		return ops.Bit(x*x-square(x) == 0)
 	}
-	return uint64(int32(zero / zero))
+	return uint64(int32(zero * (1 / zero)))
 }
 
 func Float(single, op, x, y uint64) float64 {
@@ -216,7 +216,7 @@ func complexes(single, op, a, b, c, d uint64) (float64, float64) {
 	if single != 0 {
 		r, i = ops.ComplexArithmetic(op, complex64(x), complex64(y))
 	}
-	if y != y {
+	if c == ops.Parts-1 || d == ops.Parts-1 {
 		// A division can give zeros with the sign of the NaN, which depends on
 		// the processor.
 		r += 0

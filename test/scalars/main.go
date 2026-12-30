@@ -32,7 +32,7 @@ func main() {
 	}
 	float := func(name string, result float64, args ...uint64) {
 		bits := math.Float64bits(result)
-		if result != result {
+		if math.IsNaN(result) {
 			bits = 1 // The bits of a NaN depend on the processor.
 		}
 		line(name, bits, args...)

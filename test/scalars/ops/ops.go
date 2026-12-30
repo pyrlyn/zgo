@@ -197,7 +197,7 @@ func FloatEdge[T Float](i uint64) T {
 	case 12:
 		return -1 / zero
 	case 13:
-		return zero / zero
+		return zero * (1 / zero)
 	case 14:
 		return 1.0 / 3
 	}
@@ -232,6 +232,7 @@ func FloatArithmetic[T Float](op uint64, x, y T) float64 {
 	return float64(Bit(x >= y))
 }
 
+// Parts is the number of values of ComplexPart, of which the last is a NaN.
 const Parts = 8
 
 // The products, sums and quotients of these are exact, so it makes no
@@ -254,7 +255,7 @@ func part(i uint64) float64 {
 	case 6:
 		return -1 / zero
 	}
-	return zero / zero
+	return zero * (1 / zero)
 }
 
 const ComplexOps = 8
