@@ -17,6 +17,7 @@ repository as it is today; the design and the task list live in the plan.
 - [[Modules]]: every source directory, its entry points and its dependencies.
 
 - [[gsir|GSIR version 1]]: the file between the frontend and the backend. `zgo-front` writes it, `zgo dump gsir` reads it.
+- [[mir|MIR]]: the form of a program in which references are counted, with every operation.
 
 ## Guides
 

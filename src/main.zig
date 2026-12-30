@@ -14,6 +14,8 @@ const usage =
     \\  dump gsir [packages]
     \\           print what the frontend makes of the packages, as text;
     \\           GOOS and GOARCH select the target, as for the go command
+    \\  dump mir <file>
+    \\           read the text of MIR, check it and print it
     \\  help     print this help
     \\  version  print the versions of zgo and of the toolchain that built it
     \\
@@ -44,11 +46,16 @@ fn run(init: std.process.Init, args: []const []const u8, out: *Writer, err: *Wri
         return 2;
     };
     if (command == .dump) {
-        if (args.len < 2 or !std.mem.eql(u8, args[1], "gsir")) {
-            try err.writeAll("zgo dump: say what to print; \"zgo dump gsir\" is all there is\n");
+        const what = std.meta.stringToEnum(enum { gsir, mir }, if (args.len > 1) args[1] else "") orelse {
+            try err.writeAll("zgo dump: say what to print: gsir or mir\n");
+            return 2;
+        };
+        if (what == .gsir) return dump.gsir(init, args[2..], out, err);
+        if (args.len != 3) {
+            try err.writeAll("zgo dump mir: name one file\n");
             return 2;
         }
-        return dump.gsir(init, args[2..], out, err);
+        return dump.mirFile(init, args[2], out, err);
     }
     if (args.len > 1) {
         try err.print("zgo {t}: unexpected argument \"{s}\"\n", .{ command, args[1] });
@@ -82,11 +89,14 @@ test "help goes to stdout, missing command is a usage error" {
 test "unknown commands and extra arguments are errors" {
     try expectRun(&.{"frob"}, 2, "", "zgo: unknown command \"frob\"; run \"zgo help\" for the list\n");
     try expectRun(&.{ "version", "-x" }, 2, "", "zgo version: unexpected argument \"-x\"\n");
-    try expectRun(&.{"dump"}, 2, "", "zgo dump: say what to print; \"zgo dump gsir\" is all there is\n");
-    try expectRun(&.{ "dump", "x" }, 2, "", "zgo dump: say what to print; \"zgo dump gsir\" is all there is\n");
+    try expectRun(&.{"dump"}, 2, "", "zgo dump: say what to print: gsir or mir\n");
+    try expectRun(&.{ "dump", "mir" }, 2, "", "zgo dump mir: name one file\n");
+    try expectRun(&.{ "dump", "x" }, 2, "", "zgo dump: say what to print: gsir or mir\n");
 }
 
 test {
     _ = llvm;
+    _ = @import("graph.zig");
+    _ = @import("mir/test.zig");
     _ = @import("gsir/test.zig");
 }

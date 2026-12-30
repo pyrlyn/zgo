@@ -1,5 +1,6 @@
 const std = @import("std");
 const gsir = @import("gsir.zig");
+const Graph = @import("../graph.zig").Graph;
 const Allocator = std.mem.Allocator;
 const Error = gsir.Error;
 const File = gsir.File;
@@ -460,7 +461,8 @@ const Body = struct {
     arena: Allocator,
     f: *const gsir.Function,
     values: []Value = &.{},
-    blocks: []Block = &.{},
+    successors: []const []const u32 = &.{},
+    graph: Graph = undefined,
     /// How many values exist before the current instruction.
     defined: u32 = 0,
     /// Those that block 0 defines before anything in it can trap.
@@ -471,20 +473,6 @@ const Body = struct {
         block: u32 = 0,
         /// Null for parameters and free variables.
         instruction: ?*const gsir.Instruction = null,
-    };
-
-    const Block = struct {
-        /// Sorted.
-        predecessors: []u32 = &.{},
-        /// The position in reverse postorder.
-        order: u32 = unreached,
-        /// The nearest block that every way here goes through.
-        dominator: u32 = 0,
-        /// The dominated blocks have the numbers from here to `last`.
-        first: u32 = 0,
-        last: u32 = 0,
-
-        const unreached = std.math.maxInt(u32);
     };
 
     fn fail(b: *Body, comptime format: []const u8, args: anytype) Error {
@@ -499,7 +487,6 @@ const Body = struct {
     fn check(b: *Body) Error!void {
         try b.collect();
         try b.controlFlow();
-        try b.dominators();
         try b.defers();
         const variables = b.file.typ(b.f.type).func.params.len + b.f.free.len;
         b.defined = @intCast(variables);
@@ -577,125 +564,27 @@ const Body = struct {
 
     // Blocks
 
-    fn successors(b: *Body, block: usize) [2]?u32 {
-        const all = b.f.blocks[block];
-        return switch (all[all.len - 1].op) {
-            .jump => |to| .{ @backingInt(to), null },
-            .@"if" => |branch| .{ @backingInt(branch.then), @backingInt(branch.@"else") },
-            else => .{ null, null },
-        };
-    }
-
     fn controlFlow(b: *Body) Error!void {
-        const count = b.f.blocks.len;
-        b.blocks = try b.arena.alloc(Block, count);
-        @memset(b.blocks, .{});
-        const lens = try b.arena.alloc(u32, count);
-        @memset(lens, 0);
-        for (0..count) |i| {
-            const next = b.successors(i);
-            b.at(i, b.f.blocks[i].len - 1);
-            if (next[0] != null and next[0] == next[1]) return b.fail("both ways lead to one block", .{});
-            for (next) |to| if (to) |block| {
-                if (block == 0 or block == @backingInt(b.f.recover)) {
-                    return b.fail("nothing can jump to block {d}", .{block});
-                }
-                lens[block] += 1;
+        const recover = @backingInt(b.f.recover);
+        const successors = try b.arena.alloc([]const u32, b.f.blocks.len);
+        for (b.f.blocks, successors, 0..) |block, *all, i| {
+            all.* = switch (block[block.len - 1].op) {
+                .jump => |to| try b.arena.dupe(u32, &.{@backingInt(to)}),
+                .@"if" => |branch| try b.arena.dupe(u32, &.{ @backingInt(branch.then), @backingInt(branch.@"else") }),
+                else => &.{},
             };
-        }
-        for (b.blocks, lens) |*block, len| block.predecessors = try b.arena.alloc(u32, len);
-        @memset(lens, 0);
-        for (0..count) |i| {
-            for (b.successors(i)) |to| if (to) |block| {
-                b.blocks[block].predecessors[lens[block]] = @intCast(i);
-                lens[block] += 1;
-            };
-        }
-    }
-
-    /// Finds the dominators as described by Cooper, Harvey and Kennedy in "A
-    /// Simple, Fast Dominance Algorithm".
-    fn dominators(b: *Body) Error!void {
-        const count = b.blocks.len;
-        const visited = try b.arena.alloc(bool, count);
-        @memset(visited, false);
-        var postorder: std.ArrayList(u32) = .empty;
-        var stack: std.ArrayList(struct { block: u32, next: u2 = 0 }) = .empty;
-        visited[0] = true;
-        try stack.append(b.arena, .{ .block = 0 });
-        while (stack.items.len > 0) {
-            const top = &stack.items[stack.items.len - 1];
-            if (top.next == 2) {
-                try postorder.append(b.arena, top.block);
-                _ = stack.pop();
-                continue;
+            b.at(i, block.len - 1);
+            if (all.len == 2 and all.*[0] == all.*[1]) return b.fail("both ways lead to one block", .{});
+            for (all.*) |to| {
+                if (to == 0 or to == recover) return b.fail("nothing can jump to block {d}", .{to});
             }
-            const next = b.successors(top.block)[top.next];
-            top.next += 1;
-            const block = next orelse continue;
-            if (visited[block]) continue;
-            visited[block] = true;
-            try stack.append(b.arena, .{ .block = block });
         }
-        const order = postorder.items;
-        std.mem.reverse(u32, order);
-        for (order, 0..) |block, i| b.blocks[block].order = @intCast(i);
-        for (visited, 0..) |reached, i| {
+        b.successors = successors;
+        b.graph = try .init(b.arena, successors);
+        for (b.graph.position, 0..) |position, i| {
             b.at(i, 0);
-            if (!reached and i != @backingInt(b.f.recover)) return b.fail("nothing leads to the block", .{});
+            if (position == Graph.unreached and i != recover) return b.fail("nothing leads to the block", .{});
         }
-
-        // 0 stands for "not known yet", which is right in the end only for
-        // the blocks that block 0 dominates directly.
-        const known = try b.arena.alloc(bool, count);
-        @memset(known, false);
-        known[0] = true;
-        var changed = true;
-        while (changed) {
-            changed = false;
-            for (order[1..]) |block| {
-                var new: ?u32 = null;
-                for (b.blocks[block].predecessors) |predecessor| {
-                    if (!known[predecessor]) continue;
-                    new = if (new) |other| b.common(other, predecessor) else predecessor;
-                }
-                if (known[block] and b.blocks[block].dominator == new.?) continue;
-                b.blocks[block].dominator = new.?;
-                known[block] = true;
-                changed = true;
-            }
-        }
-
-        // `last` counts the dominated blocks first. A block comes after its
-        // dominator in `order`.
-        for (0..order.len - 1) |i| {
-            const block = &b.blocks[order[order.len - 1 - i]];
-            b.blocks[block.dominator].last += block.last + 1;
-        }
-        const next = try b.arena.alloc(u32, count);
-        next[0] = 1;
-        for (order[1..]) |i| {
-            const block = &b.blocks[i];
-            block.first = next[block.dominator];
-            next[block.dominator] += block.last + 1;
-            next[i] = block.first + 1;
-            block.last += block.first;
-        }
-    }
-
-    fn common(b: *Body, x: u32, y: u32) u32 {
-        var a = x;
-        var c = y;
-        while (a != c) {
-            while (b.blocks[a].order > b.blocks[c].order) a = b.blocks[a].dominator;
-            while (b.blocks[c].order > b.blocks[a].order) c = b.blocks[c].dominator;
-        }
-        return a;
-    }
-
-    fn dominates(b: *Body, a: u32, c: u32) bool {
-        const first = b.blocks[c].first;
-        return b.blocks[a].first <= first and first <= b.blocks[a].last;
     }
 
     /// Checks that a function that defers calls also runs them.
@@ -717,7 +606,7 @@ const Body = struct {
         if (!has_defers) return;
 
         // Follow the ways without `rundefers`.
-        const visited = try b.arena.alloc(bool, b.blocks.len);
+        const visited = try b.arena.alloc(bool, b.f.blocks.len);
         @memset(visited, false);
         visited[0] = true;
         var stack: std.ArrayList(u32) = .empty;
@@ -729,8 +618,7 @@ const Body = struct {
             } else {
                 b.at(i, block.len - 1);
                 if (block[block.len - 1].op == .@"return") return b.fail("a way to the return has no rundefers", .{});
-                for (b.successors(i)) |to| {
-                    const next = to orelse continue;
+                for (b.successors[i]) |next| {
                     if (visited[next]) continue;
                     visited[next] = true;
                     try stack.append(b.arena, next);
@@ -767,7 +655,7 @@ const Body = struct {
                 const value = b.values[i];
                 const exists = if (recover)
                     i < b.safe or (value.block == block and value.instruction != null and i < b.defined)
-                else if (value.block == block) i < b.defined else b.dominates(value.block, block);
+                else if (value.block == block) i < b.defined else b.graph.dominates(value.block, block);
                 if (!exists) return b.fail("t{d} does not exist here", .{i});
                 return value.type;
             },
@@ -859,7 +747,7 @@ const Body = struct {
             .load => |p| try b.result(in, try use.pointer(p)),
             .store => |store| try use.is(store.value, try use.pointer(store.address)),
             .phi => |phi| {
-                const predecessors = b.blocks[block].predecessors;
+                const predecessors = b.graph.predecessors[block];
                 const matches = phi.edges.len == predecessors.len and for (phi.edges, predecessors) |edge, from| {
                     if (@backingInt(edge.block) != from) break false;
                 } else true;

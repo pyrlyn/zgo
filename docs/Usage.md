@@ -24,6 +24,8 @@ Commands:
   dump gsir [packages]
            print what the frontend makes of the packages, as text;
            GOOS and GOARCH select the target, as for the go command
+  dump mir <file>
+           read the text of MIR, check it and print it
   help     print this help
   version  print the versions of zgo and of the toolchain that built it
 ```
@@ -35,10 +37,13 @@ LLVM version is that of the library the process runs with.
 prints their text form. Without packages it takes the one in the current directory, as the go
 command does. Build tags and an overlay come from `GOFLAGS`.
 
+`zgo dump mir` reads a file with the text form of [[mir|MIR]], checks it and prints it. The backend
+does not make MIR from packages yet.
+
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The command ran. |
-| 1 | `dump` failed: the source has errors, or `zgo-front` did not run or wrote a wrong file. |
+| 1 | `dump` failed: the source has errors, or `zgo-front` did not run or wrote a wrong file, or the text of MIR is wrong. |
 | 2 | No command, an unknown command, or an unexpected argument. The message goes to stderr. |
 
 ## zgo-front

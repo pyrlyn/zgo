@@ -98,6 +98,25 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
   [frontend/emit/testdata](../frontend/emit/testdata) and on `net/http` with everything it imports
   and compare the text; damage the files in thousands of ways; and break each rule of the verifier.
 
+## MIR
+
+- **Path:** [src/mir](../src/mir), and [src/graph.zig](../src/graph.zig) for GSIR too
+- **Purpose:** the form of a program in which references are counted, which [[mir]] describes.
+- **Entry points in `mir.zig`:** the types of the contents (`Module`, `Function`, `Op` and others),
+  `Builder`, and
+  - `parse(arena, text, problem)` and `write(module, writer)`: the text form.
+  - `verify(gpa, module, problem)`: checks the rules of the note.
+  - `runPasses(gpa, module, passes, problem)`: runs passes, with the verifier between them in a debug
+    build.
+  - `Liveness`: which values are used later. `Graph` and `Loops` in `graph.zig` have the dominators
+    and the loops.
+  - A bad module or text is `error.BadMir`, and `problem` says where and why.
+- **Files:** `text.zig` finds the syntax of an operation from its Zig type. `match.zig` compares a
+  text with the patterns of a golden test.
+- **Depends on:** the Zig standard library only.
+- **Tests:** `test.zig`, with the texts in `testdata`. They print and read random modules, break each
+  rule of the verifier, and compare the analyses with their definitions on random functions.
+
 ## Run-pass harness
 
 - **Path:** [test/harness.zig](../test/harness.zig), with the programs in
@@ -130,7 +149,6 @@ These directories hold only a `.gitkeep` file. Their intended contents are in
 
 | Directory | Planned contents |
 | --- | --- |
-| `src/mir` | Mid-level IR, builder, verifier, printer |
 | `src/lower` | GSIR to MIR |
 | `src/analysis` | Call graph, escape analysis, cycle types, summaries |
 | `src/arc` | Retain and release insertion, optimizer, balance checker |

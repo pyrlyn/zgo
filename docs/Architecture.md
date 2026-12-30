@@ -37,6 +37,7 @@ flowchart TD
 
 The boxes that are not marked "(planned)" exist: `zgo-front`, the [[gsir|GSIR]] reader and the LLVM
 binding. `zgo dump gsir` runs the first two and prints the result; nothing connects them to LLVM yet.
+[[mir|MIR]] exists too, with a text form that `zgo dump mir` reads, but nothing makes it from GSIR.
 The stages of the backend are specified in
 [PLAN.md, section 4.3](../PLAN.md#43-pass-pipeline-backend).
 
