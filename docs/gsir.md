@@ -12,8 +12,8 @@ GSIR (Go SSA IR) is the file that `zgo-front` writes and the Zig backend reads, 
 type-checked package as SSA: Go's operations with Go's types, before anything about memory layout or reference counts.
 [[Architecture]] shows where it sits.
 
-The encoder is task T07, the decoder and verifier are T08 ([PLAN.md](../PLAN.md)). Neither exists yet, so this note is
-the design they implement. Its base is what `golang.org/x/tools/go/ssa` v0.54.0 really produces with Go 1.27. The rules
+[frontend/emit](../frontend/emit) is the encoder, which `zgo-front encode` runs. The decoder and verifier are task T08
+([PLAN.md](../PLAN.md)) and do not exist yet. The base of this note is what `golang.org/x/tools/go/ssa` v0.54.0 really produces with Go 1.27. The rules
 about blocks, recover blocks and `defer` were checked on the 39,795 functions of `net/http`, the Go compiler and their
 dependencies.
 
@@ -63,9 +63,13 @@ Encoding of the parts:
 - **Operand**: 0 for none, otherwise `(index << 2 | kind) + 1` with kind 0 local value, 1 constant, 2 global,
   3 function.
 
-The same input gives the same bytes: tables are filled in the order in which a walk over the package, by symbol and
-then by instruction, first meets an entry. Nothing depends on the time, the machine or the build directory. Source files
+The same input gives the same bytes: tables are filled in the order in which a walk first meets an entry. It goes over the
+direct imports by path, the variables by name, the functions in the order of the source, the types by name, then over the
+bodies. The order has no meaning. Nothing depends on the time, the machine or the build directory. Source files
 have the names that `runtime.Caller` reports after `go build -trimpath`.
+
+`zgo-front encode -o dir` writes the package `path` to `dir/path.gsir`, with `!` and the lower-case letter for every
+upper-case one, as in Go's module cache.
 
 ### Versions
 
@@ -90,7 +94,7 @@ The first three points and the checksum belong to the decoder, the rest to the v
 ## Packages
 
 Package 0 is the one that the file describes. An entry has the import path, the package name and a byte: 1 if package 0
-imports it directly, otherwise 0. The runtime reports `main` as the path of a package with that name.
+imports it directly, otherwise 0. `unsafe` has no code and is never an entry. The runtime reports `main` as the path of a package with that name.
 
 **Initialization.** The function `path.init` assigns the package's variables in Go's order and calls the declared
 functions `path.init#1`, `path.init#2` and so on. The driver orders the packages: sort all of them by import path, then
@@ -171,7 +175,7 @@ An entry has: symbol, package, type, defined (0 or 1), link name, count of embed
 
 ## Functions
 
-An entry has: symbol, package, kind, flags, function type, link name, position, a name per parameter (string), the count
+An entry has: symbol, package (index + 1, or 0 for the methods of `error`), kind, flags, function type, link name, position, a name per parameter (string), the count
 of free variables and per free variable its name and type, parent (function index + 1, or 0).
 
 | Kind | Meaning |
@@ -183,8 +187,8 @@ of free variables and per free variable its name and type, parent (function inde
 
 | Flag | Meaning |
 |---|---|
-| 1 | `//go:noescape`: no argument escapes. Only with kind 3 |
-| 2 | `//go:uintptrescapes`: a `uintptr` argument made from a pointer keeps its object alive during the call |
+| 1 | `//go:noescape`: no argument escapes. Only with kinds 0 and 3 |
+| 2 | `//go:uintptrescapes` or `//go:uintptrkeepalive`: a `uintptr` argument made from a pointer keeps its object alive during the call |
 | 4 | the body of a range-over-func loop. `parent` is the function that contains the loop |
 
 - The function type of a method starts with the receiver. An operand has this type.
@@ -194,12 +198,15 @@ of free variables and per free variable its name and type, parent (function inde
 |---|---|
 | declared, `init` | `path.Name`, `path.init`, `path.init#1` |
 | method | `(path.T).Name`, `(*path.T).Name` |
+| method that is not exported, from an embedded field, if `path.T` is in another package or the receiver has no name | `(path.T).other/path.name`, `(struct{embed T path.T}).path.name` |
 | function literal, in the order of the source | symbol of the function around it, `$1` |
-| instance | `path.Name[int, string]`, `(path.T[int]).Name` |
+| instance | `path.Name[int, string]`, `(path.T[int]).Name`, `(path.T[int]).Name[string]` |
 | bound method (`x.M` as a value), method expression | `(path.T).Name$bound`, `(path.T).Name$thunk` |
 
 - Types in a symbol have the text form below, so equal names of local types stay different. `go/ssa` does not separate
   those by itself. It also makes several equal functions for one bound method, and the encoder keeps one of them.
+- The flags 1 and 2 are the same in every file that has the function. A link name is only in the file of its package. The
+  form `//go:linkname name` without a target only permits what the linker checks in stock Go, and is not in the file.
 - The backend makes the names that `runtime` reports from the symbols.
 - A function with free variables is only an operand of `makeclosure`. A free variable that a literal captures is the
   address of the variable; the one of a bound method is the receiver.
@@ -402,7 +409,8 @@ These never reach the file as builtins:
   `new` of an array and `slice`.
 - `len` and `cap` of arrays and their addresses are constants.
 - `unsafe.Sizeof` and `unsafe.Alignof` are constants. In an instance `go/ssa` still calls them, and the encoder computes
-  the constant from the type of the argument with the target's `types.Sizes`.
+  the constant from the type of the argument with the target's `types.Sizes`. It leaves out the instructions that
+  compute the argument, because Go does not evaluate it: `unsafe.Sizeof(*(*T)(nil))` does not trap.
 
 ## Other values of `go/ssa`
 
@@ -446,7 +454,8 @@ methods are sorted like those of an interface, and promoted ones are included.
 same text from the same file.
 
 - First the line `gsir 1 GOOS/GOARCH`, then `package path name`, one `import path` per direct import, the named types with
-  their method sets, the globals and the functions with bodies, each group sorted by its name.
+  their underlying types, the method sets, the globals of the package and the functions, each group sorted by its name
+  and each entry after an empty line. Functions of kind 0 are only there if they have a flag.
 - Types are written as in Go without names of parameters: `func(int, ...string) (error)`. Results always have
   parentheses, and so do elements of channels. `interface{}` is the empty interface, `_` is type 0. A name has its
   package path: `net/http.Client`, `struct{net/http.err error}`; a local type also has its number: `ex.T#1`. An embedded
@@ -519,8 +528,12 @@ func Total(a Shape, b any) float64 {
 type ex.Shape = interface{Area() (float64)}  @ex.go:10:6
 
 type ex.Square = struct{Side float64}  @ex.go:12:6
-methods ex.Square: Area = @(ex.Square).Area
-methods *ex.Square: Area = @(*ex.Square).Area
+
+methods *ex.Square:
+  Area = @(*ex.Square).Area
+
+methods ex.Square:
+  Area = @(ex.Square).Area
 ```
 
 ```
@@ -567,19 +580,19 @@ func Div(a, b int) (q int, err error) {
 ```
 
 ```
-func @ex.Div(t0 int "a", t1 int "b") (int, error) recover b1 {  @ex.go:31:6
+func @ex.Div(t0 int "a", t1 int "b") (int, error) recover b1 {  @ex.go:24:6
 b0:
-  t2 = local int "q" : *int  @31:21
-  t3 = new error "err" : *error  @31:28
+  t2 = local int "q" : *int  @24:21
+  t3 = new error "err" : *error  @24:28
   t4 = makeclosure @ex.Div$1 [t3] : func()
-  defer t4()  @32:2
-  t5 = quo t0, t1 : int  @37:11
-  store t2, t5  @37:2
-  store t3, zero(error)  @37:2
+  defer t4()  @25:2
+  t5 = quo t0, t1 : int  @30:11
+  store t2, t5  @30:2
+  store t3, zero(error)  @30:2
   rundefers
   t6 = load t2 : int
   t7 = load t3 : error
-  return t6, t7  @37:2
+  return t6, t7  @30:2
 b1:
   t8 = load t2 : int
   t9 = load t3 : error
@@ -588,14 +601,14 @@ b1:
 ```
 
 ```
-func @ex.Div$1() free [t0 *error "err"] {  @ex.go:32:8
+func @ex.Div$1() free [t0 *error "err"] {  @ex.go:25:8
 b0:
-  t1 = call builtin recover() : interface{}  @33:18
-  t2 = neq t1, zero(interface{}) : bool  @33:24
+  t1 = call builtin recover() : interface{}  @26:18
+  t2 = neq t1, zero(interface{}) : bool  @26:24
   if t2, b1, b2
 b1:
-  t3 = typeassert t1, error : error  @34:12
-  store t0, t3  @34:4
+  t3 = typeassert t1, error : error  @27:12
+  store t0, t3  @27:4
   jump b2
 b2:
   return
@@ -620,29 +633,29 @@ var big = Max("a", "b")
 ```
 
 ```
-global @ex.big string  @ex.go:47:5
+global @ex.big string  @ex.go:42:5
 
-global @ex.calls int  @ex.go:24:5
+global @ex.calls int  @ex.go:33:5
 ```
 
 ```
-func @ex.Max[string](t0 string "a", t1 string "b") (string) shared {  @ex.go:40:6
+func @ex.Max[string](t0 string "a", t1 string "b") (string) shared {  @ex.go:35:6
 b0:
-  t2 = gtr t0, t1 : bool  @41:7
+  t2 = gtr t0, t1 : bool  @36:7
   if t2, b1, b2
 b1:
-  return t0  @42:3
+  return t0  @37:3
 b2:
-  return t1  @44:2
+  return t1  @39:2
 }
 ```
 
 ```
 func @ex.init() {
 b0:
-  store @ex.calls, 1  @24:5
-  t0 = call @ex.Max[string]("a", "b") : string  @47:14
-  store @ex.big, t0  @47:5
+  store @ex.calls, 1  @ex.go:33:5
+  t0 = call @ex.Max[string]("a", "b") : string  @ex.go:42:14
+  store @ex.big, t0  @ex.go:42:5
   return
 }
 ```
@@ -661,20 +674,20 @@ func Wait(a chan int, stop <-chan struct{}) int {
 ```
 
 ```
-func @ex.Wait(t0 chan (int) "a", t1 <-chan (struct{}) "stop") (int) {  @ex.go:49:6
+func @ex.Wait(t0 chan (int) "a", t1 <-chan (struct{}) "stop") (int) {  @ex.go:44:6
 b0:
-  t2 = select [recv t0; recv t1] : (int, bool, int, struct{})  @50:2
+  t2 = select [recv t0; recv t1] : (int, bool, int, struct{})  @45:2
   t3 = extract t2, #0 : int
   t4 = eql t3, 0 : bool
   if t4, b1, b2
 b1:
   t5 = extract t2, #2 : int
-  return t5  @52:3
+  return t5  @47:3
 b2:
   t6 = eql t3, 1 : bool
   if t6, b3, b4
 b3:
-  return -1  @54:3
+  return -1  @49:3
 b4:
   t7 = makeinterface "blocking select matched no case" : interface{}
   panic t7
@@ -694,9 +707,9 @@ func First(seq func(yield func(int) bool)) int {
 ```
 
 ```
-func @ex.First(t0 func(func(int) (bool)) "seq") (int) recover b2 {  @ex.go:66:6
+func @ex.First(t0 func(func(int) (bool)) "seq") (int) recover b2 {  @ex.go:53:6
 b0:
-  t1 = new int "" : *int  @66:44
+  t1 = new int "" : *int  @53:44
   t2 = call builtin deferstack() : deferstack
   t3 = new deferstack "defer$stack" : *deferstack
   store t3, t2
@@ -707,10 +720,10 @@ b0:
   t7 = eql t6, -1 : bool
   if t7, b3, b4
 b1:
-  store t1, 0  @71:2
+  store t1, 0  @58:2
   rundefers
   t8 = load t1 : int
-  return t8  @71:2
+  return t8  @58:2
 b2:
   t9 = load t1 : int
   return t9
@@ -724,28 +737,28 @@ b5:
   store t4, -2
   jump b1
 b6:
-  t12 = eql t6, 1 : bool  @69:3
+  t12 = eql t6, 1 : bool  @56:3
   if t12, b7, b1
 b7:
   rundefers
   t13 = load t1 : int
-  return t13  @69:3
+  return t13  @56:3
 }
 ```
 
 ```
-func @ex.First$1(t0 int "arg0") (bool) free [t1 *int "jump$1", t2 *deferstack "defer$stack", t3 *int ""] loopbody of @ex.First {  @ex.go:67:11
+func @ex.First$1(t0 int "") (bool) free [t1 *int "jump$1", t2 *deferstack "defer$stack", t3 *int ""] loopbody of @ex.First {  @ex.go:54:11
 b0:
   t4 = load t1 : int
   t5 = eql t4, 0 : bool
   if t5, b1, b2
 b1:
-  store t1, -1  @70:2
+  store t1, -1  @57:2
   t6 = load t2 : deferstack
-  defer builtin println(t0) on t6  @68:3
-  store t3, t0  @69:3
-  store t1, 1  @69:3
-  return false  @69:3
+  defer builtin println(t0) on t6  @55:3
+  store t3, t0  @56:3
+  store t1, 1  @56:3
+  return false  @56:3
 b2:
   t7 = makeinterface "yield function called after range loop exit" : interface{}
   panic t7

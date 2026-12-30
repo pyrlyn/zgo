@@ -44,15 +44,22 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 ## zgo-front
 
 - **Path:** [frontend](../frontend), a Go module (`github.com/pyrlyn/zgo/frontend`).
-- **Purpose:** loads and type-checks Go packages for the backend.
+- **Purpose:** loads and type-checks Go packages, and writes them as [[gsir|GSIR]] for the backend.
 - **Entry points:**
-  - [frontend/main.go](../frontend/main.go): the commands `load` and `version`; see [[Usage]].
+  - [frontend/main.go](../frontend/main.go): the commands `load`, `encode` and `version`; see [[Usage]].
   - [frontend/load/load.go](../frontend/load/load.go): package `load`.
     - `Config`: directory, environment, build tags, test variants and an overlay file.
-    - `Load(cfg, patterns...)`: returns the packages, with the syntax and types of everything
-      they import, and a sorted list of `Diagnostic` values. The packages are complete only if
-      there are no diagnostics.
-    - `SSA(pkgs)`: builds the SSA form of the packages and of everything they import.
+    - `Load(cfg, patterns...)`: returns a `Program` with the packages, the syntax and types of
+      everything they import, and a sorted list of `Diagnostic` values. The program is complete
+      only if there are no diagnostics.
+    - `Program.SSA()`: builds the SSA form of the packages and of everything they import.
+    - `ReadDirectives(pkg)`: what `//go:linkname`, `//go:noescape`, `//go:uintptrescapes` and
+      `//go:embed` say about the functions and variables of a package.
+  - [frontend/emit](../frontend/emit): package `emit`. `gsir.go` has the contents of a file and
+    writes them, `text.go` prints them, `encode.go` and `body.go` make them from `go/ssa`.
+    - `NewProgram(prog)` and `Program.Packages()`: every package that needs a file.
+    - `Program.Encode(pkg)`: returns a `File` and what GSIR rejects.
+    - `File.Encode()` and `File.Text()`: the bytes and the text form.
 - **Behaviour worth knowing:**
   - Type errors are reported only in a package that was found and parsed and whose imports have
     no errors, as `go build` does. One syntax error is reported for each file.
@@ -64,8 +71,10 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 - **Tests:** [frontend/load/load_test.go](../frontend/load/load_test.go) and
   [frontend/main_test.go](../frontend/main_test.go). The `txtar` files in
   [frontend/load/testdata/broken](../frontend/load/testdata/broken) are programs with errors.
-- `frontend/emit` is the place of the GSIR writer. So far it has a test that [[gsir]] covers everything
-  `go/ssa` can produce.
+  Those in [frontend/emit/testdata](../frontend/emit/testdata) end with the text form they should
+  have; `go test ./emit -update` writes it. Other tests encode `net/http` with everything it imports
+  twice for Linux x86_64 and macOS arm64, check that the files agree with each other, and compare
+  [[gsir]] with `go/ssa` and with the output for its examples.
 
 ## Run-pass harness
 
@@ -105,7 +114,6 @@ These directories hold only a `.gitkeep` file. Their intended contents are in
 | `src/analysis` | Call graph, escape analysis, cycle types, summaries |
 | `src/arc` | Retain and release insertion, optimizer, balance checker |
 | `src/link` | Linking |
-| `frontend/emit` | GSIR writer |
 | `runtime/{alloc,rc,cycle,sched,chan,select,map,str,iface,panic,defer,reflect,netpoll,timer,os}` | The Zig runtime |
 | `overlay` | Go sources that replace `GOROOT` packages |
 | `third_party/goroot` | A pinned `GOROOT/src` snapshot, or a fetched one |

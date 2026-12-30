@@ -1,0 +1,196 @@
+Constants and types of every kind, and what unsafe says about type parameters.
+-- go.mod --
+module example.com/m
+
+go 1.27
+-- values.go --
+package values
+
+import "unsafe"
+
+type (
+	Int8    int8
+	Float   float32
+	Tagged  struct {
+		A int `json:"a"`
+		b *Tagged
+		_ int
+	}
+	Channels struct {
+		both chan int
+		send chan<- (<-chan int)
+		recv <-chan func()
+	}
+	Interface interface {
+		M(x int, rest ...string) (n int, err error)
+		m()
+	}
+)
+
+func Constants() []any {
+	const third = 1.0 / 3
+	return []any{
+		true, "a\x00\xff\"\\\n\tй", -1, Int8(-128), uint64(1<<64 - 1), 'x',
+		third, float32(third), Float(1e-45), 1e100, 0.0, 16777217.0, float32(16777217),
+		complex(third, 1), complex64(third), uintptr(7), 1 << 62,
+		unsafe.Pointer(nil), [0]int{}, [2][]int{}, Tagged{}, (*Tagged)(nil),
+	}
+}
+
+func Sizes[T any](p *T, f func() *T) (a, b, c uintptr) {
+	return unsafe.Sizeof(*(*T)(nil)), unsafe.Alignof(*p), unsafe.Sizeof(*f())
+}
+
+func Instance() { Sizes[struct{ a int8; b int64 }](nil, nil) }
+
+func Unsafe(p unsafe.Pointer, s []byte, t string) (unsafe.Pointer, []int, *byte, string, *byte) {
+	return unsafe.Add(p, 1), unsafe.Slice((*int)(p), 2), unsafe.SliceData(s), unsafe.String(&s[0], 3), unsafe.StringData(t)
+}
+
+// NilTag compares two constants. go/ssa gives both the type untyped nil.
+func NilTag() bool {
+	switch (*int)(nil) {
+	case nil:
+		return true
+	}
+	return []int(nil) == nil
+}
+
+type float interface{ ~float32 | ~float64 }
+
+// complexToFloat converts a complex constant to a type parameter.
+func complexToFloat[T float]() T { return T(1.5 + 0i) }
+
+func Complex() float64 { return complexToFloat[float64]() }
+-- want.txt --
+gsir 1 linux/amd64
+package example.com/m values
+
+type example.com/m.Float = float32  @values.go:7:2
+
+type example.com/m.Int8 = int8  @values.go:6:2
+
+type example.com/m.Tagged = struct{A int "json:\"a\""; example.com/m.b *example.com/m.Tagged; example.com/m._ int}  @values.go:8:2
+
+func @example.com/m.Complex() (float64) {  @values.go:58:6
+b0:
+  t0 = call @example.com/m.complexToFloat[float64]() : float64  @58:56
+  return t0  @58:26
+}
+
+func @example.com/m.Constants() ([]interface{}) {  @values.go:24:6
+b0:
+  t0 = new [22]interface{} "slicelit" : *[22]interface{}  @26:14
+  t1 = indexaddr t0, 0 : *interface{}
+  t2 = makeinterface true : interface{}
+  store t1, t2  @27:3
+  t3 = indexaddr t0, 1 : *interface{}
+  t4 = makeinterface "a\x00\xff\"\\\n\t\xd0\xb9" : interface{}
+  store t3, t4  @27:9
+  t5 = indexaddr t0, 2 : *interface{}
+  t6 = makeinterface -1 : interface{}
+  store t5, t6  @27:32
+  t7 = indexaddr t0, 3 : *interface{}
+  t8 = makeinterface example.com/m.Int8(-128) : interface{}
+  store t7, t8  @27:36
+  t9 = indexaddr t0, 4 : *interface{}
+  t10 = makeinterface uint64(18446744073709551615) : interface{}
+  store t9, t10  @27:48
+  t11 = indexaddr t0, 5 : *interface{}
+  t12 = makeinterface int32(120) : interface{}
+  store t11, t12  @27:67
+  t13 = indexaddr t0, 6 : *interface{}
+  t14 = makeinterface float64(3.333333333333333e-1) : interface{}
+  store t13, t14  @28:3
+  t15 = indexaddr t0, 7 : *interface{}
+  t16 = makeinterface float32(3.3333334e-1) : interface{}
+  store t15, t16  @28:10
+  t17 = indexaddr t0, 8 : *interface{}
+  t18 = makeinterface example.com/m.Float(1e-45) : interface{}
+  store t17, t18  @28:26
+  t19 = indexaddr t0, 9 : *interface{}
+  t20 = makeinterface float64(1e100) : interface{}
+  store t19, t20  @28:40
+  t21 = indexaddr t0, 10 : *interface{}
+  t22 = makeinterface float64(0e0) : interface{}
+  store t21, t22  @28:47
+  t23 = indexaddr t0, 11 : *interface{}
+  t24 = makeinterface float64(1.6777217e7) : interface{}
+  store t23, t24  @28:52
+  t25 = indexaddr t0, 12 : *interface{}
+  t26 = makeinterface float32(1.6777216e7) : interface{}
+  store t25, t26  @28:64
+  t27 = indexaddr t0, 13 : *interface{}
+  t28 = makeinterface complex128(3.333333333333333e-1, 1e0) : interface{}
+  store t27, t28  @29:3
+  t29 = indexaddr t0, 14 : *interface{}
+  t30 = makeinterface complex64(3.3333334e-1, 0e0) : interface{}
+  store t29, t30  @29:22
+  t31 = indexaddr t0, 15 : *interface{}
+  t32 = makeinterface uintptr(7) : interface{}
+  store t31, t32  @29:40
+  t33 = indexaddr t0, 16 : *interface{}
+  t34 = makeinterface 4611686018427387904 : interface{}
+  store t33, t34  @29:52
+  t35 = indexaddr t0, 17 : *interface{}
+  t36 = makeinterface unsafe.Pointer(0) : interface{}
+  store t35, t36  @30:3
+  t37 = indexaddr t0, 18 : *interface{}
+  t38 = makeinterface zero([0]int) : interface{}
+  store t37, t38  @30:24
+  t39 = indexaddr t0, 19 : *interface{}
+  t40 = makeinterface zero([2][]int) : interface{}
+  store t39, t40  @30:34
+  t41 = indexaddr t0, 20 : *interface{}
+  t42 = makeinterface zero(example.com/m.Tagged) : interface{}
+  store t41, t42  @30:46
+  t43 = indexaddr t0, 21 : *interface{}
+  t44 = makeinterface zero(*example.com/m.Tagged) : interface{}
+  store t43, t44  @30:56
+  t45 = slice t0 [_:_:_] : []interface{}  @26:14
+  return t45  @26:2
+}
+
+func @example.com/m.Instance() {  @values.go:38:6
+b0:
+  t0 = call @example.com/m.Sizes[struct{example.com/m.a int8; example.com/m.b int64}](zero(*struct{example.com/m.a int8; example.com/m.b int64}), zero(func() (*struct{example.com/m.a int8; example.com/m.b int64}))) : (uintptr, uintptr, uintptr)  @38:51
+  return
+}
+
+func @example.com/m.NilTag() (bool) {  @values.go:45:6
+b0:
+  t0 = eql unsafe.Pointer(0), unsafe.Pointer(0) : bool  @47:7
+  if t0, b1, b2
+b1:
+  return true  @48:3
+b2:
+  t1 = eql unsafe.Pointer(0), unsafe.Pointer(0) : bool  @50:20
+  return t1  @50:2
+}
+
+func @example.com/m.Sizes[struct{example.com/m.a int8; example.com/m.b int64}](t0 *struct{example.com/m.a int8; example.com/m.b int64} "p", t1 func() (*struct{example.com/m.a int8; example.com/m.b int64}) "f") (uintptr, uintptr, uintptr) shared {  @values.go:34:6
+b0:
+  return uintptr(16), uintptr(8), uintptr(16)  @35:2
+}
+
+func @example.com/m.Unsafe(t0 unsafe.Pointer "p", t1 []uint8 "s", t2 string "t") (unsafe.Pointer, []int, *uint8, string, *uint8) {  @values.go:40:6
+b0:
+  t3 = call builtin add(t0, 1) : unsafe.Pointer  @41:19
+  t4 = convert t0 : *int  @41:46
+  t5 = call builtin slicefrom(t4, 2) : []int  @41:39
+  t6 = call builtin slicedata(t1) : *uint8  @41:71
+  t7 = indexaddr t1, 0 : *uint8  @41:92
+  t8 = call builtin stringfrom(t7, 3) : string  @41:89
+  t9 = call builtin stringdata(t2) : *uint8  @41:118
+  return t3, t5, t6, t8, t9  @41:2
+}
+
+func @example.com/m.complexToFloat[float64]() (float64) shared {  @values.go:56:6
+b0:
+  return float64(1.5e0)  @56:36
+}
+
+func @example.com/m.init() {
+b0:
+  return
+}

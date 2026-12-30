@@ -22,8 +22,8 @@ zgo is two programs that are installed next to each other in `zig-out/bin`:
 
 ```mermaid
 flowchart TD
-    src["Go source and go.mod"] --> front["zgo-front (Go): load, type-check, build SSA"]
-    front -. "GSIR, one file per package (planned)" .-> reader["GSIR reader (planned)"]
+    src["Go source and go.mod"] --> front["zgo-front (Go): load, type-check, build SSA, encode"]
+    front -- "GSIR, one file per package" --> reader["GSIR reader (planned)"]
     subgraph backend["zgo backend (Zig)"]
         reader --> mir["Lower to MIR (planned)"]
         mir --> analysis["Whole-program and escape analysis (planned)"]
@@ -35,10 +35,9 @@ flowchart TD
     link --> exe["Native executable"]
 ```
 
-The boxes that are not marked "(planned)" exist: `zgo-front` up to SSA construction, and the LLVM binding.
-Nothing connects them yet. `zgo` does not start `zgo-front`, and `zgo-front` builds the SSA form
-in memory and then exits ([frontend/main.go](../frontend/main.go)); writing it as GSIR is task
-T07. The stages of the backend are specified in
+The boxes that are not marked "(planned)" exist: `zgo-front` and the LLVM binding. Nothing connects them yet:
+`zgo` does not start `zgo-front`, and nothing reads the [[gsir|GSIR]] files that `zgo-front encode`
+writes. The stages of the backend are specified in
 [PLAN.md, section 4.3](../PLAN.md#43-pass-pipeline-backend).
 
 ## Design decisions

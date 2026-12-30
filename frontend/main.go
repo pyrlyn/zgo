@@ -1,6 +1,4 @@
 // Command zgo-front loads and type-checks Go packages for the zgo backend.
-//
-// Writing them as GSIR is task T07. Until then it only reports errors.
 package main
 
 import (
@@ -8,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
+	"github.com/pyrlyn/zgo/frontend/emit"
 	"github.com/pyrlyn/zgo/frontend/load"
 )
 
@@ -20,6 +20,9 @@ Commands:
   load [-tags list] [-test] [-overlay file] [packages]
            load packages and everything they import, and report errors;
            GOOS and GOARCH select the target, as for the go command
+  encode [-tags list] [-overlay file] -o directory [packages]
+           load them like that, and write each as path.gsir to the directory;
+           an upper-case letter in a path becomes ! and the lower-case one
   version  print the version of Go that built zgo-front
 `
 
@@ -28,8 +31,8 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "load" {
-		return runLoad(args[1:], stderr)
+	if len(args) > 0 && (args[0] == "load" || args[0] == "encode") {
+		return runLoad(args[0], args[1:], stderr)
 	}
 	if len(args) != 1 || args[0] != "version" {
 		fmt.Fprint(stderr, usage)
@@ -39,32 +42,87 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func runLoad(args []string, stderr io.Writer) int {
+func runLoad(command string, args []string, stderr io.Writer) int {
 	var cfg load.Config
-	flags := flag.NewFlagSet("load", flag.ContinueOnError)
+	var out string
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprint(stderr, usage) }
 	flags.Func("tags", "", func(list string) error {
 		cfg.Tags = strings.FieldsFunc(list, func(r rune) bool { return r == ',' })
 		return nil
 	})
-	flags.BoolVar(&cfg.Tests, "test", false, "")
+	if command == "encode" {
+		flags.StringVar(&out, "o", "", "")
+	} else {
+		flags.BoolVar(&cfg.Tests, "test", false, "")
+	}
 	flags.StringVar(&cfg.Overlay, "overlay", "", "")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
+	if command == "encode" && out == "" {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
 
-	pkgs, diags, err := load.Load(cfg, flags.Args()...)
+	prog, diags, err := load.Load(cfg, flags.Args()...)
+	if err == nil && len(diags) == 0 {
+		if command == "encode" {
+			diags, err = encode(prog, out)
+		} else {
+			prog.SSA()
+		}
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "zgo-front: %v\n", err)
 		return 1
 	}
+	for _, d := range diags {
+		fmt.Fprintln(stderr, d)
+	}
 	if len(diags) > 0 {
-		for _, d := range diags {
-			fmt.Fprintln(stderr, d)
-		}
 		return 1
 	}
-	load.SSA(pkgs)
 	return 0
+}
+
+// encode writes the packages of a program to a directory, or nothing if
+// there are diagnostics.
+func encode(prog *load.Program, dir string) ([]load.Diagnostic, error) {
+	files := make(map[string][]byte)
+	var diags []load.Diagnostic
+	p := emit.NewProgram(prog)
+	for _, pkg := range p.Packages() {
+		file, found := p.Encode(pkg)
+		diags = append(diags, found...)
+		files[fileName(pkg.PkgPath)] = file.Encode()
+	}
+	if len(diags) > 0 {
+		return diags, nil
+	}
+	for name, data := range files {
+		name = filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(name), 0o777); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(name, data, 0o666); err != nil {
+			return nil, err
+		}
+	}
+	return nil, nil
+}
+
+// fileName returns the name for the GSIR of a package. Like the module cache,
+// it keeps paths apart on file systems that ignore the case.
+func fileName(path string) string {
+	var name strings.Builder
+	for _, r := range path {
+		if r >= 'A' && r <= 'Z' {
+			name.WriteByte('!')
+			r += 'a' - 'A'
+		}
+		name.WriteRune(r)
+	}
+	return filepath.FromSlash(name.String()) + ".gsir"
 }
