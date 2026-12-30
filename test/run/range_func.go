@@ -23,7 +23,10 @@ func pairs(m []string) func(func(int, string) bool) {
 	}
 }
 
-func three(yield func() bool) { _ = yield() && yield() && yield() }
+func three(yield func() bool) {
+	for i := 0; i < 3 && yield(); i++ {
+	}
+}
 
 type sequence[T any] func(yield func(T) bool)
 
