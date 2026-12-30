@@ -98,9 +98,13 @@ Package 0 is the one that the file describes. An entry has the import path, the 
 imports it directly, otherwise 0. `unsafe` has no code and is never an entry. The runtime reports `main` as the path of a package with that name.
 
 **Initialization.** The function `path.init` assigns the package's variables in Go's order and calls the declared
-functions `path.init#1`, `path.init#2` and so on. The driver orders the packages: sort all of them by import path, then
-repeatedly take the first one whose imports are all initialized. `go/ssa` alone calls imports in the order of the
-source, which has been wrong since Go 1.21.
+functions `path.init#1`, `path.init#2` and so on. It neither calls the imports nor checks whether it has run. The
+driver orders the packages: sort all of them by import path, then repeatedly take the first one whose imports are all
+initialized. The specification says that since Go 1.21, and `go/ssa` alone calls imports in the order of the source.
+
+The linker of stock Go leaves out the packages that have nothing to initialize, in themselves and in what they import,
+and zgo does too. A program can see that: `b`, which only imports `z`, comes before `c` if `z` has nothing to do, and
+after it otherwise.
 
 ## Types
 

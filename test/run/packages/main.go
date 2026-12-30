@@ -1,4 +1,4 @@
-// unsupported: zgo has no build command yet
+// unsupported: zgo has no interface values yet, which os needs
 
 // A program of two packages: the imported one is initialized first.
 package main

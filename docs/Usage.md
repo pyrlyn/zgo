@@ -8,8 +8,8 @@ tags:
 # Usage
 
 > [!warning]
-> zgo cannot compile Go programs yet. The commands below are all that exist. The planned command
-> line (`zgo build`, `zgo run`, `zgo test`, `zgo env`, more of `zgo dump`) is in
+> zgo compiles a small part of Go so far, and never frees memory. The commands below are all that exist. The planned
+> command line (`zgo run`, `zgo test`, `zgo env`, more of `zgo build` and `zgo dump`) is in
 > [PLAN.md, section 12.1](../PLAN.md#121-driver).
 
 There are no releases and no install step. Build from source as [[Build]] describes; the
@@ -21,6 +21,9 @@ programs are then in `zig-out/bin`.
 Usage: zgo <command>
 
 Commands:
+  build [-o file] [-O0|-O1|-O2|-O3] [package or files]
+           make an executable from a main package and what it imports;
+           the default is -O2 and the package in the current directory
   dump gsir [packages]
            print what the frontend makes of the packages, as text;
            GOOS and GOARCH select the target, as for the go command
@@ -33,17 +36,28 @@ Commands:
 `zgo version` prints four lines: `zgo`, `zig`, `llvm` and `go`, each followed by a version. The
 LLVM version is that of the library the process runs with.
 
+`zgo build` compiles a package `main` and everything it imports for the host. The executable goes to the current
+directory, with the name that stock Go gives it: the last part of the import path, or the name of the first file
+without `.go`. It needs `zig` on `PATH`, whose `zig cc` links the program. There is no cache yet, so each build compiles
+everything. What zgo does not support yet is an error with the position in the source:
+
+```
+example.com/hello/main.go:9:2: defer is not supported yet
+```
+
+That includes everything that needs `os` or `fmt`, so a program can only write to stderr, with `print` and `println`.
+[[Modules#Lowering and code generation]] lists what works.
+
 `zgo dump gsir` runs the `zgo-front` next to it on the packages, checks the [[gsir|GSIR]] files and
 prints their text form. Without packages it takes the one in the current directory, as the go
 command does. Build tags and an overlay come from `GOFLAGS`.
 
-`zgo dump mir` reads a file with the text form of [[mir|MIR]], checks it and prints it. The backend
-does not make MIR from packages yet.
+`zgo dump mir` reads a file with the text form of [[mir|MIR]], checks it and prints it.
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The command ran. |
-| 1 | `dump` failed: the source has errors, or `zgo-front` did not run or wrote a wrong file, or the text of MIR is wrong. |
+| 1 | `build` or `dump` failed: the source has errors or something that zgo does not support, or `zgo-front` did not run or wrote a wrong file, the text of MIR is wrong, or the program could not be linked. |
 | 2 | No command, an unknown command, or an unexpected argument. The message goes to stderr. |
 
 ## zgo-front

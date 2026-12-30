@@ -236,6 +236,16 @@ pub const Reflection = extern struct {
     };
 };
 
+/// A value that `print` writes.
+pub const PrintItem = extern struct {
+    what: What,
+    /// The bits of the scalars of the value. A string has its address and
+    /// length, and a slice its address, length and capacity.
+    words: [3]u64,
+
+    pub const What = enum(u64) { bool, int, uint, float32, float64, complex64, complex128, string, pointer, slice, interface };
+};
+
 /// What an index has to be in range of. The compiler gives it to the panic.
 pub const BoundsCheck = packed struct(u32) {
     of: enum(u8) {

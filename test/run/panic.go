@@ -1,5 +1,5 @@
 // exit: 2
-// unsupported: zgo has no build command yet
+// unsupported: zgo has no defer yet
 
 // An uncaught panic runs the deferred calls and exits with code 2. Its stderr
 // holds a stack trace with addresses, so it is not compared.

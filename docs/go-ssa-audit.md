@@ -84,7 +84,7 @@ never fuse a multiplication and an addition by itself, and only `math.FMA` does.
 | Initialization | the order of variables with dependencies between functions and files, several `init` |
 
 The order in which packages are initialized does not come from `go/ssa`: zgo builds with `BareInits`, and the driver
-orders the packages ([PLAN.md](../PLAN.md) section 3.1).
+orders the packages ([[gsir#Packages]]).
 
 `unsafe.Sizeof`, `unsafe.Alignof` and `unsafe.Offsetof` of types that depend on type parameters are calls in an instance.
 `go/ssa` documents that, and the encoder makes constants of them.

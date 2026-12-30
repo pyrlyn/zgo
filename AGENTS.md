@@ -4,19 +4,19 @@ If an AGENTS.md or CLAUDE.md exists higher in the tree, follow it too; on confli
 
 ## What this repo is
 
-zgo is an ahead-of-time Go compiler whose backend is written in Zig. It is planned to compile Go
-through LLVM to native code and to manage memory with automatic reference counting instead of a
-tracing garbage collector. The build, the `zgo` command line (`dump`, `help`, `version`), the
-LLVM C API binding, `zgo-front`, the GSIR reader, type layouts and descriptors, MIR with its verifier, code generation for numbers, calls, memory, strings, slices and checks, the run-pass test harness and the ARC cost benchmark
-exist; zgo cannot compile Go programs yet. `PLAN.md` holds the design and every task.
+zgo is an ahead-of-time Go compiler whose backend is written in Zig. It compiles a part of Go
+through LLVM to native code, and is planned to manage memory with automatic reference counting instead of a
+tracing garbage collector. The build, the `zgo` command line (`build`, `dump`, `help`, `version`), the
+LLVM C API binding, `zgo-front`, the GSIR reader, type layouts and descriptors, MIR with its verifier, code generation for numbers, calls, memory, package-level variables, strings, slices and checks, linking, the run-pass test harness and the ARC cost benchmark
+exist; interfaces, closures, `defer` and most of the standard library do not work yet. `PLAN.md` holds the design and every task.
 
 | Path | Role |
 | --- | --- |
 | `src/` | The `zgo` driver and backend (Zig) |
 | `frontend/` | `zgo-front`, the Go module that loads and type-checks packages and writes them as GSIR |
-| `runtime/` | The Zig runtime: so far what it shares with the compiler, new objects, slices, strings, comparisons of values, complex division and the messages of panics |
+| `runtime/` | The Zig runtime: so far what it shares with the compiler, the entry point, `print`, new objects, slices, strings, comparisons of values, complex division and the messages of panics |
 | `overlay/` | Placeholder for the standard library overlays |
-| `test/` | Run-pass harness, its programs, and the ARC cost benchmark |
+| `test/` | Run-pass harness, its programs, programs for parts of zgo, and the ARC cost benchmark |
 | `docs/` | Documentation vault |
 
 ## Documentation

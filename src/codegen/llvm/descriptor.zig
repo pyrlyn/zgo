@@ -18,6 +18,8 @@ const TypeIndex = gsir.TypeIndex;
 pub const Options = struct {
     /// Whether to write `abi.Type.reflection`.
     reflection: bool,
+    /// Whether to write `abi.Method.function` of the methods of types.
+    methods: bool,
 };
 
 pub const Descriptors = struct {
@@ -332,11 +334,11 @@ pub const Descriptors = struct {
             try image.set(abi.Method, at + i * @sizeOf(abi.Method), .{
                 .name = try d.nameOf(image, method.package, method.name),
                 .type = Address{ .type = d.method_types.get(function.type).? },
-                .function = Address{
+                .function = if (d.options.methods) Address{
                     .function = try std.fmt.allocPrintSentinel(d.arena, "{s}{s}", .{
                         function_symbol, if (takes_word) "" else "$word",
                     }, 0),
-                },
+                } else null,
             });
         }
         return .init(at, methods.len);
