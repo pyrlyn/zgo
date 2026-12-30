@@ -324,3 +324,8 @@ func ToFloat[T Number](single uint64, x T) float64 {
 func Here(i uint64) uint64 {
 	return Arithmetic(i, Edge[int8](i), Edge[int8](i+1)) + Shift[int8, uint8](0, Edge[int8](i), i)
 }
+
+// Same makes an instance that the package cases makes too. The linker has to
+// keep one of them. Zig's linker for Mach-O accepts two hidden functions with
+// one name in any case, but the one for ELF does not.
+func Same(i uint64) int64 { return Edge[int64](i) }
