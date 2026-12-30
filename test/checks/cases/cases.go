@@ -130,6 +130,8 @@ func Index(in *Input, n, i int64) int64 {
 	case 19:
 		// Go 1.27.1 says 0 for constants above 31 on arm64.
 		return in.Ints[31]
+	case 20:
+		return int64(in.Nothing[0])
 	}
 	in.Ints[0], in.Ints[i] = in.Ints[i], in.Ints[0]
 	return sum(in.Ints)

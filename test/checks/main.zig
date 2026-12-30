@@ -105,7 +105,7 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
-    for (0..21) |n| for ([_]i64{ std.math.minInt(i64), -1, 0, 1, 2, 3, 4, 5, 9, 200, 1 << 61, std.math.maxInt(i64) }) |i| {
+    for (0..22) |n| for ([_]i64{ std.math.minInt(i64), -1, 0, 1, 2, 3, 4, 5, 9, 200, 1 << 61, std.math.maxInt(i64) }) |i| {
         try attempt("Index", zgo_test_Index, &input, n, .{i});
     };
     const bounds = [_]i64{ -2, 0, 2, 4, 5, 6 };

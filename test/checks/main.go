@@ -60,7 +60,7 @@ func main() {
 		fmt.Fprintf(out, "%d\nexit 0\n", f(input(), n))
 	}
 	// The numbers here are those in main.zig.
-	for n := range int64(21) {
+	for n := range int64(22) {
 		for _, i := range []int64{-1 << 63, -1, 0, 1, 2, 3, 4, 5, 9, 200, 1 << 61, 1<<63 - 1} {
 			try("Index", func(in *cases.Input, n int64) int64 { return cases.Index(in, n, i) }, n, i)
 		}
