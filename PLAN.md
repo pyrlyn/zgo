@@ -227,9 +227,10 @@ code elimination all need a closed world. For build speed:
   its own escape analysis.
 - A reader accepts exactly one version. The cache key contains the zgo
   version, so there is nothing to convert.
-- `go/ssa` v0.54.0 loses the deferred calls of a range-over-func body: it
-  removes `RunDefers` from the function around the loop. The encoder puts
-  the instruction back ([#9](https://github.com/pyrlyn/zgo/issues/9)).
+- `go/ssa` v0.54.0 differs from the specification in seven places, for
+  example it loses the deferred calls of a range-over-func body. The
+  frontend corrects six and rejects the seventh, a rare expression, with
+  an error ([`docs/go-ssa-audit.md`](docs/go-ssa-audit.md)).
 - The schema lives in [`docs/gsir.md`](docs/gsir.md) and is checked by
   round-trip tests.
 
@@ -786,6 +787,8 @@ behavior; nothing changes silently.
 | Plan 9 assembly (`.s`) | Supported | Unsupported; build with `purego`/`noasm` fallbacks (§11.3). |
 | `plugin` | Supported (some OSes) | Unsupported. |
 | `go:linkname` to runtime internals | Tolerated for listed symbols | Only the symbols zgo's overlays define. |
+| Order of variable reads and calls in one expression (unspecified in Go) | Mostly reads variables after the calls | Left to right ([audit](docs/go-ssa-audit.md)). |
+| `T.Method[A]` as a value in a generic function, where the method is generic and depends on its type parameters | Supported | Compile error; call the method in a function. |
 | `reflect.MakeFunc`, `FuncOf`, `StructOf` | Supported | Unsupported in 1.0 (§9.10). |
 | Stack traces / `runtime.Callers` | Exact | Exact in debug builds; inlined frames recovered from DWARF in release. |
 | Performance profile | GC CPU + pauses | RC CPU on pointer-heavy mutation; no collection pauses unless `-cycles=collect`; lower RSS is a goal. |
@@ -1050,7 +1053,7 @@ number.
 | **Cycles in stdlib and dependencies** are common, and they leak by default | Memory growth in long-running programs; collector cost in `collect` mode | Scoped tracking via type graph; `detect` mode with allocation sites; upstream-compatible fixes only where cheap. |
 | **Race-induced use-after-free** in racy programs | Memory corruption, hard bugs | Epoch quarantine (§6.7) for all shared frees; `-rcdebug` race reports; never ship a mode without quarantine for shared objects. |
 | **Fixed stacks** break deeply recursive programs or bloat memory with many goroutines | Crashes or high commit | Configurable reservations, clear overflow message; investigate segmented stacks only if data demands it. |
-| **Frontend dependency on `go/types` and `x/tools/go/ssa`** (Go toolchain needed to build zgo-front; SSA package API changes). The `go/ssa` documentation says it is not intended for machine code generation | Build complexity; upgrade friction | Pin versions; GSIR isolates the backend; T09 audits `go/ssa` against the Go specification before code generation starts; a Zig frontend remains possible later. |
+| **Frontend dependency on `go/types` and `x/tools/go/ssa`** (Go toolchain needed to build zgo-front; SSA package API changes). The `go/ssa` documentation says it is not intended for machine code generation | Build complexity; upgrade friction | Pin versions; GSIR isolates the backend; `go/ssa` is audited against the Go specification ([T09](docs/go-ssa-audit.md)), again with every update; a Zig frontend remains possible later. |
 | **Standard library assumes the `gc` runtime** (linkname, assembly, GC hooks) | Large overlay surface | TinyGo's experience as a map; overlays kept minimal and tested against each Go release; pin one Go version at a time. |
 | **Zig is pre-1.0** (language and std changes) | Churn on upgrades | Pin Zig; upgrade in dedicated PRs; keep Zig-version-sensitive code (build system, std I/O) behind thin modules. |
 | **LLVM C API gaps and version churn** | Missing features (e.g. some debug-info or EH APIs) | Pin one LLVM major; small C++ shim compiled with `zig c++` for missing APIs. |
@@ -1106,7 +1109,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 - [x] [T06](#t06-specify-gsir-version-1) Specify GSIR version 1 ([#6](https://github.com/pyrlyn/zgo/issues/6)). Depends on: T05
 - [x] [T07](#t07-encode-gossa-into-gsir) Encode go/ssa into GSIR ([#7](https://github.com/pyrlyn/zgo/issues/7)). Depends on: T06
 - [x] [T08](#t08-decode-verify-and-print-gsir-in-zig) Decode, verify and print GSIR in Zig ([#8](https://github.com/pyrlyn/zgo/issues/8)). Depends on: T06
-- [ ] [T09](#t09-audit-gossa-against-the-go-specification) Audit go/ssa against the Go specification ([#9](https://github.com/pyrlyn/zgo/issues/9)). Depends on: T07
+- [x] [T09](#t09-audit-gossa-against-the-go-specification) Audit go/ssa against the Go specification ([#9](https://github.com/pyrlyn/zgo/issues/9)). Depends on: T07
 - [ ] [T10](#t10-type-layouts-pointer-maps-and-type-descriptors) Type layouts, pointer maps and type descriptors ([#10](https://github.com/pyrlyn/zgo/issues/10)). Depends on: T08
 - [ ] [T58](#t58-mir-data-structures-verifier-and-printer) MIR: data structures, verifier and printer ([#58](https://github.com/pyrlyn/zgo/issues/58)). Depends on: T08
 

@@ -53,7 +53,8 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
     - `Config`: directory, environment, build tags, test variants and an overlay file.
     - `Load(cfg, patterns...)`: returns a `Program` with the packages, the syntax and types of
       everything they import, and a sorted list of `Diagnostic` values. The program is complete
-      only if there are no diagnostics.
+      only if there are no diagnostics. `gossa.go` then changes the syntax trees where `go/ssa`
+      would build something else than the language says ([[go-ssa-audit]]).
     - `Program.SSA()`: builds the SSA form of the packages and of everything they import.
     - `ReadDirectives(pkg)`: what `//go:linkname`, `//go:noescape`, `//go:uintptrescapes` and
       `//go:embed` say about the functions and variables of a package.

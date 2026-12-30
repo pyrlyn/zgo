@@ -141,6 +141,7 @@ const Printer = struct {
         if (f.kind != .defined) try w.print(" {t}", .{f.kind});
         if (f.flags.no_escape) try w.writeAll(" noescape");
         if (f.flags.uintptr_escapes) try w.writeAll(" uintptrescapes");
+        if (f.flags.wrapper) try w.writeAll(" wrapper");
         if (f.link_name != .empty) try w.print(" linkname {f}", .{p.quote(f.link_name)});
         if (f.flags.loop_body) {
             try w.print(" loopbody of @{s}", .{file.string(file.functions[f.parent.index().?].symbol)});

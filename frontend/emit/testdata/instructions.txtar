@@ -86,6 +86,24 @@ func Calls(r Reader, f func()) {
 func Convert(b []byte, s string, f float64) (string, []byte, []rune, int, string) {
 	return string(b), []byte(s), []rune(s), int(f), string(rune(1))
 }
+
+// RangeArray does not evaluate the operands of the first two loops, because
+// only their length is in use and is a constant.
+func RangeArray(p *[3]int, f func() *[3]int) (n int) {
+	for i := range *p {
+		n += i
+	}
+	for range *p {
+		n++
+	}
+	for i := range *f() {
+		n += i
+	}
+	for i, v := range p {
+		n += i * v
+	}
+	return n
+}
 -- want.txt --
 gsir 1 linux/amd64
 package example.com/m instructions
@@ -299,6 +317,60 @@ b6:
 b7:
   t28 = neq t0, t1 : bool  @11:32
   if t28, b2, b6
+}
+
+func @example.com/m.RangeArray(t0 *[3]int "p", t1 func() (*[3]int) "f") (int) {  @instructions.go:86:6
+b0:
+  t2 = lss 0, 3 : bool
+  if t2, b1, b2
+b1:
+  t3 = phi [b0: 0, b1: t5] "n" : int  @86:47
+  t4 = phi [b0: 0, b1: t6] "rangeint.iter" : int
+  t5 = add t3, t4 : int  @88:3
+  t6 = add t4, 1 : int
+  t7 = lss t6, 3 : bool
+  if t7, b1, b2
+b2:
+  t8 = phi [b0: 0, b1: t5] "n" : int  @86:47
+  t9 = lss 0, 3 : bool
+  if t9, b3, b4
+b3:
+  t10 = phi [b2: t8, b3: t12] "n" : int  @86:47
+  t11 = phi [b2: 0, b3: t13] "rangeint.iter" : int
+  t12 = add t10, 1 : int  @91:3
+  t13 = add t11, 1 : int
+  t14 = lss t13, 3 : bool
+  if t14, b3, b4
+b4:
+  t15 = phi [b2: t8, b3: t12] "n" : int  @86:47
+  t16 = call t1() : *[3]int  @93:19
+  t17 = load t16 : [3]int  @93:17
+  jump b5
+b5:
+  t18 = phi [b4: t15, b6: t22] "n" : int  @86:47
+  t19 = phi [b4: -1, b6: t20] "rangeindex" : int
+  t20 = add t19, 1 : int
+  t21 = lss t20, 3 : bool
+  if t21, b6, b7
+b6:
+  t22 = add t18, t20 : int  @94:3
+  jump b5
+b7:
+  jump b8
+b8:
+  t23 = phi [b7: t18, b9: t30] "n" : int  @86:47
+  t24 = phi [b7: -1, b9: t25] "rangeindex" : int
+  t25 = add t24, 1 : int
+  t26 = lss t25, 3 : bool
+  if t26, b9, b10
+b9:
+  t27 = indexaddr t0, t25 : *int  @96:20
+  t28 = load t27 : int
+  t29 = mul t25, t28 : int  @97:10
+  t30 = add t23, t29 : int  @97:3
+  jump b8
+b10:
+  return t23  @99:2
 }
 
 func @example.com/m.init() {

@@ -680,3 +680,65 @@ func init() { println("raw cgo") }
 	}
 	checkDiags(t, diags, "raw.go:3:8: cgo is not supported yet; set CGO_ENABLED=0 to build without this file")
 }
+
+// TestGenericMethodExpr checks that the method expressions that go/ssa panics
+// on are errors, and that it builds the others.
+func TestGenericMethodExpr(t *testing.T) {
+	t.Parallel()
+	dir := writeFiles(t, `-- go.mod --
+module m
+
+go 1.27
+-- m.go --
+package m
+
+type plain struct{}
+
+func (plain) M[T any]() {}
+
+type box[A any] struct{}
+
+func (*box[A]) M[T any]() {}
+
+func F[A any]() {
+	_ = plain.M[A]
+	_ = (*box[A]).M[int]
+	type local struct{ plain }
+	_ = local.M[A]
+}
+
+func G() {
+	_ = (*box[int]).M[int]
+	F[int]()
+}
+`)
+	prog, diags, err := Load(Config{Dir: dir, Env: testEnv()}, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, d := range diags {
+		got = append(got, d.Pos.String())
+		if !strings.Contains(d.Msg, "is not supported yet") {
+			t.Errorf("the message is %q", d.Msg)
+		}
+	}
+	if want := []string{"m.go:13:16", "m.go:15:12"}; !slices.Equal(got, want) {
+		t.Errorf("the errors are at %v, want %v", got, want)
+	}
+
+	source := filepath.Join(dir, "m.go")
+	text, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(text), "\n")
+	lines[12], lines[14] = "", "_ = local{}"
+	if err := os.WriteFile(source, []byte(strings.Join(lines, "\n")), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if prog, diags, err = Load(Config{Dir: dir, Env: testEnv()}, "."); err != nil || len(diags) > 0 {
+		t.Fatal(diags, err)
+	}
+	prog.SSA()
+}

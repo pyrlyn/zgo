@@ -311,6 +311,9 @@ func (p *printer) function(fn *Function) {
 	if fn.Flags&flagUintptrEscapes != 0 {
 		p.WriteString(" uintptrescapes")
 	}
+	if fn.Flags&flagWrapper != 0 {
+		p.WriteString(" wrapper")
+	}
 	if fn.LinkName != "" {
 		p.WriteString(" linkname " + quote(fn.LinkName))
 	}

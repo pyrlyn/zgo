@@ -9,6 +9,7 @@ import (
 	"go/types"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -469,6 +470,10 @@ func (e *encoder) function(fn *ssa.Function) int {
 		}
 	}
 
+	if wrapper.MatchString(fn.Synthetic) {
+		entry.Flags |= flagWrapper
+	}
+
 	outer := fn
 	for outer.Parent() != nil {
 		outer = outer.Parent()
@@ -515,6 +520,9 @@ func (e *encoder) function(fn *ssa.Function) int {
 	}
 	return i
 }
+
+// wrapper matches how go/ssa describes functions that only call a method.
+var wrapper = regexp.MustCompile("^(wrapper|thunk|bound method wrapper) for ")
 
 // symbol returns the name of a function, which is unique in the program.
 func (e *encoder) symbol(fn *ssa.Function) string {

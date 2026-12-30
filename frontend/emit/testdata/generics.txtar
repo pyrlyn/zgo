@@ -130,7 +130,7 @@ b0:
   return
 }
 
-func @(*example.com/m/other.Box[example.com/m.Plain]).Get(t0 *example.com/m/other.Box[example.com/m.Plain] "b") (example.com/m.Plain) shared {  @other.go:5:17
+func @(*example.com/m/other.Box[example.com/m.Plain]).Get(t0 *example.com/m/other.Box[example.com/m.Plain] "b") (example.com/m.Plain) shared wrapper {  @other.go:5:17
 b0:
   t1 = call builtin wrapnilchk(t0, "example.com/m/other.Box[example.com/m.Plain]", "Get") : *example.com/m/other.Box[example.com/m.Plain]
   t2 = load t1 : example.com/m/other.Box[example.com/m.Plain]
@@ -144,7 +144,7 @@ b0:
   return t3  @23:48
 }
 
-func @(example.com/m.Plain).Same[int]$thunk(t0 example.com/m.Plain "", t1 int "a", t2 int "b") (bool) shared {  @generics.go:23:14
+func @(example.com/m.Plain).Same[int]$thunk(t0 example.com/m.Plain "", t1 int "a", t2 int "b") (bool) shared wrapper {  @generics.go:23:14
 b0:
   t3 = call @(example.com/m.Plain).Same[int](t0, t1, t2) : bool
   return t3
@@ -156,7 +156,7 @@ b0:
   return t3  @23:48
 }
 
-func @(example.com/m.Plain).Same[string]$bound(t0 string "a", t1 string "b") (bool) free [t2 example.com/m.Plain "recv"] shared {  @generics.go:23:14
+func @(example.com/m.Plain).Same[string]$bound(t0 string "a", t1 string "b") (bool) free [t2 example.com/m.Plain "recv"] shared wrapper {  @generics.go:23:14
 b0:
   t3 = call @(example.com/m.Plain).Same[string](t2, t0, t1) : bool
   return t3

@@ -378,6 +378,7 @@ const Verifier = struct {
                 .shared => {},
             }
             if (f.flags.no_escape and f.kind.hasBody()) return v.fail("noescape on a function with a body", .{});
+            if (f.flags.wrapper and f.kind != .shared) return v.fail("a wrapper has to be shared", .{});
             for (f.free) |free| try v.value(free.type);
             if (f.flags.loop_body and f.parent == .none) return v.fail("a loop body needs a parent", .{});
         }
