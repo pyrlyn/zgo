@@ -442,7 +442,9 @@ The section says which function to call for each method of a type that can be in
 type index; per entry the type, a count, and per method its name, package (index + 1, or 0 if exported) and function. The
 methods are sorted like those of an interface, and promoted ones are included.
 
-- A file has the sets of the named types that its package declares, and of pointers to them.
+- A file has the sets of the named types that its package declares, and of pointers to them. It has these types even if
+  nothing else in the file uses them, because other packages refer to the [[arc#Symbols|descriptors]] that this one makes.
+  Generic types and those of functions are not among them.
 - It also has those of instances, unnamed types and types of functions that can get into an interface: the type of an
   operand of `makeinterface` in the file, and every type that reflection reaches from there, such as those of elements,
   fields and parameters, and pointers to named types. Several files can have the same set, and they are equal.

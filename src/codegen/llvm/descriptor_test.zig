@@ -117,8 +117,8 @@ const Generator = struct {
     };
 
     const names: []const []const u8 = &.{
-        "bool",      "int",    "int8",           "int16",   "int32",   "int64",     "uint",       "uint8", "uint16", "uint32", "uint64", "uintptr",
-        "float32",   "string", "float64",        "complex64", "complex128", "unsafe.Pointer", "error", "any", "other.Int",
+        "bool",    "int",    "int8",    "int16",     "int32",      "int64",          "uint",  "uint8", "uint16",    "uint32", "uint64", "uintptr",
+        "float32", "string", "float64", "complex64", "complex128", "unsafe.Pointer", "error", "any",   "other.Int",
     };
 
     /// `depth` limits the text. The size is an estimate, never too small.
