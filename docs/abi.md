@@ -89,6 +89,7 @@ rejects a signature with an integer below 32 bits, with an aggregate, or with mo
 | `zgo_panic_shift()` | ends the program: negative shift count |
 | `zgo_panic_nil()` | ends the program: a nil pointer |
 | `zgo_panic_text(ref text, i64 length)` | ends the program with the text: a method with a value receiver is called through a nil pointer, and only the wrapper that go/ssa makes knows its name |
+| `zgo_panic_range(i64 state)` | ends the program: an iterator broke the rules of a range-over-func loop, [[gsir#Terminators|`panicrange`]] |
 | `zgo_panic_bounds(i64 index, i64 limit, i32 check)` | ends the program: an index or the bound of a slice is out of range. `check` is a `BoundsCheck` in [runtime/abi.zig](../runtime/abi.zig), which says what `index` and `limit` are |
 | `zgo_panic_assertion(ptr interface, ptr dynamic, ptr asserted)` | ends the program: a type assertion failed. The arguments are descriptors, and `dynamic` is null for a nil interface |
 

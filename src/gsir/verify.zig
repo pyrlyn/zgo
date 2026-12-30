@@ -1007,6 +1007,7 @@ const Body = struct {
                 for (results, b.file.typ(b.f.type).func.results) |o, t| try use.is(o, t);
             },
             .panic => |x| try b.anyInterface(use, x),
+            .panicrange => |x| try use.is(x, .int),
         }
     }
 

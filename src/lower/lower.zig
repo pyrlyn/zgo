@@ -93,7 +93,7 @@ fn isSupported(code: Code) bool {
         .eql, .neq, .lss, .leq, .gtr, .geq, .not, .neg, .com, .changetype, .convert => true,
         .local, .load, .store, .slicetoarray, .slice, .fieldaddr, .field, .indexaddr, .index => true,
         .new, .makeclosure, .makeslice, .range, .next, .typeassert, .typeassertok => true,
-        .extract, .call, .jump, .@"if", .@"return" => true,
+        .extract, .call, .jump, .@"if", .@"return", .panicrange => true,
         .changeinterface, .makeinterface => false,
         .makemap, .makechan => false,
         .lookup, .lookupok, .mapupdate => false,
@@ -109,6 +109,7 @@ const Runtime = enum {
     zgo_panic_shift,
     zgo_panic_nil,
     zgo_panic_text,
+    zgo_panic_range,
     zgo_panic_bounds,
     zgo_panic_assertion,
     zgo_make_slice,
@@ -141,6 +142,7 @@ const Runtime = enum {
             .zgo_panic_divide, .zgo_panic_shift, .zgo_panic_nil => panic(&.{}),
             .zgo_panic_bounds => panic(&.{ .{ .type = .i64 }, .{ .type = .i64 }, .{ .type = .i32 } }),
             .zgo_panic_text => panic(&.{ address, size }),
+            .zgo_panic_range => panic(&.{.{ .type = .i64 }}),
             .zgo_panic_assertion => panic(&.{ descriptor, descriptor, descriptor }),
             .zgo_make_slice => known(&.{ descriptor, size, size }, &.{object}),
             .zgo_grow => known(&.{ descriptor, address, size, size, size }, &.{ object, size }),
@@ -598,6 +600,10 @@ const Body = struct {
                 .@"else" = try body.edge(branch.@"else"),
             } }),
             .@"return" => |operands| try body.end(.{ .ret = .{ .values = try body.valuesOf(operands) } }),
+            .panicrange => |state| {
+                _ = try body.callRuntime(.zgo_panic_range, &.{try body.value(state)});
+                try body.end(.@"unreachable");
+            },
             else => unreachable,
         }
         return &.{};

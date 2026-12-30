@@ -23,7 +23,7 @@ It is licensed under the Apache License 2.0.
 > closures that print with `println`. Interfaces, maps, `defer` and goroutines are missing, and with them
 > `fmt`, `os` and most of the standard library. Memory is never freed.
 
-Fifteen tasks of the plan are done (T01 to T14 and T58 in
+Sixteen tasks of the plan are done (T01 to T15 and T58 in
 [PLAN.md, section 17](../PLAN.md#17-task-index)). They produced:
 
 | Part | Where | What it does today |

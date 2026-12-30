@@ -1182,6 +1182,8 @@ test "the rules of calls" {
     try expectBlocks(&.{&.{.{ .op = .{ .panic = v(T.any) } }}}, 0, "", "");
     try expectBlocks(&.{&.{.{ .op = .{ .panic = v(T.iface) } }}}, 0, place, "a panic needs an interface without methods");
     try expectBlocks(&.{&.{.{ .op = .{ .panic = v(.int) } }}}, 0, place, "a panic needs an interface without methods");
+    try expectBlocks(&.{&.{.{ .op = .{ .panicrange = v(.int) } }}}, 0, "", "");
+    try expectBlocks(&.{&.{.{ .op = .{ .panicrange = v(.string) } }}}, 0, place, "an operand has type 17 instead of 2");
     const wrong: Instruction = .{ .op = .{ .@"if" = .{ .cond = v(.int), .then = @fromBackingInt(1), .@"else" = @fromBackingInt(2) } } };
     try expectBlocks(&.{ &.{wrong}, &.{ret}, &.{ret} }, 0, place, "type 2 is not a boolean");
     {

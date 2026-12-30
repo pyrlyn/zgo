@@ -333,6 +333,92 @@ type pairOf[T any] struct{ a, b T }
 
 func (p pairOf[T]) First(n int64) T { return p.a }
 
+func seq(yield func(int64) bool) {
+	for i := int64(0); i < 5 && yield(i); i++ {
+	}
+}
+
+// Range has loops over iterators that call the body once more than they may.
+func Range(in *Input, n, i int64) (r int64) {
+	var body func(int64) bool
+	keep := func(yield func(int64) bool) {
+		body = yield
+		seq(yield)
+	}
+	defiant := func(yield func(int64) bool) {
+		seq(yield)
+		if i != 0 {
+			yield(100)
+		}
+	}
+	switch n {
+	case 0:
+		for x := range defiant {
+			r += x
+			if x == 2 {
+				break
+			}
+		}
+	case 1:
+		for x := range defiant {
+			r += x
+		}
+	case 2:
+		for x := range keep {
+			r += x
+		}
+		if i != 0 {
+			body(1)
+		}
+	case 3:
+		for x := range keep {
+			if r += x; x == 3 {
+				break
+			}
+		}
+		if i != 0 {
+			body(1)
+		}
+	case 4:
+		for x := range keep {
+			r += x
+			if i != 0 {
+				body(x)
+			}
+		}
+	case 5:
+	outer:
+		for x := range defiant {
+			for y := range defiant {
+				if r += x * y; x == 3 {
+					break outer
+				}
+			}
+		}
+	case 6:
+		for x := range defiant {
+			for y := range seq {
+				if r += x * y; x == 3 {
+					return r
+				}
+			}
+		}
+	case 7:
+		var none func(func(int64) bool)
+		if i == 0 {
+			none = seq
+		}
+		for x := range none {
+			r += x
+		}
+	case 8:
+		for x := range defiant {
+			r += in.Ints[x&3+i]
+		}
+	}
+	return r
+}
+
 // Call calls function values. Three pointers in it are nil if i is not 0.
 func Call(in *Input, n, i int64) int64 {
 	point := &Point{X: 1, Y: 2}

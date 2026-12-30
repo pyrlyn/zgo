@@ -49,6 +49,7 @@ func (e *encoder) body(fn *ssa.Function) {
 		number(v)
 	}
 	b.findSizes()
+	b.findRangePanics()
 	stack, runs := false, false
 	for _, block := range fn.Blocks {
 		for _, in := range block.Instrs {
@@ -83,6 +84,12 @@ func (e *encoder) body(fn *ssa.Function) {
 			}
 			if b.dropped[in] {
 				continue
+			}
+			if jump := b.loopStates[block]; jump != nil && j == 0 {
+				blocks[i] = append(blocks[i], Instruction{
+					Op:   opStore,
+					Args: []Operand{b.operand(jump, token.NoPos), operand(operandConstant, b.constantOf(typeInt, constant.MakeInt64(loopExited), token.NoPos))},
+				})
 			}
 			blocks[i] = append(blocks[i], b.instruction(in))
 			if t := loopParam(in); t != nil {
@@ -154,6 +161,52 @@ type body struct {
 	fn      *ssa.Function
 	values  map[ssa.Value]Operand
 	dropped map[ssa.Instruction]bool
+	// By the panic, what panicrange says.
+	rangePanics map[*ssa.Panic]ssa.Value
+	// By the block after a range-over-func loop that runs if the body did not
+	// panic, the variable with the state of the loop.
+	loopStates map[*ssa.BasicBlock]ssa.Value
+}
+
+// loopExited is the state of a range-over-func loop after the call of the
+// iterator, for go/ssa too, but only if the loop has no early exit.
+const loopExited = -2
+
+// findRangePanics finds the two panics that go/ssa adds to a range-over-func
+// loop. They have its own strings, and gc has other texts and runtime errors.
+func (b *body) findRangePanics() {
+	b.rangePanics = make(map[*ssa.Panic]ssa.Value)
+	b.loopStates = make(map[*ssa.BasicBlock]ssa.Value)
+	for _, block := range b.fn.Blocks {
+		p, ok := block.Instrs[len(block.Instrs)-1].(*ssa.Panic)
+		if !ok || p.Pos().IsValid() {
+			continue
+		}
+		x, ok := p.X.(*ssa.MakeInterface)
+		if !ok {
+			continue
+		}
+		text, ok := x.X.(*ssa.Const)
+		if !ok || text.Value == nil || text.Value.Kind() != constant.String {
+			continue
+		}
+		// Others are those of a select without a case to continue with.
+		reason := constant.StringVal(text.Value)
+		isEarly := reason == "yield function called after range loop exit"
+		if !isEarly && reason != "iterator call did not preserve panic" {
+			continue
+		}
+		b.dropped[x] = true
+		// The block before compares the state.
+		before := block.Preds[0]
+		state := before.Instrs[len(before.Instrs)-1].(*ssa.If).Cond.(*ssa.BinOp).X
+		if isEarly {
+			b.rangePanics[p] = state
+		} else {
+			b.rangePanics[p] = ssa.NewConst(constant.MakeInt64(0), types.Typ[types.Int])
+			b.loopStates[before.Succs[1]] = state.(*ssa.UnOp).X
+		}
+	}
 }
 
 // findSizes replaces unsafe.Sizeof, unsafe.Alignof and unsafe.Offsetof, which
@@ -394,7 +447,11 @@ func (b *body) instruction(in ssa.Instruction) Instruction {
 	case *ssa.Return:
 		args(opReturn, in.Results...)
 	case *ssa.Panic:
-		args(opPanic, in.X)
+		if state := b.rangePanics[in]; state != nil {
+			args(opPanicRange, state)
+		} else {
+			args(opPanic, in.X)
+		}
 	default:
 		b.errorf(pos, "GSIR has no instruction for %T: %v", in, in)
 	}

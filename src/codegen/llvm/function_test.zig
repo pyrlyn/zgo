@@ -41,7 +41,7 @@ fn addWrappers(m: *mir.Module, package: []const u8) !void {
     for (0..m.functions.items.len) |i| {
         const f = m.functions.items[i];
         const name = std.mem.cutPrefix(u8, f.name, try std.fmt.allocPrint(m.arena, "{s}.", .{package})) orelse continue;
-        if (!std.ascii.isUpper(name[0]) or std.mem.findScalar(u8, name, '[') != null) continue;
+        if (!std.ascii.isUpper(name[0]) or std.mem.findAny(u8, name, "[$") != null) continue;
         var signature = f.signature;
         signature.c_abi = true;
         var b: mir.Builder = .{ .module = m, .function = try m.addFunction(try std.fmt.allocPrint(m.arena, "zgo_test_{s}", .{name}), signature) };
@@ -200,7 +200,7 @@ test "compiled programs do the same as those of stock Go" {
 
         const checks_exe = try checks.build(level, null);
         try expectSameLines(results, try programs.run(arena, checks.dir, &.{checks_exe}, null));
-        for ([_][]const u8{ "Index", "Slice", "Pointer", "Assert", "Call" }) |name| try checks.expectSamePanic(checks_exe, name);
+        for ([_][]const u8{ "Index", "Slice", "Pointer", "Assert", "Call", "Range" }) |name| try checks.expectSamePanic(checks_exe, name);
 
         const data_exe = try data.build(level, null);
         try expectSameLines(texts, try programs.run(arena, data.dir, &.{data_exe}, null));

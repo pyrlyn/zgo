@@ -44,8 +44,12 @@ each real deviation also has a program in [test/run](../test/run) for the compil
 | 5 | gives the type `untyped nil` to both sides of a comparison of two nils, which `switch []int(nil) { case nil: }` makes | the type of the operand | the encoder uses a type that can be nil | `constant_types.go` |
 | 6 | keeps a complex constant that is converted to a type parameter with a float type | a float constant | the encoder converts it | `constant_types.go` |
 | 7 | panics on the expression `T.Method[A]` of a generic method, in a generic function whose type parameters it uses | a function value | an error with a position; a function that calls the method does the same | `TestGenericMethodExpr` |
+| 8 | panics with a string of its own if an iterator calls the body of a range-over-func loop after it returned false or after the loop, or hides a panic of it, and does not know which of these it was after an early exit | a `runtime.Error` with a text for each case | the encoder makes `panicrange`, and stores that the loop is over after every call of the iterator | `range_func_panics.go` |
 
-None of the seven is reported upstream yet.
+None of the eight is reported upstream yet.
+
+One difference of number 8 stays: if the body of an inner loop leaves an outer one too, and the iterator of the inner
+loop then calls the outer body, `gc` says that this body returned false, and zgo that it panicked.
 
 A value variable that is blank counts as a variable: `for i, _ := range *p` panics for a nil pointer in `gc` too.
 
@@ -80,7 +84,7 @@ never fuse a multiplication and an addition by itself, and only `math.FMA` does.
 | Traps that nothing uses | `_ = 1 / z`, `_ = [2]int(s)`: they stay |
 | Values without size | comparison. Whether two pointers to them are equal is unspecified, and no rule here depends on it |
 | Copies and aliases | arrays and structs in assignments, arguments, `range`, interfaces, method values and closures |
-| Range-over-func | `break`, `continue`, `return`, `defer`, a panic in the body and an iterator that goes on after `false` |
+| Range-over-func | `break`, `continue`, `return`, `defer`, a panic in the body, and an iterator that goes on after `false`: deviation 8 |
 | Initialization | the order of variables with dependencies between functions and files, several `init` |
 
 The order in which packages are initialized does not come from `go/ssa`: zgo builds with `BareInits`, and the driver
@@ -91,7 +95,7 @@ orders the packages ([[gsir#Packages]]).
 
 ## When x/tools is updated
 
-The golden files in [frontend/emit/testdata](../frontend/emit/testdata) contain deviations 1, 2, 3, 5 and 6, so a fix
+The golden files in [frontend/emit/testdata](../frontend/emit/testdata) contain deviations 1, 2, 3, 5, 6 and 8, so a fix
 upstream does not go unnoticed if it changes the instructions. The pattern `wrapper` in
 [frontend/emit/encode.go](../frontend/emit/encode.go) recognizes deviation 4 by the comment that `go/ssa` puts on a
 function, which is not a stable interface.
