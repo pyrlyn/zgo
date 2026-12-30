@@ -23,6 +23,10 @@ What two objects of one program have to agree on when a function of one calls a 
 - The parameters are those of the Go function in order. A method has its receiver first.
 - One result is returned as it is, and several as an LLVM struct. LLVM returns the struct through memory if it does not
   fit into registers, and both sides of a call do the same.
+- A value with more than 16 scalars, such as `[20]int`, is [[#Large values|large]]. A parameter is then the address of
+  the value, which the function must not change. For each large result the function gets the address of memory of the
+  caller, in front of the other parameters, and writes the result there. An array with more than 16 elements is large
+  even if they have no size.
 - The name is that in [[gsir#Functions|GSIR]], or the one of a `//go:linkname`.
 - They are hidden: a shared library does not export them. More than one package can have the code of a shared function,
   such as an instance of a generic function. The linker keeps one (`linkonce_odr`, on Linux in a COMDAT group).
@@ -41,6 +45,20 @@ What two objects of one program have to agree on when a function of one calls a 
 | structs | an LLVM struct of the fields, and an `i8` behind them if the last field has no size and the struct has one |
 
 A parameter with references is `borrowed`, and a result `owned`, which [[mir#Kinds of references]] explains.
+
+## Large values
+
+LLVM can use a whole struct or array as one value, but it splits it into scalars. That gets slow for hundreds of them, and
+a struct with an array of 32,768 numbers in `compress/flate` made LLVM 22 crash. A large value of [[mir|MIR]] is
+therefore the address of memory in LLVM IR, which has the value as long as something uses it. MIR itself does not know
+about it.
+
+- The operations that make a large value have room on the stack for it, one for each operation as for `stack`. `load`
+  copies, because the program can write to the address afterwards. `extract` gives the address of the part.
+- A large parameter of a block has its own memory, and each edge to the block copies the argument there. If a block has
+  several of them, the arguments are first copied to other memory, as two values can change places in a loop.
+
+LLVM's optimizations remove copies that nobody needs.
 
 ## Functions of the runtime
 
