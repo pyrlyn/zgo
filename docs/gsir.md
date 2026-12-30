@@ -433,8 +433,9 @@ type index; per entry the type, a count, and per method its name, package (index
 methods are sorted like those of an interface, and promoted ones are included.
 
 - A file has the sets of the named types that its package declares, and of pointers to them.
-- It also has those of instances and unnamed types that are operands of `makeinterface` in the file. Several files can
-  have them, and they are equal.
+- It also has those of instances, unnamed types and types of functions that can get into an interface: the type of an
+  operand of `makeinterface` in the file, and every type that reflection reaches from there, such as those of elements,
+  fields and parameters, and pointers to named types. Several files can have the same set, and they are equal.
 - Interfaces and types without methods have no entry.
 - The function takes a receiver of exactly the entry's type. For the pointer to a type with value methods it is a
   wrapper (kind 2).
@@ -448,7 +449,8 @@ same text from the same file.
   their method sets, the globals and the functions with bodies, each group sorted by its name.
 - Types are written as in Go without names of parameters: `func(int, ...string) (error)`. Results always have
   parentheses, and so do elements of channels. `interface{}` is the empty interface, `_` is type 0. A name has its
-  package path: `net/http.Client`, `struct{net/http.err error}`; a local type also has its number: `ex.T#1`.
+  package path: `net/http.Client`, `struct{net/http.err error}`; a local type also has its number: `ex.T#1`. An embedded
+  field has `embed` in front of its name: `struct{embed Client net/http.Client}`, because an alias can give it another one.
 - Local values are `t0`, `t1`, ... Globals and functions are `@` and the symbol. A missing operand is `_`.
 - Constants of the types `int`, `string` and `bool` stand alone, others have the type: `float64(1.5e0)`, `int32(65)`,
   `complex128(1e0, 0e0)`. A constant without a value is `zero(T)`.
