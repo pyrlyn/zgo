@@ -119,22 +119,24 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 - **Entry points:** `lower(arena, gpa, file, problem)` returns the MIR module of a verified GSIR file, and the types whose
   descriptors it needs.
   `generate(module, gpa, mir_module, problem)` adds the functions of a verified MIR module to an LLVM module.
-- **Behaviour worth knowing:** both support numbers, control flow, direct calls, memory, slices and type assertions to
-  types without methods so far. Anything else is `error.Unsupported`, and `problem` names it, in lowering with the
+- **Behaviour worth knowing:** both support numbers, control flow, direct calls, memory, arrays, structs, strings, slices
+  and type assertions to types without methods so far. Anything else is `error.Unsupported`, and `problem` names it, in lowering with the
   position in the source. Nothing counts references yet.
 - **Depends on:** the GSIR reader, type layouts, MIR and the LLVM binding.
-- **Tests:** in `lower.zig`, and `function_test.zig`, which compiles the packages of two programs, runs them with and
+- **Tests:** in `lower.zig`, and `function_test.zig`, which compiles the packages of three programs, runs them with and
   without LLVM's optimizations, and compares what they print with stock Go. [test/scalars](../test/scalars) has every
   operator for every type of number with values such as the smallest and the largest, which are about 300,000 results.
   [test/checks](../test/checks) has everything that can panic, and starts a process for each call.
+  [test/data](../test/data) works with strings, slices, structs and arrays, and prints about 5,000 results.
 
 ## Runtime
 
 - **Path:** [runtime](../runtime)
-- **Purpose:** the part of a compiled program that is not Go. It has no allocator or scheduler yet.
+- **Purpose:** the part of a compiled program that is not Go. It has no scheduler yet, and never frees memory.
 - **Files:** `runtime.zig` is the root. `abi.zig` declares what the compiler and the runtime share, and is also a module
   of the compiler. `compare.zig` has the comparisons and hashes to which type descriptors refer, `arithmetic.zig` the
-  division of complex numbers, and `panic.zig` the end of a program after a panic.
+  division of complex numbers, `memory.zig` new objects, `slice.zig` and `string.zig` what Go does with slices and
+  strings, and `panic.zig` the end of a program after a panic.
 - **Depends on:** the Zig standard library only.
 
 ## MIR
@@ -191,7 +193,7 @@ These directories hold only a `.gitkeep` file. Their intended contents are in
 | `src/analysis` | Call graph, escape analysis, cycle types, summaries |
 | `src/arc` | Retain and release insertion, optimizer, balance checker |
 | `src/link` | Linking |
-| `runtime/{alloc,rc,cycle,sched,chan,select,map,str,iface,panic,defer,reflect,netpoll,timer,os}` | The Zig runtime |
+| `runtime/{alloc,rc,cycle,sched,chan,select,map,iface,defer,reflect,netpoll,timer,os}` | The Zig runtime |
 | `overlay` | Go sources that replace `GOROOT` packages |
 | `third_party/goroot` | A pinned `GOROOT/src` snapshot, or a fetched one |
 | `test/{golden,diff,gotest,fuzz}` | Further test suites |

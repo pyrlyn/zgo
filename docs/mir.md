@@ -111,6 +111,7 @@ consumed. Otherwise it is borrowed.
 | `float BITS` | the number. The bits of an `f32` are the low half | no references |
 | `zero` | the zero value of any type | produces any kind, as null needs no count |
 | `address @"symbol"` | the address of static data, as `ptr` or `ref` | produces `unmanaged` |
+| `bytes "text"` | the address of these bytes, as `ptr` or `ref`. They are read-only, and equal texts can have one address | produces `unmanaged` |
 | `function @"name"` | the address of the code, as `ptr` | no references |
 
 ### Integers and floating-point numbers
@@ -125,6 +126,7 @@ The operands and the result have one type. None of these has references, except 
 | `and`, `or`, `xor` | bit by bit | no references |
 | `shl`, `lshr`, `ashr` | shifted by the second operand modulo the number of bits | no references |
 | `fadd`, `fsub`, `fmul`, `fdiv`, `fneg` | IEEE 754. Never fused | no references |
+| `fmin`, `fmax` | the smaller or larger number. A NaN if one is a NaN, and -0 is smaller than 0 | no references |
 | `eq`, `ne` | `i1`, for integers and addresses | borrows both |
 | `slt`, `sle`, `sgt`, `sge` | `i1`, with a sign | no references |
 | `ult`, `ule`, `ugt`, `uge` | `i1`, without a sign | no references |
@@ -156,7 +158,7 @@ Lowering adds what Go asks for: the check of the divisor, and the results of lon
 
 ### Memory
 
-An address is a `ptr` or a `ref`. The operations borrow it, and it must not be null.
+An address is a `ptr` or a `ref`. The operations borrow it, and it must not be null, unless `move` or `clear` has 0 bytes.
 
 | Operation | Effect and result | References |
 | --- | --- | --- |
@@ -165,6 +167,8 @@ An address is a `ptr` or a `ref`. The operations borrow it, and it must not be n
 | `offset %a, %n` | the address `%n` bytes behind `%a` | borrows `%a`, produces `borrowed`, or `unmanaged` if that is |
 | `load %a` | the value at the address | produces `borrowed` or `unmanaged` |
 | `store %v, %a` | writes the value. What was there is not released, so this is for new memory and values without references | consumes an owned `%v`, borrows others |
+| `move %a, %b, %n` | copies `%n` bytes from `%b` to `%a`. They can overlap. Nothing is counted, so they have no references | borrows both |
+| `clear %a, %n` | sets `%n` bytes to 0. They have no references either | borrows `%a` |
 | `ref_store %v, %a` | writes the value, and then releases the one that was there | consumes `%v` |
 
 ### Counts

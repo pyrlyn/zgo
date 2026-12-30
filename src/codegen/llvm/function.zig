@@ -51,14 +51,14 @@ pub fn isSupported(op: std.meta.Tag(mir.Op)) bool {
     return switch (op) {
         .int, .float, .zero => true,
         .add, .sub, .mul, .sdiv, .udiv, .srem, .urem, .@"and", .@"or", .xor, .shl, .lshr, .ashr => true,
-        .fadd, .fsub, .fmul, .fdiv, .fneg => true,
+        .fadd, .fsub, .fmul, .fdiv, .fneg, .fmin, .fmax => true,
         .eq, .ne, .slt, .sle, .sgt, .sge, .ult, .ule, .ugt, .uge => true,
         .feq, .fne, .flt, .fle, .fgt, .fge => true,
-        .trunc, .zext, .sext, .fptrunc, .fpext, .fptosi, .fptoui, .sitofp, .uitofp => true,
+        .trunc, .zext, .sext, .fptrunc, .fpext, .fptosi, .fptoui, .sitofp, .uitofp, .ptrtoint, .inttoptr => true,
         .select, .make, .extract, .insert, .unpack => true,
         .call, .br, .cond_br, .@"switch", .ret, .@"unreachable" => true,
-        .address, .stack, .offset, .load, .store, .ref_store => true,
-        .function, .ptrtoint, .inttoptr, .alloc => false,
+        .address, .bytes, .stack, .alloc, .offset, .load, .store, .ref_store, .move, .clear => true,
+        .function => false,
         .retain, .retain_n, .release => false,
         .call_indirect, .defer_push, .yield => false,
         .@"resume", .invoke, .invoke_indirect, .nil_check, .bounds_check, .defer_run => false,
@@ -94,6 +94,15 @@ const Generator = struct {
         const result = try arena.alloc(*llvm.Type, types.len);
         for (types, result) |t, *r| r.* = g.typeOf(t);
         return result;
+    }
+
+    /// The function of the runtime for new objects.
+    fn alloc(g: *Generator) *llvm.Value {
+        const pointer = g.context.pointerType();
+        const function = g.module.findFunction("zgo_alloc") orelse g.module.addFunction("zgo_alloc", llvm.functionType(pointer, &.{ pointer, g.context.intType(64) }));
+        // It ends the program if there is no memory.
+        g.context.promise(function, .nounwind);
+        return function;
     }
 
     fn declare(g: *Generator, arena: Allocator, f: *const mir.Function) Error!*llvm.Value {
@@ -216,6 +225,18 @@ const Body = struct {
             inline .store, .ref_store => |o| return b.store(body.value(o.value), body.value(o.address)),
             // Already in the entry block.
             .stack => return,
+            // The two pieces of memory can overlap.
+            .move => |o| {
+                const move = body.g.module.intrinsic("llvm.memmove", &.{ body.typeOf(o.to), body.typeOf(o.from), body.typeOf(o.bytes) });
+                _ = b.call(move, &.{ body.value(o.to), body.value(o.from), body.value(o.bytes), llvm.constInt(body.g.context.intType(1), 0) });
+                return;
+            },
+            .clear => |o| {
+                const set = body.g.module.intrinsic("llvm.memset", &.{ body.typeOf(o.address), body.typeOf(o.bytes) });
+                const zero = llvm.constInt(body.g.context.intType(8), 0);
+                _ = b.call(set, &.{ body.value(o.address), zero, body.value(o.bytes), llvm.constInt(body.g.context.intType(1), 0) });
+                return;
+            },
             else => {},
         }
         const t = body.typeOf(in.results[0]);
@@ -227,6 +248,7 @@ const Body = struct {
             )),
             .zero => llvm.constZero(t),
             .address => |o| body.g.module.external(try body.arena.dupeSentinel(u8, o.symbol.name, 0)),
+            .bytes => |o| body.g.module.addBytes(o.content.text),
 
             // Without `nsw` or `nuw`, because integers wrap in Go.
             inline .add,
@@ -274,7 +296,7 @@ const Body = struct {
             .fgt => |o| b.fcmp(.ogt, body.value(o.a), body.value(o.b)),
             .fge => |o| b.fcmp(.oge, body.value(o.a), body.value(o.b)),
 
-            inline .trunc, .zext, .sext, .fptrunc, .fpext, .sitofp, .uitofp => |o, op| b.cast(
+            inline .trunc, .zext, .sext, .fptrunc, .fpext, .sitofp, .uitofp, .ptrtoint, .inttoptr => |o, op| b.cast(
                 @field(c.Opcode, @tagName(op)),
                 body.value(o.a),
                 t,
@@ -285,11 +307,21 @@ const Body = struct {
                 &.{body.value(o.a)},
             ),
 
+            // With Go's rules: a NaN wins, and -0 is smaller than 0.
+            inline .fmin, .fmax => |o, op| b.call(
+                body.g.module.intrinsic(if (op == .fmin) "llvm.minimum" else "llvm.maximum", &.{t}),
+                &.{ body.value(o.a), body.value(o.b) },
+            ),
+
             .select => |o| b.select(body.value(o.condition), body.value(o.then), body.value(o.@"else")),
             .make => |o| b.make(t, try body.valuesOf(o.parts)),
             .extract => |o| b.extract(body.value(o.aggregate), o.index),
             .insert => |o| b.insert(body.value(o.aggregate), body.value(o.part), o.index),
 
+            .alloc => |o| b.call(body.g.alloc(), &.{
+                body.g.module.external(try body.arena.dupeSentinel(u8, o.descriptor.name, 0)),
+                body.value(o.count),
+            }),
             .offset => |o| b.offset(body.g.context.intType(8), body.value(o.base), body.value(o.bytes)),
             .load => |o| b.load(t, body.value(o.address), ""),
             else => unreachable,

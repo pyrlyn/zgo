@@ -22,6 +22,12 @@ comptime {
     }
 }
 
+/// 1 if the values are equal. Panics if they have interfaces with values that
+/// cannot be compared.
+export fn zgo_equal(t: *const Type, a: *const anyopaque, b: *const anyopaque) callconv(.c) i32 {
+    return @intFromBool(t.comparison.?.equal(t, a, b));
+}
+
 const Bytes = struct {
     fn equal(t: *const Type, a: *const anyopaque, b: *const anyopaque) callconv(.c) bool {
         return std.mem.eql(u8, bytes(a, t.size), bytes(b, t.size));

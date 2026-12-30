@@ -220,6 +220,22 @@ pub const Module = struct {
         return c.LLVMAddFunction(module.handle, name, function_type);
     }
 
+    pub fn findFunction(module: Module, name: [:0]const u8) ?*Value {
+        return c.LLVMGetNamedFunction(module.handle, name);
+    }
+
+    /// Adds constant bytes. Equal ones can get one address.
+    pub fn addBytes(module: Module, bytes: []const u8) *Value {
+        const context = module.context;
+        const global = c.LLVMAddGlobal(module.handle, arrayType(context.intType(8), bytes.len), "");
+        c.LLVMSetInitializer(global, context.constBytes(bytes));
+        c.LLVMSetGlobalConstant(global, 1);
+        c.LLVMSetLinkage(global, .private);
+        c.LLVMSetUnnamedAddress(global, .global);
+        c.LLVMSetAlignment(global, 1);
+        return global;
+    }
+
     /// Adds a constant that other modules can have too. All of them are equal,
     /// and the linker keeps one. It has no value before `setInitializer`.
     pub fn addShared(module: Module, name: [:0]const u8, value_type: *Type, alignment: u32) *Value {

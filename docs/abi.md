@@ -57,8 +57,43 @@ rejects a signature with an integer below 32 bits, with an aggregate, or with mo
 | `zgo_panic_bounds(i64 index, i64 limit, i32 check)` | ends the program: an index or the bound of a slice is out of range. `check` is a `BoundsCheck` in [runtime/abi.zig](../runtime/abi.zig), which says what `index` and `limit` are |
 | `zgo_panic_assertion(ptr interface, ptr dynamic, ptr asserted)` | ends the program: a type assertion failed. The arguments are descriptors, and `dynamic` is null for a nil interface |
 
-[runtime/arithmetic.zig](../runtime/arithmetic.zig) has the first one, and [runtime/panic.zig](../runtime/panic.zig) the
-others.
+These are in [runtime/arithmetic.zig](../runtime/arithmetic.zig) and [runtime/panic.zig](../runtime/panic.zig).
+
+A string is a `ref` and a length in the following ones, and `ptr type` is the descriptor of an element. A `ref` that they
+return is `owned`. One without any bytes behind it can be null.
+
+| Function | What it does |
+| --- | --- |
+| `zgo_alloc(ptr type, i64 count) -> ref` | a new object with zero values. The operation `alloc` calls it |
+| `zgo_make_slice(ptr type, i64 len, i64 cap) -> ref` | `make([]T, len, cap)`. It panics if a number is out of range |
+| `zgo_grow(ptr type, ref, i64 len, i64 cap, i64 count) -> (ref, i64)` | the elements in a larger array and its capacity, for an `append` of `count` more |
+| `zgo_copy(ptr type, ref to, ref from, i64 count)` | copies elements with references. They can overlap |
+| `zgo_clear(ptr type, ref, i64 count)` | sets elements with references to zero |
+| `zgo_check_unsafe(i64 address, i64 len, i64 size, i32 is_string)` | panics if the arguments of `unsafe.Slice` or `unsafe.String` are wrong |
+| `zgo_equal(ptr type, ref, ref) -> i32` | 1 if two values are equal whose bytes alone do not say so |
+| `zgo_compare_strings(string, string) -> i32` | below 0, 0 or above 0 |
+| `zgo_concat(ref, i64 count) -> string` | the strings in an array, joined |
+| `zgo_decode_rune(string, i64 index) -> (i32, i64)` | the character there, and the index of the next one |
+| `zgo_string_to_bytes(string) -> (ref, i64)` | the elements of `[]byte(s)` and their capacity |
+| `zgo_bytes_to_string(ref, i64) -> ref` | the bytes of `string(b)` |
+| `zgo_count_runes(string) -> i64`, `zgo_string_to_runes(string, i64 count) -> (ref, i64)` | the length of `[]rune(s)`, and then its elements and their capacity |
+| `zgo_runes_to_string(ref, i64) -> string`, `zgo_rune_to_string(i64) -> string` | the characters as UTF-8. Numbers that are no character give U+FFFD |
+
+They are in [runtime/memory.zig](../runtime/memory.zig), [runtime/slice.zig](../runtime/slice.zig),
+[runtime/string.zig](../runtime/string.zig) and [runtime/compare.zig](../runtime/compare.zig). Lowering also calls
+`memcmp` of the C library, for values that are equal exactly if all their bytes are.
+
+## Slices and strings
+
+- `append` compares the new length with the capacity in the code of the function, and only calls the runtime to grow.
+  The new capacity is that of stock Go, which rounds up to the sizes of its own allocator, because programs can see it.
+  A test compares them. Stock Go gives short slices that stay on the stack other capacities, which zgo does not copy.
+- Elements without references are copied and cleared by the operations `move` and `clear`. The runtime does it for the
+  others, because it will count them (T22).
+- A slice or string with nothing in it never has the address behind its object, which would keep the next object alive.
+- `a + b + c` makes one string. Lowering collects the operands of such a chain, as long as each result is only used by
+  the next one in the same block.
+- `range` over a string decodes characters below 0x80 in the code of the function.
 
 ## Checks
 

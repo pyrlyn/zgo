@@ -187,6 +187,10 @@ b0:
 %9: f64 = fadd %1, %0
 === @"f", b0, operation 0 (fadd): a value has the type f32 instead of f64
 %9: f32 = fadd %1, %1
+=== @"f", b0, operation 0 (fmin): the operand is not a floating-point number
+%9: i64 = fmin %0, %0
+=== @"f", b0, operation 0 (fmax): a value has the type i64 instead of f64
+%9: f64 = fmax %1, %0
 === @"f", b0, operation 0 (fneg): the operand is not a floating-point number
 %9: i64 = fneg %0
 === @"f", b0, operation 0 (fneg): a value has the type f32 instead of f64
@@ -322,6 +326,18 @@ b0:
 %9: ref owned = load %2
 === @"f", b0, operation 0 (store): %0 is not an address
 store %0, %0
+=== @"f", b0, operation 0 (bytes): the result is not a ptr or ref unmanaged
+%9: ref borrowed = bytes "a"
+=== @"f", b0, operation 0 (move): %0 is not an address
+move %0, %2, %0
+=== @"f", b0, operation 0 (move): %0 is not an address
+move %2, %0, %0
+=== @"f", b0, operation 0 (move): a value has the type i8 instead of i64
+move %2, %2, %7
+=== @"f", b0, operation 0 (clear): %0 is not an address
+clear %0, %0
+=== @"f", b0, operation 0 (clear): a value has the type i8 instead of i64
+clear %2, %7
 === @"f", b0, operation 0 (ref_store): %0 is not an address
 ref_store %3, %0
 === @"f", b0, operation 0 (ref_store): the value has no references

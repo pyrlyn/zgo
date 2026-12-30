@@ -5,7 +5,10 @@ pub const abi = @import("abi.zig");
 comptime {
     _ = @import("arithmetic.zig");
     _ = @import("compare.zig");
+    _ = @import("memory.zig");
     _ = @import("panic.zig");
+    _ = @import("slice.zig");
+    _ = @import("string.zig");
 }
 
 test {

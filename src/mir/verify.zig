@@ -238,7 +238,7 @@ const Verifier = struct {
     fn operation(v: *Verifier, in: *const mir.Instruction) Error!void {
         const single = switch (in.op) {
             .unpack, .retain_n, .call, .call_indirect => null,
-            .store, .ref_store, .release, .defer_push, .yield => false,
+            .store, .ref_store, .move, .clear, .release, .defer_push, .yield => false,
             else => |op| !op.isTerminator(),
         };
         if (single) |one| if (in.results.len != @intFromBool(one)) {
@@ -255,7 +255,7 @@ const Verifier = struct {
                 if (!result.type.isFloat() or (wide and result.type == .f32)) return v.fail("the result is not a floating-point number of this size", .{});
             },
             .zero => {},
-            .address => {
+            .address, .bytes => {
                 if (!result.type.isAddress() or result.kind == .owned or result.kind == .borrowed) return v.fail("the result is not a ptr or ref unmanaged", .{});
             },
             .function => |o| {
@@ -267,7 +267,7 @@ const Verifier = struct {
                 if (v.of(o.a).bits() == null) return v.fail("the operand is not an integer", .{});
                 try v.haveType(&.{ v.of(o.b), result.type }, v.of(o.a));
             },
-            .fadd, .fsub, .fmul, .fdiv => |o| {
+            .fadd, .fsub, .fmul, .fdiv, .fmin, .fmax => |o| {
                 if (!v.of(o.a).isFloat()) return v.fail("the operand is not a floating-point number", .{});
                 try v.haveType(&.{ v.of(o.b), result.type }, v.of(o.a));
             },
@@ -363,6 +363,15 @@ const Verifier = struct {
                 if (result.kind == .owned) return v.fail("the result of a load is not owned", .{});
             },
             .store => |o| try v.address(o.address),
+            .move => |o| {
+                try v.address(o.to);
+                try v.address(o.from);
+                try v.haveType(&.{v.of(o.bytes)}, .i64);
+            },
+            .clear => |o| {
+                try v.address(o.address);
+                try v.haveType(&.{v.of(o.bytes)}, .i64);
+            },
             .ref_store => |o| {
                 try v.address(o.address);
                 if (!v.m.hasReferences(v.of(o.value))) return v.fail("the value has no references", .{});

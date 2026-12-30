@@ -94,6 +94,8 @@ pub const BlockIndex = enum(u32) { entry, _ };
 pub const FunctionIndex = enum(u32) { _ };
 /// The name of something in static data that the linker finds.
 pub const Symbol = struct { name: []const u8 };
+/// The content of static data that nothing changes.
+pub const Bytes = struct { text: []const u8 };
 
 pub const Signature = struct {
     params: []const Typed = &.{},
@@ -133,6 +135,7 @@ pub const Op = union(enum) {
     float: struct { bits: FloatBits },
     zero,
     address: struct { symbol: Symbol },
+    bytes: struct { content: Bytes },
     function: struct { function: FunctionIndex },
 
     // Integers
@@ -156,6 +159,8 @@ pub const Op = union(enum) {
     fmul: Binary,
     fdiv: Binary,
     fneg: Unary,
+    fmin: Binary,
+    fmax: Binary,
 
     // Comparisons
     eq: Binary,
@@ -202,6 +207,8 @@ pub const Op = union(enum) {
     load: struct { address: Value },
     store: struct { value: Value, address: Value },
     ref_store: struct { value: Value, address: Value },
+    move: struct { to: Value, from: Value, bytes: Value },
+    clear: struct { address: Value, bytes: Value },
 
     // Counts
     retain: Unary,
@@ -256,7 +263,7 @@ pub const Op = union(enum) {
             T => try list.append(gpa, payload),
             []const Value => if (T == Value) try list.appendSlice(gpa, payload),
             []const Case => for (payload) |case| try collect(T, gpa, list, case.to),
-            Signature, Symbol => {},
+            Signature, Symbol, Bytes => {},
             else => |Payload| if (@typeInfo(Payload) == .@"struct") {
                 inline for (@typeInfo(Payload).@"struct".field_names) |name| try collect(T, gpa, list, @field(payload, name));
             },

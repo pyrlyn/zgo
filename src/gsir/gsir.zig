@@ -395,6 +395,27 @@ pub const Op = union(enum(u8)) {
     pub const Defer = struct { call: Call, stack: Operand };
     pub const If = struct { cond: Operand, then: Block, @"else": Block };
 
+    /// Adds the operands of the instruction.
+    pub fn uses(op: Op, gpa: std.mem.Allocator, list: *std.ArrayList(Operand)) std.mem.Allocator.Error!void {
+        switch (op) {
+            inline else => |payload| try collect(gpa, list, payload),
+        }
+    }
+
+    fn collect(gpa: std.mem.Allocator, list: *std.ArrayList(Operand), payload: anytype) std.mem.Allocator.Error!void {
+        switch (@TypeOf(payload)) {
+            Operand => if (payload != .none) try list.append(gpa, payload),
+            []const Operand => for (payload) |operand| try collect(gpa, list, operand),
+            []const Phi.Edge, []const Case => for (payload) |part| try collect(gpa, list, part),
+            Case, Callee => switch (payload) {
+                inline else => |part| try collect(gpa, list, part),
+            },
+            else => |Payload| if (@typeInfo(Payload) == .@"struct") {
+                inline for (@typeInfo(Payload).@"struct".field_names) |name| try collect(gpa, list, @field(payload, name));
+            },
+        }
+    }
+
     /// Whether a type follows the position. That of a call can be `none`.
     pub fn hasResult(code: Code) bool {
         return switch (code) {
