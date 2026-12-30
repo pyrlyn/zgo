@@ -222,7 +222,9 @@ const Computation = struct {
                 if (c.isNotInHeap(named)) result.not_in_heap = true;
                 break :named result;
             },
-            .tuple, .range_iterator, .defer_stack => .{},
+            // An address in the stack, which is not a reference.
+            .defer_stack => scalar(abi.word),
+            .tuple, .range_iterator => .{},
         };
     }
 

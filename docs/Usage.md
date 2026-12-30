@@ -42,7 +42,7 @@ without `.go`. It needs `zig` on `PATH`, whose `zig cc` links the program. There
 everything. What zgo does not support yet is an error with the position in the source:
 
 ```
-example.com/hello/main.go:9:2: defer is not supported yet
+example.com/hello/main.go:9:2: makemap is not supported yet
 ```
 
 That includes everything that needs `os` or `fmt`, so a program can only write to stderr, with `print` and `println`.

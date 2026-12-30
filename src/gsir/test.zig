@@ -1200,6 +1200,7 @@ test "the rules of calls" {
 test "the rules of builtins" {
     const Case = struct { TypeIndex, gsir.Builtin, []const Operand };
     const x = v(T.slice_int);
+    var buffer: [64]u8 = undefined;
     for ([_]Case{
         .{ T.slice_int, .append, &.{ x, x } },
         .{ T.bytes, .append, &.{ v(T.bytes), v(.string) } },
@@ -1230,7 +1231,11 @@ test "the rules of builtins" {
         .{ T.ptr_uint8, .stringdata, &.{v(.string)} },
     }) |case| {
         try accept(call(case[0], case[1], case[2]));
-        try accept(.{ .op = .{ .go = .{ .callee = .{ .builtin = case[1] }, .args = case[2] } } });
+        const later: Instruction = .{ .op = .{ .go = .{ .callee = .{ .builtin = case[1] }, .args = case[2] } } };
+        switch (case[1]) {
+            .clear, .close, .copy, .delete, .print, .println, .recover => try accept(later),
+            else => |builtin| try reject(later, try std.fmt.bufPrint(&buffer, "{t} can only be called", .{builtin})),
+        }
     }
 
     // The backend makes a text of its operands.

@@ -1,4 +1,4 @@
-// unsupported: zgo has no defer yet
+// unsupported: zgo has no panic yet
 
 // Loops over functions: a defer in the body runs when the function around the
 // loop returns. go/ssa drops that if there is no other defer, and it does not

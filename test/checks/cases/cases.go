@@ -553,3 +553,52 @@ func bind[S Summer](s S) func(int64) int64 { return s.Sum }
 func pointers(p *Point, m map[string]int, c chan int, f func(), o One, a [1]*Point) [9]any {
 	return [9]any{p, m, c, f, o, a, Summer(p), 7, "text"}
 }
+
+// Defer has deferred calls that cannot be made if i is 1.
+func Defer(in *Input, n, i int64) (r int64) {
+	shape, set := Shape(&Square{Side: 6}), func() { r++ }
+	if i == 1 {
+		shape, set = nil, nil
+	}
+	switch n {
+	case 0:
+		// A nil interface panics before the index does.
+		defer shape.Area()
+		return in.Ints[i*100]
+	case 1:
+		defer set()
+		return 5
+	case 2:
+		for range 2 {
+			defer shape.Area()
+			r = in.Ints[i*100]
+		}
+	case 3:
+		for range 2 {
+			defer set()
+		}
+		return 5
+	case 4:
+		if i < 2 {
+			defer shape.Area()
+		}
+		defer set()
+	case 5:
+		return bounded(in, shape, set, i)
+	}
+	return r
+}
+
+// bounded needs no object for its deferred calls.
+func bounded(in *Input, s Shape, f func(), i int64) int64 {
+	defer f()
+	defer s.Area()
+	defer add(in, i, "first")
+	if i > 1 {
+		defer add(in, 2*i, "second")
+	}
+	defer copy(in.Ints, in.Ints[1:])
+	return sum(in.Ints)
+}
+
+func add(in *Input, n int64, s string) { *in.Small.P += n + int64(len(s)) }

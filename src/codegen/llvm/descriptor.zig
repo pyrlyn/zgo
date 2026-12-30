@@ -276,7 +276,8 @@ pub const Descriptors = struct {
             .pointer => .pointer,
             .slice => .slice,
             .@"struct" => .@"struct",
-            .named, .tuple, .range_iterator, .defer_stack => unreachable,
+            .defer_stack => .uintptr,
+            .named, .tuple, .range_iterator => unreachable,
         };
     }
 
@@ -619,7 +620,8 @@ const Names = struct {
                 }
                 if (named.local != 0 and mode == .package_path) try w.print("·{d}", .{named.local});
             },
-            .predeclared, .tuple, .range_iterator, .defer_stack => unreachable,
+            .defer_stack => try w.writeAll("deferstack"),
+            .predeclared, .tuple, .range_iterator => unreachable,
         }
     }
 

@@ -1089,8 +1089,9 @@ const Body = struct {
         };
         if (args.len < min or args.len > max) return b.fail("wrong number of arguments for {t}", .{which});
         if (when == .later) switch (which) {
-            .wrapnilchk, .deferstack => return b.fail("{t} can only be called", .{which}),
-            else => {},
+            // Go has these as statements.
+            .clear, .close, .copy, .delete, .panic, .print, .println, .recover => {},
+            else => return b.fail("{t} can only be called", .{which}),
         } else if (which == .panic) return b.fail("panic is a terminator here", .{});
 
         const x = if (args.len > 0) try use.typ(args[0]) else .none;
@@ -1125,11 +1126,11 @@ const Body = struct {
             .complex => {
                 try use.is(args[1], x);
                 valid = kind.isFloat();
-                return b.part(in, when, valid, which, kind == .float32, .complex64, .complex128);
+                return b.part(in, valid, which, kind == .float32, .complex64, .complex128);
             },
             .real, .imag => {
                 valid = kind.isComplex();
-                return b.part(in, when, valid, which, kind == .complex64, .float32, .float64);
+                return b.part(in, valid, which, kind == .complex64, .float32, .float64);
             },
             .max, .min => {
                 for (args[1..]) |arg| try use.is(arg, x);
@@ -1151,7 +1152,7 @@ const Body = struct {
             .slicefrom => {
                 try use.integer(args[1]);
                 valid = t == .pointer;
-                if (valid and when == .call) {
+                if (valid) {
                     const to = b.typ(in.type);
                     valid = to == .slice and to.slice == t.pointer;
                     gives = in.type;
@@ -1159,7 +1160,7 @@ const Body = struct {
             },
             .slicedata => {
                 valid = t == .slice;
-                if (valid and when == .call) return b.resultPointer(in, t.slice);
+                if (valid) return b.resultPointer(in, t.slice);
             },
             .stringfrom => {
                 try use.integer(args[1]);
@@ -1168,7 +1169,7 @@ const Body = struct {
             },
             .stringdata => {
                 valid = kind == .string;
-                if (valid and when == .call) return b.resultPointer(in, .uint8);
+                if (valid) return b.resultPointer(in, .uint8);
             },
             .wrapnilchk => {
                 valid = t == .pointer and b.file.typ(t.pointer).* == .named and b.file.typ(t.pointer).named.package != .none;
@@ -1188,7 +1189,6 @@ const Body = struct {
     fn part(
         b: *Body,
         in: *const gsir.Instruction,
-        when: anytype,
         valid: bool,
         which: gsir.Builtin,
         single: bool,
@@ -1197,7 +1197,7 @@ const Body = struct {
     ) Error!void {
         if (!valid) return b.fail("wrong arguments for {t}", .{which});
         const expected = if (single) small else large;
-        if (when == .call and b.file.underlying(in.type) != expected) {
+        if (b.file.underlying(in.type) != expected) {
             return b.fail("the result has type {d} instead of {d}", .{ in.type, expected });
         }
     }

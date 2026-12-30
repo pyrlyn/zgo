@@ -218,7 +218,6 @@ pub const Op = union(enum) {
     // Calls
     call: struct { function: FunctionIndex, args: []const Value },
     call_indirect: struct { callee: Value, args: []const Value, signature: Signature },
-    defer_push: struct { closure: Value },
     yield,
 
     // The last operation of a block
@@ -232,7 +231,6 @@ pub const Op = union(enum) {
     invoke_indirect: struct { callee: Value, args: []const Value, signature: Signature, to: Edge, unwind: Edge },
     nil_check: struct { address: Value, to: Edge, unwind: Edge },
     bounds_check: struct { index: Value, len: Value, to: Edge, unwind: Edge },
-    defer_run: struct { to: Edge, unwind: Edge },
 
     pub const Unary = struct { a: Value };
     pub const Binary = struct { a: Value, b: Value };

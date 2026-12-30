@@ -33,7 +33,7 @@ pub fn lower(arena: Allocator, gpa: Allocator, verified: *const gsir.File, probl
     const file = closures.file;
     var l: Lowering = .{
         .file = file,
-        .closures = closures.types,
+        .closures = closures,
         .module = .{ .arena = arena },
         .layouts = try .init(arena, file, problem),
         .symbols = try .init(arena, file),
@@ -97,12 +97,13 @@ fn isSupported(code: Code) bool {
         .eql, .neq, .lss, .leq, .gtr, .geq, .not, .neg, .com, .changetype, .convert => true,
         .local, .load, .store, .slicetoarray, .slice, .fieldaddr, .field, .indexaddr, .index => true,
         .new, .makeclosure, .makeslice, .range, .next, .typeassert, .typeassertok => true,
-        .extract, .call, .jump, .@"if", .@"return", .panicrange => true,
+        .extract, .call, .@"defer", .rundefers => true,
+        .jump, .@"if", .@"return", .panicrange => true,
         .changeinterface, .makeinterface => true,
         .makemap, .makechan => false,
         .lookup, .lookupok, .mapupdate => false,
         .recv, .recvok, .send, .select, .trysel => false,
-        .go, .@"defer", .rundefers, .panic => false,
+        .go, .panic => false,
     };
 }
 
@@ -189,8 +190,7 @@ const Lowering = struct {
     types: []?mir.Type,
     descriptors: std.AutoArrayHashMapUnmanaged(symbols.Descriptor, void) = .empty,
     itabs: std.AutoArrayHashMapUnmanaged(symbols.Itab, void) = .empty,
-    /// The types of closure objects, by the number of the function.
-    closures: []const TypeIndex,
+    closures: Closures,
     /// By the number in the file. Null for those that nothing has used yet.
     functions: []?mir.FunctionIndex,
     /// The same by name. A program can have two names for one function.
@@ -251,7 +251,9 @@ const Lowering = struct {
                 if (of.size > 0 and l.layouts.of(fields[fields.len - 1].type).size == 0) try parts.append(m.arena, .i8);
                 return try m.aggregateType(.{ .@"struct" = parts.items });
             },
-            .tuple, .range_iterator, .defer_stack => null,
+            // An address in the stack.
+            .defer_stack => .i64,
+            .tuple, .range_iterator => null,
         };
     }
 
@@ -454,7 +456,7 @@ const Body = struct {
     /// range iterator too: the string, its length and the address of the index.
     /// A string in `concatenated` can have those of its parts.
     locals: []([]const Value) = &.{},
-    types: []TypeIndex = &.{},
+    types: []const TypeIndex = &.{},
     /// Whether a local value is an address that cannot be null.
     not_null: std.DynamicBitSetUnmanaged = .{},
     /// The variables with references that `local` makes in a block after the
@@ -463,12 +465,30 @@ const Body = struct {
     /// The concatenations of strings that only another one in the same block
     /// uses, which can then make one string of all parts.
     concatenated: std.DynamicBitSetUnmanaged = .{},
+    /// The calls that the function can have to make when it ends, each at most
+    /// once. In the order in which the program defers them.
+    deferred: std.ArrayList(Deferred) = .empty,
+    /// The same before lowering gets to the `defer`.
+    slots: std.AutoHashMapUnmanaged(*const gsir.Instruction, Deferred) = .empty,
+    /// The address of the first of the records of such calls, if their number
+    /// is not known.
+    records: ?Value = null,
+    /// How many functions make calls for records.
+    record_functions: u32 = 0,
     /// The number of the first value that each block defines.
     firsts: []u32 = &.{},
     /// The block that is lowered now.
     block: u32 = 0,
     /// The number that the value of the instruction gets.
     next: u32 = 0,
+
+    const Deferred = struct {
+        in: *const gsir.Instruction,
+        /// The address of an `i1`: whether the program got to the `defer`.
+        is_set: Value,
+        /// Where the values of the captured operands are.
+        operands: []const Value,
+    };
 
     /// An instruction without a position gets that of an earlier one, or of the
     /// function, in messages.
@@ -478,44 +498,47 @@ const Body = struct {
 
     fn lower(body: *Body) Error!void {
         const f = body.f;
-        const func = body.l.file.typ(f.type).func;
         for (f.blocks) |block| for (block) |in| {
             body.moveOn(in);
             if (!isSupported(in.op)) return body.l.unsupported("{t}", .{in.op});
         };
         body.firsts = try body.scratch.alloc(u32, f.blocks.len);
-        var types: std.ArrayList(TypeIndex) = .empty;
-        try types.appendSlice(body.scratch, func.params);
-        for (f.free) |variable| try types.append(body.scratch, variable.type);
+        body.types = try f.localTypes(body.scratch, body.l.file);
+        var count: u32 = @intCast(body.l.file.typ(f.type).func.params.len + f.free.len);
         for (f.blocks, body.firsts) |block, *first| {
-            first.* = @intCast(types.items.len);
-            for (block) |in| if (in.type != .none) try types.append(body.scratch, in.type);
+            first.* = count;
+            for (block) |in| count += @intFromBool(in.type != .none);
         }
-        body.types = types.items;
         body.locals = try body.scratch.alloc([]const Value, body.types.len);
         body.not_null = try .initEmpty(body.scratch, body.types.len);
         try body.findConcatenated();
 
-        // The blocks of MIR have the same numbers, and those that lowering
-        // adds come after them.
+        // The blocks of MIR have the numbers that `blockIndex` gives, and those
+        // that lowering adds come after them.
         const functions = &body.l.module.functions;
         for (f.blocks, 0..) |block, i| {
+            // Nothing recovers a panic until T34.
+            if (i != 0 and i == @backingInt(f.recover)) continue;
             var params: []const mir.Typed = functions.items[@backingInt(body.b.function)].signature.params;
             if (i > 0) {
-                const count = phiCount(block);
-                const phis = try body.scratch.alloc(TypeIndex, count);
-                for (phis, block[0..count]) |*t, in| t.* = in.type;
-                if (count > 0) body.moveOn(block[0]);
+                const phis = try body.scratch.alloc(TypeIndex, phiCount(block));
+                for (phis, block[0..phis.len]) |*t, in| t.* = in.type;
+                if (phis.len > 0) body.moveOn(block[0]);
                 params = try body.l.typesOf(phis, .owned);
             }
             _ = try body.b.addBlock(params);
         }
 
         // A block that dominates another comes first, so that its values are
-        // there. Only a function with `defer` has a block that is not in the
-        // order, the recover block.
+        // there. The recover block is not in the order.
         const graph: Graph = try .init(body.scratch, try f.successors(body.scratch));
         for (graph.order) |i| try body.lowerBlock(i);
+    }
+
+    /// The recover block has no number.
+    fn blockIndex(body: *const Body, i: u32) mir.BlockIndex {
+        const recover = @backingInt(body.f.recover);
+        return @fromBackingInt(if (recover != 0 and i > recover) i - 1 else i);
     }
 
     fn findConcatenated(body: *Body) Error!void {
@@ -554,15 +577,15 @@ const Body = struct {
 
     fn lowerBlock(body: *Body, i: u32) Error!void {
         body.block = i;
-        body.b.block = @fromBackingInt(i);
+        body.b.block = body.blockIndex(i);
         const block = body.f.blocks[i];
-        const params = body.l.module.functionAt(body.b.function).blocks.items[i].params;
+        const params = body.l.module.functionAt(body.b.function).blocks.items[@backingInt(body.b.block)].params;
         var next = body.firsts[i];
         if (i == 0) {
             const free = body.f.free;
             const given = if (free.len > 0) params[1..] else params;
             for (given, body.locals[0..given.len]) |*param, *local| local.* = param[0..1];
-            const offsets = body.l.layouts.of(body.l.closures[body.number]).offsets;
+            const offsets = body.l.layouts.of(body.l.closures.types[body.number]).offsets;
             for (free, body.locals[given.len..][0..free.len], 1..) |variable, *local, field| {
                 local.* = try body.one(try body.load(try body.l.typeOf(variable.type), try body.offset(params[0], offsets[field])));
             }
@@ -570,7 +593,10 @@ const Body = struct {
             for (params, body.locals[next..][0..params.len]) |*param, *local| local.* = param[0..1];
             next += @intCast(params.len);
         }
-        if (i == 0) try body.addVariables();
+        if (i == 0) {
+            try body.addVariables();
+            if (body.l.closures.hasRecords(body.f)) body.records = try body.zeroed(.ref);
+        }
         for (block[phiCount(block)..]) |*in| {
             body.moveOn(in.*);
             body.b.pos = .{
@@ -602,11 +628,25 @@ const Body = struct {
         for (body.f.blocks[1..]) |block| for (block) |*in| {
             if (in.op != .local) continue;
             const t = try body.l.typeOf(body.l.file.typ(in.type).pointer);
-            if (!body.l.module.hasReferences(t)) continue;
-            const variable = try body.stack(t);
-            try body.effect(.{ .store = .{ .value = try body.add(.zero, t), .address = variable } });
-            try body.variables.put(body.scratch, in, variable);
+            if (body.l.module.hasReferences(t)) try body.variables.put(body.scratch, in, try body.zeroed(t));
         };
+        // The operands of a deferred call are needed in blocks that other ways
+        // lead to as well.
+        for (body.f.blocks) |block| for (block) |*in| {
+            if (in.op != .@"defer" or body.l.closures.records.contains(in)) continue;
+            const captures = try Closures.capturesOf(body.scratch, in);
+            const operands = try body.scratch.alloc(Value, captures.len);
+            for (operands, captures) |*address, operand| address.* = try body.zeroed(try body.l.typeOf(body.typeOf(operand)));
+            try body.slots.put(body.scratch, in, .{ .in = in, .is_set = try body.zeroed(.i1), .operands = operands });
+        };
+    }
+
+    /// The address of memory in the stack that has the zero value when the
+    /// function begins. Only for the entry.
+    fn zeroed(body: *Body, t: mir.Type) Error!Value {
+        const address = try body.stack(t);
+        try body.effect(.{ .store = .{ .value = try body.add(.zero, t), .address = address } });
+        return address;
     }
 
     fn instruction(body: *Body, in: *const gsir.Instruction) Error![]const Value {
@@ -684,6 +724,8 @@ const Body = struct {
             // A part that is not used can have any type in GSIR.
             .extract => |o| return body.locals[o.x.index()][o.index..][0..1],
             .call => |call| return body.callFunction(call, in.type),
+            .@"defer" => try body.deferCall(in),
+            .rundefers => try body.runDeferred(),
 
             .jump => |to| try body.end(.{ .br = .{ .to = try body.edge(to) } }),
             .@"if" => |branch| try body.end(.{ .cond_br = .{
@@ -773,7 +815,7 @@ const Body = struct {
             } else unreachable;
             arg.* = try body.value(from);
         }
-        return .{ .block = @fromBackingInt(@backingInt(to)), .args = args };
+        return .{ .block = body.blockIndex(@backingInt(to)), .args = args };
     }
 
     // Making operations
@@ -1301,13 +1343,19 @@ const Body = struct {
     fn callMethod(body: *Body, invoke: gsir.Op.Invoke, args: []const Operand) Error![]const Value {
         const l = body.l;
         const method = body.methodsOf(body.typeOf(invoke.value))[invoke.method];
+        try body.checkInterface(invoke.value);
         const table, const data = try body.partsOf(try body.value(invoke.value));
-        try body.failIf(try body.add(.{ .eq = .{ .a = table, .b = try body.add(.zero, .ptr) } }, .i1), .zgo_panic_nil, &.{});
         // The function gets the word as other functions get a closure object.
         const signature = try l.closureSignature(l.file.typ(method.type).func);
         const all = try std.mem.concat(l.module.arena, Value, &.{ &.{data}, try body.valuesOf(args) });
         const code = try body.load(.ptr, try body.offset(table, abi.Itab.offset(invoke.method)));
         return body.b.add(.{ .call_indirect = .{ .callee = code, .args = all, .signature = signature } }, signature.results);
+    }
+
+    /// Panics if the interface is nil.
+    fn checkInterface(body: *Body, x: Operand) Error!void {
+        const table = try body.partOf(try body.value(x), 0);
+        try body.failIf(try body.add(.{ .eq = .{ .a = table, .b = try body.add(.zero, .ptr) } }, .i1), .zgo_panic_nil, &.{});
     }
 
     /// The descriptor of the value in an interface, or null.
@@ -1736,12 +1784,11 @@ const Body = struct {
     fn makeClosure(body: *Body, o: gsir.Op.MakeClosure) Error!Value {
         const l = body.l;
         const i = o.function.index();
-        const t = l.closures[i];
+        const t = l.closures.types[i];
         const offsets = l.layouts.of(t).offsets;
         // An interface as the receiver of a bound method.
         if (l.file.functions[i].flags.wrapper and l.file.typ(l.file.underlying(body.typeOf(o.free[0]))).* == .interface) {
-            const table = try body.partOf(try body.value(o.free[0]), 0);
-            try body.failIf(try body.add(.{ .eq = .{ .a = table, .b = try body.add(.zero, .ptr) } }, .i1), .zgo_panic_nil, &.{});
+            try body.checkInterface(o.free[0]);
         }
         const object = try body.new(t);
         try body.store(try body.add(.{ .function = .{ .function = try l.function(i) } }, .ptr), try body.offset(object, offsets[0]));
@@ -1761,6 +1808,106 @@ const Body = struct {
         const all = try std.mem.concat(l.module.arena, Value, &.{ &.{object}, try body.valuesOf(args) });
         const code = try body.load(.ptr, object);
         return body.b.add(.{ .call_indirect = .{ .callee = code, .args = all, .signature = signature } }, signature.results);
+    }
+
+    fn deferCall(body: *Body, in: *const gsir.Instruction) Error!void {
+        const o = in.op.@"defer";
+        if (o.call.callee == .invoke) try body.checkInterface(o.call.callee.invoke.value);
+        const captures = try Closures.capturesOf(body.scratch, in);
+        if (body.slots.get(in)) |deferred| {
+            for (captures, deferred.operands) |operand, address| try body.store(try body.value(operand), address);
+            try body.effect(.{ .store = .{ .value = try body.int(.i1, 1), .address = deferred.is_set } });
+            return body.deferred.append(body.scratch, deferred);
+        }
+        const list = if (o.stack == .none) body.records.? else try body.add(.{ .inttoptr = .{ .a = try body.value(o.stack) } }, .ptr);
+        const t = body.l.closures.records.get(in).?;
+        const offsets = body.l.layouts.of(t).offsets;
+        const record = try body.new(t);
+        try body.store(try body.add(.{ .function = .{ .function = try body.recordFunction(in, captures, offsets[2..]) } }, .ptr), record);
+        try body.store(try body.load(.ref, list), try body.offset(record, offsets[1]));
+        for (captures, offsets[2..]) |operand, bytes| try body.store(try body.value(operand), try body.offset(record, bytes));
+        try body.store(record, list);
+    }
+
+    /// The function that makes the call of a record. It gets the record as other
+    /// functions get a closure object.
+    fn recordFunction(body: *Body, in: *const gsir.Instruction, captures: []const Operand, offsets: []const u64) Error!mir.FunctionIndex {
+        const l = body.l;
+        const parent = l.module.functionAt(body.b.function);
+        // No other name in a program ends like that.
+        const name = try std.fmt.allocPrint(l.module.arena, "{s}$defer{d}", .{ parent.name, body.record_functions });
+        body.record_functions += 1;
+        const shared = parent.shared;
+        const signature = try l.closureSignature(.{ .params = &.{}, .results = &.{}, .variadic = false });
+        const code = try l.module.addFunction(name, signature);
+        l.module.functionAt(code).shared = shared;
+
+        const caller = body.b;
+        defer body.b = caller;
+        body.b = .{ .module = &l.module, .function = code, .pos = caller.pos };
+        _ = try body.b.startBlock(signature.params);
+        const record = body.b.param(0);
+        const operands = try body.scratch.alloc(Value, captures.len);
+        for (operands, offsets) |*address, bytes| address.* = try body.offset(record, bytes);
+        try body.callDeferred(in, operands);
+        try body.end(.{ .ret = .{ .values = &.{} } });
+        return code;
+    }
+
+    /// Makes the call with the values that its local operands have at these
+    /// addresses.
+    fn callDeferred(body: *Body, in: *const gsir.Instruction, addresses: []const Value) Error!void {
+        body.moveOn(in.*);
+        const captures = try Closures.capturesOf(body.scratch, in);
+        const values = try body.scratch.alloc([]const Value, captures.len);
+        for (values, captures, addresses) |*v, operand, address| {
+            v.* = try body.one(try body.load(try body.l.typeOf(body.typeOf(operand)), address));
+        }
+        // An operand can be there twice.
+        for (values, captures) |*v, operand| std.mem.swap([]const Value, v, &body.locals[operand.index()]);
+        _ = try body.callFunction(in.op.@"defer".call, .none);
+        var i = values.len;
+        while (i > 0) {
+            i -= 1;
+            body.locals[captures[i].index()] = values[i];
+        }
+    }
+
+    fn runDeferred(body: *Body) Error!void {
+        const pos = body.l.pos;
+        defer body.l.pos = pos;
+        var i = body.deferred.items.len;
+        while (i > 0) {
+            i -= 1;
+            const deferred = body.deferred.items[i];
+            const is_set = try body.load(.i1, deferred.is_set);
+            const call = try body.b.addBlock(&.{});
+            const next = try body.b.addBlock(&.{});
+            try body.end(.{ .cond_br = .{ .condition = is_set, .then = .{ .block = call }, .@"else" = .{ .block = next } } });
+            body.b.block = call;
+            try body.effect(.{ .store = .{ .value = try body.int(.i1, 0), .address = deferred.is_set } });
+            try body.callDeferred(deferred.in, deferred.operands);
+            try body.end(.{ .br = .{ .to = .{ .block = next } } });
+            body.b.block = next;
+        }
+
+        const list = body.records orelse return;
+        const start = try body.b.addBlock(&.{});
+        const call = try body.b.addBlock(&.{});
+        const next = try body.b.addBlock(&.{});
+        try body.end(.{ .br = .{ .to = .{ .block = start } } });
+        body.b.block = start;
+        const record = try body.load(.ref, list);
+        const is_last = try body.add(.{ .eq = .{ .a = record, .b = try body.add(.zero, .ref) } }, .i1);
+        try body.end(.{ .cond_br = .{ .condition = is_last, .then = .{ .block = next }, .@"else" = .{ .block = call } } });
+        body.b.block = call;
+        // It is not in the list when its call panics or defers.
+        try body.store(try body.load(.ref, try body.offset(record, abi.word)), list);
+        const signature = try body.l.closureSignature(.{ .params = &.{}, .results = &.{}, .variadic = false });
+        const args = try body.l.module.arena.dupe(Value, &.{record});
+        _ = try body.b.add(.{ .call_indirect = .{ .callee = try body.load(.ptr, record), .args = args, .signature = signature } }, &.{});
+        try body.end(.{ .br = .{ .to = .{ .block = start } } });
+        body.b.block = next;
     }
 
     /// `p`, the receiver of a method that a wrapper calls with the value behind
@@ -1839,6 +1986,7 @@ const Body = struct {
                 },
                 .min, .max => return body.one(try body.extreme(builtin, result, call.args)),
                 .wrapnilchk => return body.one(try body.checkReceiver(call.args)),
+                .deferstack => return body.one(try body.add(.{ .ptrtoint = .{ .a = body.records.? } }, .i64)),
                 .add => return body.one(try body.offsetBy(try body.value(call.args[0]), (try body.index(call.args[1])).value)),
                 .slicedata, .stringdata => return body.one(try body.partOf(try body.value(call.args[0]), 0)),
                 .slicefrom, .stringfrom => {

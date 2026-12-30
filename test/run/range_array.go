@@ -1,4 +1,4 @@
-// unsupported: zgo has no defer yet
+// unsupported: zgo has no recover yet
 
 // A range over an array with at most one variable does not evaluate its
 // operand if the length is a constant, so nil pointers and bad indices do not

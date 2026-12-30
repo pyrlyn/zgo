@@ -310,7 +310,7 @@ const Evaluator = struct {
         const calls = switch (in.op) {
             // A function of the runtime knows only what it gets.
             .call => |o| !e.module.functionAt(o.function).signature.c_abi,
-            .call_indirect, .invoke, .invoke_indirect, .defer_run => true,
+            .call_indirect, .invoke, .invoke_indirect => true,
             else => false,
         };
         if (!calls) return;
