@@ -195,7 +195,7 @@ An address is a `ptr` or a `ref`. The operations borrow it, and it must not be n
 
 A signature is `(T, ...) -> (T, ...)`. `nounwind` behind it means that no panic leaves the function, and `noreturn` that
 it does not return. `c_abi` stands for the calling convention of C, which the functions of the runtime have; the others
-have [[abi|the one of zgo]]. Maps, channels, interfaces and strings need no operations: they are calls of runtime functions,
+have [[abi|the one of zgo]]. Maps, channels and strings need no operations: they are calls of runtime functions,
 whose signatures say what they consume.
 
 ### The end of a block

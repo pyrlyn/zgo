@@ -7,6 +7,7 @@ const gsir = @import("gsir/gsir.zig");
 const mir = @import("mir/mir.zig");
 const lowering = @import("lower/lower.zig");
 const object = @import("codegen/llvm/object.zig");
+const Types = @import("lower/symbol.zig").Types;
 const front_end = @import("front.zig");
 const Front = front_end.Front;
 const Allocator = std.mem.Allocator;
@@ -150,11 +151,11 @@ const Build = struct {
                 return null;
             },
         };
-        if (!try build.addObject(scratch, &lowered.module, .{ .file = lowered.file, .used = lowered.descriptors })) return null;
+        if (!try build.addObject(scratch, &lowered.module, lowered.types)) return null;
         return lowered.has_init;
     }
 
-    fn addObject(build: *Build, scratch: Allocator, m: *const mir.Module, types: ?object.Types) !bool {
+    fn addObject(build: *Build, scratch: Allocator, m: *const mir.Module, types: ?Types) !bool {
         // A mistake of the compiler must not end in a wrong program.
         var bad: mir.Problem = .{};
         mir.verify(build.gpa, m, &bad) catch |e| switch (e) {

@@ -40,10 +40,19 @@ with a field of type `internal/runtime/sys.nih`, with which Go's runtime marks m
 ## Interfaces
 
 `Interface` has a table and a data word. The table is null in a nil interface. It is the descriptor of the value if the
-interface has no methods, and an `Itab` with both types if it has some.
+interface has no methods, and an `Itab` if it has some: the descriptors of the interface and of the value, and then the
+address of a function for each method of the interface, in its order.
 
 The data word is the value itself if that is exactly one reference (`Flags.direct`), such as a pointer, a map or a
-struct with one pointer. Otherwise it is the address of the value.
+struct with one pointer. Otherwise it is the address of the value. So a pointer in an interface needs no object. The
+object of a constant is data.
+
+**Itabs.** The compiler writes the itab for each conversion of a value to an interface with methods. If only the running
+program knows the type, for an assertion or a conversion from another interface, `zgo_itab` of
+[runtime/interface.zig](../runtime/interface.zig) makes one from the methods in both descriptors, and keeps it. It also
+keeps that a type lacks a method. Reading its table takes no lock.
+
+A comparison never uses the address of an itab, only the types in it, because two itabs can be for the same types.
 
 ## Descriptors
 
@@ -79,7 +88,8 @@ no code for a type:
 
 **Methods.** A method in a descriptor gets the data word of an interface as its receiver. If the type is a pointer, map,
 channel or function, that is what the method takes anyway, and `function` is its symbol. Otherwise it is that symbol with
-`$word` at the end, a function that gets the receiver from the word and calls the method. T16 makes those.
+`$word` at the end, a function that gets the receiver from the word and calls the method. Lowering makes it in each file
+that has the method set, and the linker keeps one.
 
 ## Symbols
 
@@ -92,6 +102,12 @@ Two types are equal exactly if the addresses of their descriptors are, so a prog
   package has the methods. Other modules refer to the symbol.
 - Every module that uses another type has its descriptor: unnamed types, instances of generic types, and types that a
   function declares. They are equal, and the linker keeps one.
+- A file does not have the [[gsir#Method sets|method set]] of such a type if it never puts a value of it into an
+  interface, for example because it only makes a slice of them. Its descriptor then has the symbol `layout:` and the same
+  text. It can only say how values are in memory, and its address is never compared. Otherwise the linker could keep it
+  instead of the one with the methods.
+- An itab is `itab:`, the text of the interface, a colon and the text of the type, or the SHA-256 of that. Each module
+  that needs one has it.
 - All of them are hidden, and the linker removes what nothing refers to.
 
 ## Differences from Go

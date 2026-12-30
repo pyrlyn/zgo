@@ -41,7 +41,7 @@ pub fn allocate(t: *const Type, size: u64) [*]u8 {
     return memory + @sizeOf(abi.Header);
 }
 
-fn outOfMemory() noreturn {
+pub fn outOfMemory() noreturn {
     std.debug.print("fatal error: runtime: out of memory\n", .{});
     std.process.exit(2);
 }

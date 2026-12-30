@@ -61,6 +61,7 @@ The decision for these is to leave them. A program that depends on them is not p
 |---|---|---|---|
 | A variable and a call that changes it in one expression, `return` or assignment: `a, h()`, `g + set(5)`, `x[0] = h()` | mostly reads the variable after the call | reads from left to right | the specification orders calls, receives and logical operators only |
 | A nil pointer as the receiver of a method with a value receiver: `p.Value(f())` | calls `f`, then panics | panics, `f` is not called | the same |
+| A nil pointer in an interface, and a call of a method with a value receiver | if it knows the type, calls the method directly, and the panic is that of a nil pointer | the panic always names the method | both are a `runtime.Error`, and only the text differs |
 | `x*y + z` | uses one instruction with one rounding on arm64 | nothing: see below | an implementation may fuse, and may not |
 
 **Fusion.** `float64(x*y) + z` has to round twice, but `go/ssa` leaves no trace of that conversion. So the backend must

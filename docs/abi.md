@@ -62,6 +62,16 @@ object has their addresses.
   functions. So a caller does not have to know which of the two it calls, and `path.F$code` ignores the object.
 - A call checks the value for nil, loads the code from the object and calls it.
 
+## Methods in interfaces
+
+A call of `x.M` checks the first word of `x` for nil, loads the address of the function from the
+[[arc#Interfaces|`Itab`]], and calls it with the data word as the first argument, as a borrowed `ref`. This is the
+convention of function values, with the word in the place of the closure object.
+
+- If the type of the value is a pointer, map, channel or function, the method itself has this signature.
+- For the others, `path.T.M$word` gets the receiver from the word and calls the method. It is the one that descriptors
+  and itabs have.
+
 ## Large values
 
 LLVM can use a whole struct or array as one value, but it splits it into scalars. That gets slow for hundreds of them, and
@@ -93,7 +103,10 @@ rejects a signature with an integer below 32 bits, with an aggregate, or with mo
 | `zgo_panic_bounds(i64 index, i64 limit, i32 check)` | ends the program: an index or the bound of a slice is out of range. `check` is a `BoundsCheck` in [runtime/abi.zig](../runtime/abi.zig), which says what `index` and `limit` are |
 | `zgo_panic_assertion(ptr interface, ptr dynamic, ptr asserted)` | ends the program: a type assertion failed. The arguments are descriptors, and `dynamic` is null for a nil interface |
 
-These are in [runtime/arithmetic.zig](../runtime/arithmetic.zig) and [runtime/panic.zig](../runtime/panic.zig).
+| `zgo_itab(ptr interface, ptr type) -> ptr` | the `Itab` of the type for an interface with methods, or null if the type is null or lacks one of them |
+
+These are in [runtime/arithmetic.zig](../runtime/arithmetic.zig), [runtime/interface.zig](../runtime/interface.zig) and
+[runtime/panic.zig](../runtime/panic.zig).
 
 A string is a `ref` and a length in the following ones, and `ptr type` is the descriptor of an element. A `ref` that they
 return is `owned`. One without any bytes behind it can be null.
@@ -135,8 +148,6 @@ program ends with code 0.
 A package-level variable is data with the name in GSIR. `path.init` gives it its value, and
 [src/mir/static.zig](../src/mir/static.zig) does what it can of that at compile time, as [[mir#Static data]] describes. If
 nothing is left, the driver does not call the function.
-
-The functions of methods in [[arc|type descriptors]] are null, because nothing makes them yet (T16).
 
 ## Slices and strings
 

@@ -44,6 +44,8 @@ func main() {
 			cases.Assert(input(), 0, 2)
 		case "Call":
 			cases.Call(input(), 3, 1)
+		case "Dynamic":
+			cases.Dynamic(input(), 3, 7)
 		case "Range":
 			cases.Range(input(), 0, 1)
 		}
@@ -100,6 +102,11 @@ func main() {
 	for n := range int64(12) {
 		for i := range int64(2) {
 			try("Call", func(in *cases.Input, n int64) int64 { return cases.Call(in, n, i) }, n, i)
+		}
+	}
+	for n := range int64(19) {
+		for i := range int64(9) {
+			try("Dynamic", func(in *cases.Input, n int64) int64 { return cases.Dynamic(in, n, i) }, n, i)
 		}
 	}
 }

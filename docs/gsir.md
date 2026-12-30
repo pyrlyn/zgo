@@ -308,7 +308,7 @@ A float that does not fit into the integer type converts to some value and does 
 
 | Code | Text | `go/ssa` | Meaning | Traps |
 |---|---|---|---|---|
-| 64 | `makeclosure f [x, y]` | `ssa.MakeClosure` | `f` with its free variables; as many values as it has | |
+| 64 | `makeclosure f [x, y]` | `ssa.MakeClosure` | `f` with its free variables; as many values as it has | an interface that is nil, if `f` is a bound method |
 | 65 | `makeslice len, cap` | `ssa.MakeSlice` | lengths have any integer type | `len` negative or too large, then `cap` smaller than `len` or too large |
 | 66 | `makemap n` | `ssa.MakeMap` | `n` is a hint: none, or any integer. A negative one is ignored, as stock Go does | |
 | 67 | `makechan n` | `ssa.MakeChan` | | `n` negative or too large |
@@ -452,7 +452,8 @@ methods are sorted like those of an interface, and promoted ones are included.
   nothing else in the file uses them, because other packages refer to the [[arc#Symbols|descriptors]] that this one makes.
   Generic types and those of functions are not among them.
 - It also has those of instances, unnamed types and types of functions that can get into an interface: the type of an
-  operand of `makeinterface` in the file, and every type that reflection reaches from there, such as those of elements,
+  operand of `makeinterface` in the file, the type of a `typeassert` that is not an interface, whose descriptor is
+  compared with that of a value, and every type that reflection reaches from there, such as those of elements,
   fields and parameters, and pointers to named types. Several files can have the same set, and they are equal.
 - Interfaces and types without methods have no entry.
 - The function takes a receiver of exactly the entry's type. For the pointer to a type with value methods it is a

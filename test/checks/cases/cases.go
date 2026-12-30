@@ -467,3 +467,89 @@ func Call(in *Input, n, i int64) int64 {
 	}
 	return 0
 }
+
+type Summer interface{ Sum(n int64) int64 }
+
+// Dynamic calls, converts and compares interfaces.
+func Dynamic(in *Input, n, i int64) int64 {
+	x, y := in.Anys[i], in.Anys[i]
+	switch n {
+	case 0:
+		return x.(Summer).Sum(1)
+	case 1:
+		return x.(interface{ Sum(n int64) int64 }).Sum(1)
+	case 2:
+		_, ok := x.(Summer)
+		return bit(ok)
+	case 3:
+		return bit(x == y)
+	case 4:
+		return bit(x == in.Anys[(i+1)%9])
+	case 5:
+		return bit([2]any{1, x} == [2]any{1, y}) + 2*bit([2]any{1, x} == [2]any{2, y})
+	case 6:
+		type named struct {
+			name string
+			x    any
+		}
+		return bit(any(named{"a", x}) == any(named{"a", y})) + 2*bit(any(named{"a", x}) == any(named{"b", y}))
+	case 7:
+		return int64(in.NoShape.Area())
+	case 8:
+		// A nil interface has no method value, even if nothing calls it.
+		area := in.NoShape.Area
+		return bit(area != nil)
+	case 9:
+		// gc calls the method directly if it knows the type, and then has
+		// another text.
+		var none *Point
+		return []Summer{&Point{X: 1}, none}[i&1].Sum(1)
+	case 10:
+		return in.Shape.(Summer).Sum(1)
+	case 11:
+		return in.NoShape.(Summer).Sum(1)
+	case 12:
+		var s Summer
+		s, ok := in.Shape.(Summer)
+		return bit(s == nil) + 2*bit(ok)
+	case 13:
+		return []Summer{Holder{}, &Holder{Point: &Point{X: 1}}}[i&1].Sum(1)
+	case 14:
+		return []Summer{&Holder{}, Holder{Point: &Point{X: 1}}}[i&1].Sum(1)
+	case 15:
+		// The method is that of an embedded interface.
+		wide, _ := x.(wide)
+		return wide.Sum(1)
+	case 16:
+		wide, _ := x.(wide)
+		return callSum(wide)
+	case 17:
+		sum := bind[wide](nil)
+		return bit(sum != nil)
+	case 18:
+		s, _ := x.(Summer)
+		_ = s.(Summer)
+		sum := s.Sum
+		return sum(1)
+	}
+	return 0
+}
+
+type wide interface {
+	Summer
+	isWide()
+}
+
+func (p Point) isWide() {}
+
+func callSum(w wide) int64 {
+	sum := w.Sum
+	return sum(1)
+}
+
+func bind[S Summer](s S) func(int64) int64 { return s.Sum }
+
+// pointers makes interfaces that need no object.
+func pointers(p *Point, m map[string]int, c chan int, f func(), o One, a [1]*Point) [9]any {
+	return [9]any{p, m, c, f, o, a, Summer(p), 7, "text"}
+}

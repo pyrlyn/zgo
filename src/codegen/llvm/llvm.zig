@@ -285,9 +285,14 @@ pub const Module = struct {
         return global;
     }
 
+    /// A variable that is in the module already.
+    pub fn find(module: Module, name: [:0]const u8) ?*Value {
+        return c.LLVMGetNamedGlobal(module.handle, name);
+    }
+
     /// The address of a variable, which another module can have.
     pub fn external(module: Module, name: [:0]const u8) *Value {
-        return c.LLVMGetNamedGlobal(module.handle, name) orelse
+        return module.find(name) orelse
             c.LLVMAddGlobal(module.handle, module.context.intType(8), name);
     }
 

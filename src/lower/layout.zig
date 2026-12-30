@@ -49,6 +49,15 @@ pub const Layouts = struct {
     /// Every type once, after those of which its values consist.
     order: []const TypeIndex,
 
+    /// A value is a reference and nothing around it. A method gets it as the
+    /// word that an interface has.
+    pub fn isReference(layouts: Layouts, t: TypeIndex) bool {
+        return layouts.of(t).isDirect() and switch (layouts.file.typ(layouts.file.underlying(t)).*) {
+            .array, .@"struct" => false,
+            else => true,
+        };
+    }
+
     /// Fails for types that are too large. The file has to be verified.
     pub fn init(arena: Allocator, file: *const File, problem: *gsir.Problem) gsir.Error!Layouts {
         const all = try arena.alloc(Layout, file.types.len);
@@ -136,18 +145,6 @@ pub const Layouts = struct {
         return bits;
     }
 };
-
-/// The name of the descriptor of a type with this text.
-pub fn descriptorSymbol(arena: Allocator, text: []const u8) Allocator.Error![:0]const u8 {
-    // Quotes are around tags, and those can have any character, also some that
-    // mean something to linkers.
-    if (text.len <= 200 and std.mem.findScalar(u8, text, '"') == null) {
-        return std.fmt.allocPrintSentinel(arena, "type:{s}", .{text}, 0);
-    }
-    var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(text, &digest, .{});
-    return std.fmt.allocPrintSentinel(arena, "type:sha256:{x}", .{&digest}, 0);
-}
 
 fn tooLarge(arena: Allocator, t: TypeIndex, text: []const u8, problem: *gsir.Problem) gsir.Error {
     problem.* = .{ .text = try std.fmt.allocPrint(arena, "type {d}: {s}", .{ @backingInt(t), text }) };

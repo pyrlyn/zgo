@@ -50,9 +50,22 @@ pub const Interface = extern struct {
     data: ?*const anyopaque,
 };
 
+/// The type of a value in an interface with methods, and how to call them. The
+/// functions follow in memory, in the order of the methods of the interface. A
+/// program can have several tables for the same two types.
 pub const Itab = extern struct {
     interface: *const Type,
     type: *const Type,
+
+    /// They are like `Method.function`.
+    pub fn functions(itab: *const Itab) [*]const ?*const anyopaque {
+        return @ptrCast(@as([*]const Itab, @ptrCast(itab)) + 1);
+    }
+
+    /// The offset of the function of a method of the interface.
+    pub fn offset(method: u64) u64 {
+        return @sizeOf(Itab) + method * word;
+    }
 };
 
 /// The numbers of `reflect.Kind`.

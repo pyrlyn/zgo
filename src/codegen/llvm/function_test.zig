@@ -12,6 +12,7 @@ const programs = @import("descriptor_test.zig");
 const function = @import("function.zig");
 const llvm = @import("llvm.zig");
 const object = @import("object.zig");
+const Types = @import("../../lower/symbol.zig").Types;
 const Target = programs.Target;
 
 /// A package after lowering.
@@ -55,7 +56,7 @@ fn addWrappers(m: *mir.Module, package: []const u8) !void {
 /// Makes an object, and returns it.
 fn compile(arena: Allocator, m: *const mir.Module, package: ?*const Package, options: object.Options) ![]const u8 {
     var problem: []const u8 = "";
-    const types: ?object.Types = if (package) |p| .{ .file = p.lowered.file, .used = p.lowered.descriptors } else null;
+    const types: ?Types = if (package) |p| p.lowered.types else null;
     return object.make(arena, testing.allocator, m, types, options, &problem) catch |err| {
         std.debug.print("{s}\n", .{problem});
         return err;
@@ -186,6 +187,20 @@ test "compiled programs do the same as those of stock Go" {
     operationsOf(&.{&checks.packages[0].lowered.module}, &tested);
     const results = try programs.run(arena, checks.dir, &.{checks.stock}, null);
 
+    const pointers = for (checks.packages[0].lowered.module.functions.items) |f| {
+        if (std.mem.endsWith(u8, f.name, "cases.pointers")) break f;
+    } else unreachable;
+    for (pointers.blocks.items) |block| for (block.instructions.items) |in| try testing.expect(in.op != .alloc and in.op != .call);
+
+    // The itab of *Square needs a method that a wrong file does not have.
+    var wrong = checks.packages[0].lowered.types;
+    var file = wrong.file.*;
+    file.method_sets = &.{};
+    wrong.file = &file;
+    var text: []const u8 = "";
+    try testing.expectError(error.Failed, object.make(arena, testing.allocator, &checks.packages[0].lowered.module, wrong, .{}, &text));
+    try testing.expect(std.mem.endsWith(u8, text, "for an interface is missing"));
+
     var data_dir = testing.tmpDir(.{});
     defer data_dir.cleanup();
     const data: Program = try .init(arena, data_dir.dir, "data", &.{"cases"});
@@ -200,7 +215,7 @@ test "compiled programs do the same as those of stock Go" {
 
         const checks_exe = try checks.build(level, null);
         try expectSameLines(results, try programs.run(arena, checks.dir, &.{checks_exe}, null));
-        for ([_][]const u8{ "Index", "Slice", "Pointer", "Assert", "Call", "Range" }) |name| try checks.expectSamePanic(checks_exe, name);
+        for ([_][]const u8{ "Index", "Slice", "Pointer", "Assert", "Call", "Dynamic", "Range" }) |name| try checks.expectSamePanic(checks_exe, name);
 
         const data_exe = try data.build(level, null);
         try expectSameLines(texts, try programs.run(arena, data.dir, &.{data_exe}, null));
