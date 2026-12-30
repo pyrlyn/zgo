@@ -37,7 +37,7 @@ func TestRun(t *testing.T) {
 		{[]string{"encode", "-tags=good"}, 2, "", usage},
 		{[]string{"encode", "-test"}, 2, "", "flag provided but not defined: -test\n" + usage},
 		{[]string{"encode", "-o=broken"}, 1, "", "main.go:3:23: undefined: value\n"},
-		{[]string{"encode", "-o=out", "-tags=good"}, 0, "", ""},
+		{[]string{"encode", "-o=out", "-tags=good", "-text"}, 0, "example.com/!app.gsir\n", ""},
 	}
 	for _, tt := range tests {
 		var stdout, stderr bytes.Buffer

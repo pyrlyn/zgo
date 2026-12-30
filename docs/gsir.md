@@ -12,10 +12,10 @@ GSIR (Go SSA IR) is the file that `zgo-front` writes and the Zig backend reads, 
 type-checked package as SSA: Go's operations with Go's types, before anything about memory layout or reference counts.
 [[Architecture]] shows where it sits.
 
-[frontend/emit](../frontend/emit) is the encoder, which `zgo-front encode` runs. The decoder and verifier are task T08
-([PLAN.md](../PLAN.md)) and do not exist yet. The base of this note is what `golang.org/x/tools/go/ssa` v0.54.0 really produces with Go 1.27. The rules
-about blocks, recover blocks and `defer` were checked on the 39,795 functions of `net/http`, the Go compiler and their
-dependencies.
+[frontend/emit](../frontend/emit) is the encoder, which `zgo-front encode` runs. [src/gsir](../src/gsir) has the decoder,
+the verifier and the printer, which `zgo dump gsir` runs. The base of this note is what `golang.org/x/tools/go/ssa`
+v0.54.0 really produces with Go 1.27. The rules about blocks, recover blocks and `defer` were checked on the 39,795
+functions of `net/http`, the Go compiler and their dependencies.
 
 Three rules explain most choices:
 
@@ -89,7 +89,8 @@ allocates more than a fixed multiple of the file's size. It rejects:
 - anything that breaks a rule in this note about types, operands, blocks or functions.
 
 The checksum finds damage. It does not replace the checks, because a frontend with a bug writes a correct checksum too.
-The first three points and the checksum belong to the decoder, the rest to the verifier.
+The decoder checks the first three points, the checksum, and that strings, types and constants are there once. The
+verifier checks the rest. Its errors name the entry or the instruction, and have no offset.
 
 ## Packages
 
@@ -227,7 +228,8 @@ terminator.
 
 **The recover block** runs after a deferred call has recovered a panic of this function. It loads the results
 and returns, so it only has `load` and `return`, and uses what block 0 defines before its first instruction that can
-trap. A function has a recover block exactly if it has `defer` without `on`, or calls `deferstack`.
+trap. (`load` and `store` with a variable's address, from `local`, `new` or a global, cannot.) A function has a recover
+block exactly if it has `defer` without `on`, or calls `deferstack`.
 
 ## Instructions
 
@@ -258,7 +260,8 @@ escape analysis decides again. `load` and `store` have no synchronization.
 
 ### Arithmetic and comparison
 
-Both operands have the same type, except in shifts. The result of arithmetic has that type, of comparisons a boolean one.
+Both operands have the same type, except in shifts; those of `eql` and `neq` can also differ as in `changetype`. The
+result of arithmetic has that type, of comparisons a boolean one.
 
 | Codes | Text | `go/ssa` | On | Meaning | Traps |
 |---|---|---|---|---|---|

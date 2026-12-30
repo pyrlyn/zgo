@@ -6,9 +6,9 @@ If an AGENTS.md or CLAUDE.md exists higher in the tree, follow it too; on confli
 
 zgo is an ahead-of-time Go compiler whose backend is written in Zig. It is planned to compile Go
 through LLVM to native code and to manage memory with automatic reference counting instead of a
-tracing garbage collector. The build, the `zgo` command line (`help`, `version`), the LLVM C API
-binding, the `zgo-front` package loader, the run-pass test harness and the ARC cost benchmark exist;
-zgo cannot compile Go programs yet. `PLAN.md` holds the design and every task.
+tracing garbage collector. The build, the `zgo` command line (`dump gsir`, `help`, `version`), the
+LLVM C API binding, `zgo-front`, the GSIR reader, the run-pass test harness and the ARC cost benchmark
+exist; zgo cannot compile Go programs yet. `PLAN.md` holds the design and every task.
 
 | Path | Role |
 | --- | --- |
