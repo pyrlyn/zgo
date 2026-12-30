@@ -26,14 +26,14 @@ pub const Header = extern struct {
 /// The memory of a Go slice, without its capacity.
 pub fn Slice(comptime T: type) type {
     return extern struct {
-        /// Undefined if there are no items.
-        ptr: [*]const T,
-        len: u64,
+        /// Can also be null if there are no items.
+        ptr: ?[*]const T = null,
+        len: u64 = 0,
 
         pub const Item = T;
 
         pub fn get(slice: @This()) []const T {
-            return if (slice.len == 0) &.{} else slice.ptr[0..@intCast(slice.len)];
+            return if (slice.len == 0) &.{} else slice.ptr.?[0..@intCast(slice.len)];
         }
     };
 }

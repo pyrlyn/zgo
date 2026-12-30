@@ -27,8 +27,9 @@ pub const CodeModel = enum(c_int) { default, jit_default, tiny, small, kernel, m
 pub const DiagnosticHandler = fn (*DiagnosticInfo, ?*anyopaque) callconv(.c) void;
 pub const DiagnosticSeverity = enum(c_int) { @"error", warning, remark, note, _ };
 pub const CallConv = enum(c_uint) { c = 0, fast = 8 };
+pub const UnnamedAddr = enum(c_int) { none, local, global };
 pub const IntPredicate = enum(c_int) { eq = 32, ne, ugt, uge, ult, ule, sgt, sge, slt, sle };
-pub const Linkage = enum(c_int) { external, available_externally, link_once_any, link_once_odr, _ };
+pub const Linkage = enum(c_int) { external, available_externally, link_once_any, link_once_odr, private = 9, _ };
 pub const Opcode = enum(c_int) {
     add = 8,
     fadd,
@@ -54,6 +55,8 @@ pub const Opcode = enum(c_int) {
     sitofp,
     fptrunc,
     fpext,
+    ptrtoint,
+    inttoptr,
 };
 pub const RealPredicate = enum(c_int) { oeq = 1, ogt, oge, olt, ole, une = 14 };
 pub const RelocMode = enum(c_int) { default, static, pic, dynamic_no_pic, ropi, rwpi, ropi_rwpi };
@@ -81,6 +84,7 @@ pub extern fn LLVMSetInitializer(global: *Value, constant: *Value) void;
 pub extern fn LLVMSetGlobalConstant(global: *Value, is_constant: Bool) void;
 pub extern fn LLVMIsDeclaration(global: *Value) Bool;
 pub extern fn LLVMSetLinkage(global: *Value, linkage: Linkage) void;
+pub extern fn LLVMSetUnnamedAddress(global: *Value, unnamed: UnnamedAddr) void;
 pub extern fn LLVMSetVisibility(global: *Value, visibility: Visibility) void;
 pub extern fn LLVMSetAlignment(value: *Value, bytes: c_uint) void;
 pub extern fn LLVMIntTypeInContext(context: *Context, bits: c_uint) *Type;

@@ -60,18 +60,17 @@ fn isSupported(code: Code) bool {
         .phi, .add, .sub, .mul, .quo, .rem, .@"and", .@"or", .xor, .andnot, .shl, .shr => true,
         .eql, .neq, .lss, .leq, .gtr, .geq, .not, .neg, .com, .changetype, .convert => true,
         .local, .load, .store, .slicetoarray, .slice, .fieldaddr, .field, .indexaddr, .index => true,
-        .typeassert, .typeassertok => true,
+        .new, .makeslice, .range, .next, .typeassert, .typeassertok => true,
         .extract, .call, .jump, .@"if", .@"return" => true,
-        .new, .changeinterface, .makeinterface => false,
-        .makeclosure, .makeslice, .makemap, .makechan => false,
-        .lookup, .lookupok, .mapupdate, .range, .next => false,
+        .changeinterface, .makeinterface => false,
+        .makeclosure, .makemap, .makechan => false,
+        .lookup, .lookupok, .mapupdate => false,
         .recv, .recvok, .send, .select, .trysel => false,
         .go, .@"defer", .rundefers, .panic => false,
     };
 }
 
-/// Functions of the runtime that lowering calls. runtime/arithmetic.zig and
-/// runtime/panic.zig have them.
+/// Functions of runtime/ that lowering calls, and one of C.
 const Runtime = enum {
     zgo_complex_div,
     zgo_panic_divide,
@@ -79,15 +78,57 @@ const Runtime = enum {
     zgo_panic_nil,
     zgo_panic_bounds,
     zgo_panic_assertion,
+    zgo_make_slice,
+    zgo_grow,
+    zgo_copy,
+    zgo_clear,
+    zgo_check_unsafe,
+    memcmp,
+    zgo_equal,
+    zgo_compare_strings,
+    zgo_concat,
+    zgo_decode_rune,
+    zgo_string_to_bytes,
+    zgo_bytes_to_string,
+    zgo_count_runes,
+    zgo_string_to_runes,
+    zgo_runes_to_string,
+    zgo_rune_to_string,
 
     fn signature(f: Runtime) mir.Signature {
         const f64s: []const mir.Typed = &.{ .{ .type = .f64 }, .{ .type = .f64 }, .{ .type = .f64 }, .{ .type = .f64 } };
+        const size: mir.Typed = .{ .type = .i64 };
+        const int: mir.Typed = .{ .type = .i32 };
+        const address: mir.Typed = .{ .type = .ref, .kind = .borrowed };
+        const object: mir.Typed = .{ .type = .ref, .kind = .owned };
+        const descriptor: mir.Typed = .{ .type = .ptr };
         return switch (f) {
             .zgo_complex_div => .{ .params = f64s, .results = f64s[0..2], .nounwind = true, .c_abi = true },
             .zgo_panic_divide, .zgo_panic_shift, .zgo_panic_nil => panic(&.{}),
             .zgo_panic_bounds => panic(&.{ .{ .type = .i64 }, .{ .type = .i64 }, .{ .type = .i32 } }),
-            .zgo_panic_assertion => panic(&.{ .{ .type = .ptr }, .{ .type = .ptr }, .{ .type = .ptr } }),
+            .zgo_panic_assertion => panic(&.{ descriptor, descriptor, descriptor }),
+            .zgo_make_slice => known(&.{ descriptor, size, size }, &.{object}),
+            .zgo_grow => known(&.{ descriptor, address, size, size, size }, &.{ object, size }),
+            .zgo_copy => known(&.{ descriptor, address, address, size }, &.{}),
+            .zgo_clear => known(&.{ descriptor, address, size }, &.{}),
+            .zgo_check_unsafe => known(&.{ size, size, size, int }, &.{}),
+            .memcmp => known(&.{ address, address, size }, &.{int}),
+            .zgo_equal => known(&.{ descriptor, address, address }, &.{int}),
+            .zgo_compare_strings => known(&.{ address, size, address, size }, &.{int}),
+            .zgo_concat => known(&.{ address, size }, &.{ object, size }),
+            .zgo_decode_rune => known(&.{ address, size, size }, &.{ int, size }),
+            .zgo_string_to_bytes => known(&.{ address, size }, &.{ object, size }),
+            .zgo_bytes_to_string => known(&.{ address, size }, &.{object}),
+            .zgo_count_runes => known(&.{ address, size }, &.{size}),
+            .zgo_string_to_runes => known(&.{ address, size, size }, &.{ object, size }),
+            .zgo_runes_to_string => known(&.{ address, size }, &.{ object, size }),
+            .zgo_rune_to_string => known(&.{size}, &.{ object, size }),
         };
+    }
+
+    /// A panic in one ends the program until T34.
+    fn known(params: []const mir.Typed, results: []const mir.Typed) mir.Signature {
+        return .{ .params = params, .results = results, .nounwind = true, .c_abi = true };
     }
 
     fn panic(params: []const mir.Typed) mir.Signature {
@@ -108,6 +149,8 @@ const Lowering = struct {
     /// The same by name. A program can have two names for one function.
     names: std.StringHashMapUnmanaged(mir.FunctionIndex) = .empty,
     problem: *gsir.Problem,
+    /// How many places make objects.
+    sites: u32 = 0,
     /// What is lowered now.
     pos: gsir.Position = .{},
 
@@ -226,7 +269,9 @@ const Body = struct {
     f: *const gsir.Function,
     scratch: Allocator,
     b: mir.Builder,
-    /// By the number of the local value. A tuple has several values.
+    /// By the number of the local value. A tuple has several values, and a
+    /// range iterator too: the string, its length and the address of the index.
+    /// A string in `concatenated` can have those of its parts.
     locals: []([]const Value) = &.{},
     types: []TypeIndex = &.{},
     /// Whether a local value is an address that cannot be null.
@@ -234,10 +279,15 @@ const Body = struct {
     /// The variables with references that `local` makes in a block after the
     /// entry, by the instruction. The entry has set them to zero.
     variables: std.AutoHashMapUnmanaged(*const gsir.Instruction, Value) = .empty,
+    /// The concatenations of strings that only another one in the same block
+    /// uses, which can then make one string of all parts.
+    concatenated: std.DynamicBitSetUnmanaged = .{},
     /// The number of the first value that each block defines.
     firsts: []u32 = &.{},
     /// The block that is lowered now.
     block: u32 = 0,
+    /// The number that the value of the instruction gets.
+    next: u32 = 0,
 
     fn lower(body: *Body) Error!void {
         const f = body.f;
@@ -256,6 +306,7 @@ const Body = struct {
         body.types = types.items;
         body.locals = try body.scratch.alloc([]const Value, body.types.len);
         body.not_null = try .initEmpty(body.scratch, body.types.len);
+        try body.findConcatenated();
 
         // The blocks of MIR have the same numbers, and those that lowering
         // adds come after them.
@@ -277,6 +328,34 @@ const Body = struct {
         // order, the recover block.
         const graph: Graph = try .init(body.scratch, try f.successors(body.scratch));
         for (graph.order) |i| try body.lowerBlock(i);
+    }
+
+    fn findConcatenated(body: *Body) Error!void {
+        const file = body.l.file;
+        body.concatenated = try .initEmpty(body.scratch, body.types.len);
+        var used: std.DynamicBitSetUnmanaged = try .initEmpty(body.scratch, body.types.len);
+        // The block that has the only use of a value by a concatenation.
+        const users = try body.scratch.alloc(?u32, body.types.len);
+        @memset(users, null);
+        for (body.f.blocks, 0..) |block, i| for (block) |in| {
+            const joins = in.op == .add and file.underlying(in.type) == .string;
+            var operands: std.ArrayList(Operand) = .empty;
+            try in.op.uses(body.scratch, &operands);
+            for (operands.items) |operand| {
+                if (operand.kind() != .local) continue;
+                const local = operand.index();
+                users[local] = if (joins and !used.isSet(local)) @intCast(i) else null;
+                used.set(local);
+            }
+        };
+        for (body.f.blocks, body.firsts, 0..) |block, first, i| {
+            var next = first;
+            for (block) |in| {
+                if (in.type == .none) continue;
+                if (in.op == .add and users[next] == @as(u32, @intCast(i))) body.concatenated.set(next);
+                next += 1;
+            }
+        }
     }
 
     fn phiCount(block: []const gsir.Instruction) usize {
@@ -305,6 +384,7 @@ const Body = struct {
                 .line = if (in.pos.file == .none) 0 else in.pos.line,
                 .column = if (in.pos.file == .none) 0 else in.pos.column,
             };
+            body.next = next;
             const values = try body.instruction(in);
             if (in.type == .none) continue;
             body.locals[next] = values;
@@ -338,6 +418,7 @@ const Body = struct {
     fn instruction(body: *Body, in: *const gsir.Instruction) Error![]const Value {
         switch (in.op) {
             .add, .sub, .mul, .quo, .rem, .@"and", .@"or", .xor, .andnot => |o| {
+                if (body.l.file.underlying(in.type) == .string) return body.concatenation(o);
                 return body.one(try body.arithmetic(in.op, in.type, try body.value(o.x), try body.value(o.y)));
             },
             .shl, .shr => |o| return body.one(try body.shift(in.op, in.type, o)),
@@ -355,6 +436,11 @@ const Body = struct {
             .convert => |x| return body.one(try body.conversion(body.typeOf(x), in.type, try body.value(x))),
 
             .local => return body.one(try body.makeLocal(in)),
+            .new => {
+                const t = body.l.file.typ(in.type).pointer;
+                _ = try body.l.typeOf(t);
+                return body.one(try body.as(try body.new(t), try body.l.typeOf(in.type)));
+            },
             .load => |p| return body.one(try body.load(try body.typeAt(p), try body.checked(p))),
             .store => |o| {
                 const address = try body.checked(o.address);
@@ -381,6 +467,21 @@ const Body = struct {
                 );
                 return body.one(try body.partOf(s, 0));
             },
+            .makeslice => |o| {
+                const elem = body.l.file.typ(body.l.file.underlying(in.type)).slice;
+                const len = (try body.index(o.len)).value;
+                const cap = (try body.index(o.cap)).value;
+                const first = (try body.callRuntime(.zgo_make_slice, &.{ try body.descriptor(elem), len, cap }))[0];
+                return body.one(try body.makeSlice(in.type, first, len, cap));
+            },
+            .range => |x| {
+                if (body.l.file.underlying(body.typeOf(x)) != .string) return body.l.unsupported("a loop over a value of type {s}", .{body.l.texts[@backingInt(body.typeOf(x))]});
+                const parts = try body.partsOf(try body.value(x));
+                const index_address = try body.stack(.i64);
+                try body.effect(.{ .store = .{ .value = try body.int(.i64, 0), .address = index_address } });
+                return body.scratch.dupe(Value, &.{ parts[0], parts[1], index_address });
+            },
+            .next => |iterator| return body.nextRune(body.locals[iterator.index()][0..3].*),
             .typeassert, .typeassertok => |o| return body.assertion(o, in.op == .typeassertok),
 
             // A part that is not used can have any type in GSIR.
@@ -449,7 +550,11 @@ const Body = struct {
             }),
             .float => |x| body.float(t, x),
             .complex => |x| body.make(t, &.{ try body.float(body.partType(t), x[0]), try body.float(body.partType(t), x[1]) }),
-            .string => body.l.unsupported("a string constant", .{}),
+            .string => |x| {
+                const text = body.l.file.string(x);
+                if (text.len == 0) return body.add(.zero, t);
+                return body.make(t, &.{ try body.add(.{ .bytes = .{ .content = .{ .text = text } } }, .ref), try body.int(.i64, @intCast(text.len)) });
+            },
         };
     }
 
@@ -472,7 +577,7 @@ const Body = struct {
     /// their objects alive.
     fn add(body: *Body, op: mir.Op, t: mir.Type) Allocator.Error!Value {
         const kind: mir.Kind = switch (op) {
-            .zero, .address, .stack => .unmanaged,
+            .zero, .address, .bytes, .stack => .unmanaged,
             .load => .borrowed,
             else => kind: {
                 var uses: std.ArrayList(Value) = .empty;
@@ -512,12 +617,17 @@ const Body = struct {
         return body.add(.{ .float = .{ .bits = @fromBackingInt(bits) } }, t);
     }
 
+    fn callRuntime(body: *Body, f: Runtime, args: []const Value) Allocator.Error![]const Value {
+        const i = try body.l.runtimeFunction(f);
+        return body.b.add(.{ .call = .{ .function = i, .args = try body.l.module.arena.dupe(Value, args) } }, f.signature().results);
+    }
+
     /// Goes on in a new block, unless the condition holds. Then the program
     /// ends in a function of the runtime.
     fn failIf(body: *Body, condition: Value, f: Runtime, args: []const Value) Allocator.Error!void {
         const here = body.b.block;
         const bad = try body.b.startBlock(&.{});
-        try body.effect(.{ .call = .{ .function = try body.l.runtimeFunction(f), .args = try body.l.module.arena.dupe(Value, args) } });
+        _ = try body.callRuntime(f, args);
         try body.end(.@"unreachable");
         const good = try body.b.addBlock(&.{});
         body.b.block = here;
@@ -563,6 +673,21 @@ const Body = struct {
         const variable = try body.stack(t);
         try body.effect(.{ .store = .{ .value = zero, .address = variable } });
         return variable;
+    }
+
+    /// The address of a new object.
+    fn new(body: *Body, t: TypeIndex) Allocator.Error!Value {
+        const site = body.l.sites;
+        body.l.sites += 1;
+        const symbol = try body.descriptorOf(t);
+        return body.b.addOne(.{ .alloc = .{ .descriptor = symbol, .count = try body.int(.i64, 1), .site = site } }, .{ .type = .ref, .kind = .owned });
+    }
+
+    /// The address of memory with this value.
+    fn spill(body: *Body, v: Value) Allocator.Error!Value {
+        const address = try body.stack(body.typed(v).type);
+        try body.effect(.{ .store = .{ .value = v, .address = address } });
+        return address;
     }
 
     fn load(body: *Body, t: mir.Type, address: Value) Allocator.Error!Value {
@@ -686,10 +811,7 @@ const Body = struct {
         const array = file.typ(t).array;
         try body.check(i, try body.knownIndex(array.len), .index);
         // Only memory has parts with a number that is not known here.
-        const m = try body.l.typeOf(t);
-        const copy = try body.stack(m);
-        try body.effect(.{ .store = .{ .value = x, .address = copy } });
-        return body.load(try body.l.typeOf(array.elem), try body.at(copy, i, array.elem));
+        return body.load(try body.l.typeOf(array.elem), try body.at(try body.spill(x), i, array.elem));
     }
 
     fn slice(body: *Body, result: TypeIndex, o: gsir.Op.Slice) Error!Value {
@@ -747,14 +869,139 @@ const Body = struct {
         return body.add(.{ .sub = .{ .a = x, .b = y } }, .i64);
     }
 
+    fn makeSlice(body: *Body, t: TypeIndex, address: Value, len: Value, cap: Value) Error!Value {
+        const m = try body.l.typeOf(t);
+        return body.make(m, &.{ try body.as(address, body.partType(m)), len, cap });
+    }
+
+    /// `append(x, y)`. `y` can be a string.
+    fn append(body: *Body, t: TypeIndex, x: Value, y: Value) Error!Value {
+        const elem = body.l.file.typ(body.l.file.underlying(t)).slice;
+        const len = try body.partOf(x, 1);
+        const count = try body.partOf(y, 1);
+        const new_len = try body.add(.{ .add = .{ .a = len, .b = count } }, .i64);
+        const old = try body.as(try body.partOf(x, 0), .ref);
+        const cap = try body.partOf(x, 2);
+
+        const here = body.b.block;
+        // The sum is negative if it is too large.
+        const is_full = try body.add(.{ .ugt = .{ .a = new_len, .b = cap } }, .i1);
+        const full = try body.b.startBlock(&.{});
+        const grown = try body.callRuntime(.zgo_grow, &.{ try body.descriptor(elem), old, len, cap, count });
+        const next = try body.b.addBlock(&.{ .{ .type = .ref, .kind = .owned }, .{ .type = .i64 } });
+        try body.end(.{ .br = .{ .to = .{ .block = next, .args = grown } } });
+        body.b.block = here;
+        try body.end(.{ .cond_br = .{
+            .condition = is_full,
+            .then = .{ .block = full },
+            .@"else" = .{ .block = next, .args = try body.l.module.arena.dupe(Value, &.{ old, cap }) },
+        } });
+        body.b.block = next;
+
+        const address = body.b.param(0);
+        const new_cap = body.b.param(1);
+        try body.copy(elem, try body.at(address, .{ .value = len }, elem), try body.partOf(y, 0), count);
+        return body.makeSlice(t, address, new_len, new_cap);
+    }
+
+    /// Copies elements to memory that has such elements.
+    fn copy(body: *Body, elem: TypeIndex, to: Value, from: Value, count: Value) Error!void {
+        const of = body.l.layouts.of(elem);
+        if (of.size == 0) return;
+        if (of.pointer_bytes > 0) {
+            _ = try body.callRuntime(.zgo_copy, &.{ try body.descriptor(elem), try body.as(to, .ref), try body.as(from, .ref), count });
+        } else {
+            try body.effect(.{ .move = .{ .to = to, .from = from, .bytes = try body.bytesOf(count, elem) } });
+        }
+    }
+
+    fn bytesOf(body: *Body, count: Value, elem: TypeIndex) Allocator.Error!Value {
+        const size = body.l.layouts.of(elem).size;
+        return body.add(.{ .mul = .{ .a = count, .b = try body.int(.i64, @intCast(size)) } }, .i64);
+    }
+
+    /// `clear(x)` of a slice.
+    fn clear(body: *Body, elem: TypeIndex, x: Value) Error!void {
+        const of = body.l.layouts.of(elem);
+        const address = try body.partOf(x, 0);
+        const count = try body.partOf(x, 1);
+        if (of.pointer_bytes > 0) {
+            _ = try body.callRuntime(.zgo_clear, &.{ try body.descriptor(elem), try body.as(address, .ref), count });
+        } else {
+            try body.effect(.{ .clear = .{ .address = address, .bytes = try body.bytesOf(count, elem) } });
+        }
+    }
+
+    // Strings
+
+    /// `x + y`. If only another concatenation uses the result, this gives the
+    /// parts.
+    fn concatenation(body: *Body, o: gsir.Op.Binary) Error![]const Value {
+        // So that a long chain does not have all numbers of parts.
+        const max_parts = 64;
+        var parts: std.ArrayList(Value) = .empty;
+        for ([_]Operand{ o.x, o.y }) |operand| {
+            const is_part = operand.kind() == .local and body.concatenated.isSet(operand.index());
+            if (is_part) try parts.appendSlice(body.scratch, body.locals[operand.index()]) else try parts.append(body.scratch, try body.value(operand));
+        }
+        if (body.concatenated.isSet(body.next) and parts.items.len < max_parts) return parts.items;
+
+        const string = body.l.types[@backingInt(TypeIndex.string)].?;
+        const all = try body.stack(try body.l.module.aggregateType(.{ .array = .{ .len = parts.items.len, .elem = string } }));
+        for (parts.items, 0..) |part, i| {
+            try body.effect(.{ .store = .{ .value = part, .address = try body.offset(all, i * @sizeOf(abi.String)) } });
+        }
+        const result = try body.callRuntime(.zgo_concat, &.{ all, try body.int(.i64, @intCast(parts.items.len)) });
+        return body.one(try body.make(string, result));
+    }
+
+    /// Whether there is another character in a string, its index and itself.
+    fn nextRune(body: *Body, iterator: [3]Value) Allocator.Error![]const Value {
+        const string, const len, const index_address = iterator;
+        const i = try body.load(.i64, index_address);
+        const ok = try body.add(.{ .ult = .{ .a = i, .b = len } }, .i1);
+        const here = body.b.block;
+
+        const found = try body.b.startBlock(&.{});
+        const byte = try body.load(.i8, try body.offsetBy(string, i));
+        const is_ascii = try body.add(.{ .sge = .{ .a = byte, .b = try body.int(.i8, 0) } }, .i1);
+        const behind = try body.add(.{ .add = .{ .a = i, .b = try body.int(.i64, 1) } }, .i64);
+        const ascii = try body.add(.{ .zext = .{ .a = byte } }, .i32);
+        const several = try body.b.startBlock(&.{});
+        const decoded = try body.callRuntime(.zgo_decode_rune, &.{ string, len, i });
+        // The character, and the index of the next one.
+        const next = try body.b.addBlock(&.{ .{ .type = .i32 }, .{ .type = .i64 } });
+        try body.end(.{ .br = .{ .to = .{ .block = next, .args = decoded } } });
+        body.b.block = found;
+        try body.end(.{ .cond_br = .{
+            .condition = is_ascii,
+            .then = .{ .block = next, .args = try body.l.module.arena.dupe(Value, &.{ ascii, behind }) },
+            .@"else" = .{ .block = several },
+        } });
+
+        body.b.block = here;
+        const zero = try body.int(.i32, 0);
+        try body.end(.{ .cond_br = .{
+            .condition = ok,
+            .then = .{ .block = found },
+            .@"else" = .{ .block = next, .args = try body.l.module.arena.dupe(Value, &.{ zero, i }) },
+        } });
+        body.b.block = next;
+        try body.effect(.{ .store = .{ .value = body.b.param(1), .address = index_address } });
+        return body.scratch.dupe(Value, &.{ ok, i, body.b.param(0) });
+    }
+
     // Interfaces
 
     /// The address of the descriptor of a type.
     fn descriptor(body: *Body, t: TypeIndex) Allocator.Error!Value {
+        return body.add(.{ .address = .{ .symbol = try body.descriptorOf(t) } }, .ptr);
+    }
+
+    fn descriptorOf(body: *Body, t: TypeIndex) Allocator.Error!mir.Symbol {
         const l = body.l;
         try l.descriptors.put(l.module.arena, t, {});
-        const symbol = try layout.descriptorSymbol(l.module.arena, l.texts[@backingInt(t)]);
-        return body.add(.{ .address = .{ .symbol = .{ .name = symbol } } }, .ptr);
+        return .{ .name = try layout.descriptorSymbol(l.module.arena, l.texts[@backingInt(t)]) };
     }
 
     /// The descriptor of the value in an interface, or null.
@@ -916,7 +1163,6 @@ const Body = struct {
         const under = body.l.file.underlying(t);
         const m = try body.l.typeOf(t);
         const o: mir.Op.Binary = .{ .a = x, .b = y };
-        if (under == .string) return body.l.unsupported("the concatenation of strings", .{});
         if (under.isComplex()) return body.complexArithmetic(code, m, x, y);
         if (under.isFloat()) return body.add(switch (code) {
             .add => .{ .fadd = o },
@@ -1007,7 +1253,7 @@ const Body = struct {
                 const nil: mir.Op.Binary = .{ .a = try body.partOf(x, 0), .b = try body.add(.zero, w) };
                 return body.add(if (code == .eql) .{ .eq = nil } else .{ .ne = nil }, .i1);
             };
-            return body.l.unsupported("a comparison of values of type {s}", .{body.l.texts[@backingInt(t)]});
+            return if (under == .string) body.stringComparison(code, o) else body.equality(code, t, o);
         }
         const v: mir.Op.Binary = .{ .a = try body.value(o.x), .b = try body.value(o.y) };
         if (under.isComplex()) {
@@ -1040,6 +1286,51 @@ const Body = struct {
         }, .i1);
     }
 
+    fn stringComparison(body: *Body, code: Code, o: gsir.Op.Binary) Error!Value {
+        const x = try body.partsOf(try body.value(o.x));
+        const y = try body.partsOf(try body.value(o.y));
+        const zero = try body.int(.i32, 0);
+        if (code != .eql and code != .neq) {
+            const order: mir.Op.Binary = .{ .a = (try body.callRuntime(.zgo_compare_strings, &(x ++ y)))[0], .b = zero };
+            return body.add(switch (code) {
+                .lss => .{ .slt = order },
+                .leq => .{ .sle = order },
+                .gtr => .{ .sgt = order },
+                .geq => .{ .sge = order },
+                else => unreachable,
+            }, .i1);
+        }
+        const here = body.b.block;
+        const same_len = try body.add(.{ .eq = .{ .a = x[1], .b = y[1] } }, .i1);
+        const same = try body.b.startBlock(&.{});
+        const different: mir.Op.Binary = .{ .a = (try body.callRuntime(.memcmp, &.{ x[0], y[0], x[1] }))[0], .b = zero };
+        const result = try body.add(if (code == .eql) .{ .eq = different } else .{ .ne = different }, .i1);
+        const next = try body.b.addBlock(&.{.{ .type = .i1 }});
+        try body.end(.{ .br = .{ .to = try body.edgeWith(next, result) } });
+        body.b.block = here;
+        const otherwise = try body.int(.i1, @intFromBool(code == .neq));
+        try body.end(.{ .cond_br = .{ .condition = same_len, .then = .{ .block = same }, .@"else" = try body.edgeWith(next, otherwise) } });
+        body.b.block = next;
+        return body.b.param(0);
+    }
+
+    /// Whether structs, arrays or interfaces are equal, or are not.
+    fn equality(body: *Body, code: Code, t: TypeIndex, o: gsir.Op.Binary) Error!Value {
+        const x = try body.spill(try body.value(o.x));
+        const y = try body.spill(try body.value(o.y));
+        const of = body.l.layouts.of(t);
+        const zero = try body.int(.i32, 0);
+        // Not 0 if they are what `code` asks for, or not 0 if they are not.
+        const result = switch (of.equality) {
+            .bytes => (try body.callRuntime(.memcmp, &.{ x, y, try body.int(.i64, @intCast(of.size)) }))[0],
+            .value => (try body.callRuntime(.zgo_equal, &.{ try body.descriptor(t), x, y }))[0],
+            .never => return body.l.unsupported("a comparison of values of type {s}", .{body.l.texts[@backingInt(t)]}),
+        };
+        const wants_zero = (of.equality == .bytes) == (code == .eql);
+        const both: mir.Op.Binary = .{ .a = result, .b = zero };
+        return body.add(if (wants_zero) .{ .eq = both } else .{ .ne = both }, .i1);
+    }
+
     fn conversion(body: *Body, from: TypeIndex, to: TypeIndex, x: Value) Error!Value {
         const a = body.l.file.underlying(from);
         const b = body.l.file.underlying(to);
@@ -1047,8 +1338,12 @@ const Body = struct {
         const n = try body.l.typeOf(to);
         const o: mir.Op.Unary = .{ .a = x };
         if (!a.isNumber() or !b.isNumber()) {
-            // Between a pointer and an `unsafe.Pointer`.
+            // Between a pointer and an `unsafe.Pointer`, or that and a `uintptr`.
             if (m == n and m == .ref) return x;
+            if (m == .ref and b == .uintptr) return body.add(.{ .ptrtoint = o }, n);
+            if (a == .uintptr and n == .ref) return body.b.addOne(.{ .inttoptr = o }, .{ .type = .ref, .kind = .borrowed });
+            if (b == .string) return body.toString(a, n, x);
+            if (a == .string) return body.fromString(b, n, x);
             return body.l.unsupported("a conversion from {s} to {s}", .{ body.l.texts[@backingInt(from)], body.l.texts[@backingInt(to)] });
         }
         if (a.isInteger() and b.isInteger()) return body.resized(x, m, n, a.isSigned());
@@ -1061,6 +1356,56 @@ const Body = struct {
         if (m == n) return x;
         // Only complex numbers are left.
         return body.make(n, &try body.converted(try body.partsOf(x), body.partType(m), body.partType(n)));
+    }
+
+    /// `from` is an integer, `[]byte` or `[]rune`.
+    fn toString(body: *Body, from: TypeIndex, string: mir.Type, x: Value) Error!Value {
+        const file = body.l.file;
+        if (from.isInteger()) {
+            const number = try body.resized(x, body.typed(x).type, .i64, from.isSigned());
+            return body.make(string, try body.callRuntime(.zgo_rune_to_string, &.{number}));
+        }
+        const address = try body.as(try body.partOf(x, 0), .ref);
+        const len = try body.partOf(x, 1);
+        if (file.underlying(file.typ(from).slice) == .int32) return body.make(string, try body.callRuntime(.zgo_runes_to_string, &.{ address, len }));
+        return body.make(string, &.{ (try body.callRuntime(.zgo_bytes_to_string, &.{ address, len }))[0], len });
+    }
+
+    fn fromString(body: *Body, to: TypeIndex, slice_type: mir.Type, x: Value) Error!Value {
+        const file = body.l.file;
+        const bytes, const len = try body.partsOf(x);
+        if (file.underlying(file.typ(to).slice) == .int32) {
+            const count = (try body.callRuntime(.zgo_count_runes, &.{ bytes, len }))[0];
+            const runes = try body.callRuntime(.zgo_string_to_runes, &.{ bytes, len, count });
+            return body.make(slice_type, &.{ runes[0], count, runes[1] });
+        }
+        const copied = try body.callRuntime(.zgo_string_to_bytes, &.{ bytes, len });
+        return body.make(slice_type, &.{ copied[0], len, copied[1] });
+    }
+
+    /// The smaller or larger one, like the builtins `min` and `max`.
+    fn extreme(body: *Body, builtin: gsir.Builtin, t: TypeIndex, args: []const Operand) Error!Value {
+        const under = body.l.file.underlying(t);
+        const m = try body.l.typeOf(t);
+        var result = try body.value(args[0]);
+        for (args[1..]) |arg| {
+            const o: mir.Op.Binary = .{ .a = result, .b = try body.value(arg) };
+            if (under.isFloat()) {
+                result = try body.add(if (builtin == .min) .{ .fmin = o } else .{ .fmax = o }, m);
+                continue;
+            }
+            const order: mir.Op.Binary = if (under == .string) .{
+                .a = (try body.callRuntime(.zgo_compare_strings, &(try body.partsOf(o.a) ++ try body.partsOf(o.b))))[0],
+                .b = try body.int(.i32, 0),
+            } else o;
+            const signed = under == .string or under.isSigned();
+            const first = try body.add(if (builtin == .min)
+                (if (signed) .{ .sle = order } else .{ .ule = order })
+            else
+                (if (signed) .{ .sge = order } else .{ .uge = order }), .i1);
+            result = try body.add(.{ .select = .{ .condition = first, .then = o.a, .@"else" = o.b } }, m);
+        }
+        return result;
     }
 
     // Calls
@@ -1088,6 +1433,46 @@ const Body = struct {
                     const t = file.underlying(body.typeOf(call.args[0]));
                     if (t != .string and file.typ(t).* != .slice) return body.l.unsupported("the builtin {t} for a value of type {s}", .{ builtin, body.l.texts[@backingInt(t)] });
                     return body.one(try body.partOf(try body.value(call.args[0]), if (builtin == .len) 1 else 2));
+                },
+                .append => {
+                    const x = try body.value(call.args[0]);
+                    return body.one(try body.append(result, x, try body.value(call.args[1])));
+                },
+                .copy => {
+                    const file = body.l.file;
+                    const elem = file.typ(file.underlying(body.typeOf(call.args[0]))).slice;
+                    const to = try body.value(call.args[0]);
+                    const from = try body.value(call.args[1]);
+                    const lens: mir.Op.Binary = .{ .a = try body.partOf(to, 1), .b = try body.partOf(from, 1) };
+                    const count = try body.add(.{ .select = .{ .condition = try body.add(.{ .ult = lens }, .i1), .then = lens.a, .@"else" = lens.b } }, .i64);
+                    try body.copy(elem, try body.partOf(to, 0), try body.partOf(from, 0), count);
+                    return body.one(count);
+                },
+                .clear => {
+                    const t = body.typeOf(call.args[0]);
+                    switch (body.l.file.typ(body.l.file.underlying(t)).*) {
+                        .slice => |elem| try body.clear(elem, try body.value(call.args[0])),
+                        else => return body.l.unsupported("the builtin clear for a value of type {s}", .{body.l.texts[@backingInt(t)]}),
+                    }
+                    return &.{};
+                },
+                .min, .max => return body.one(try body.extreme(builtin, result, call.args)),
+                .add => return body.one(try body.offsetBy(try body.value(call.args[0]), (try body.index(call.args[1])).value)),
+                .slicedata, .stringdata => return body.one(try body.partOf(try body.value(call.args[0]), 0)),
+                .slicefrom, .stringfrom => {
+                    const file = body.l.file;
+                    const address = try body.value(call.args[0]);
+                    const len = (try body.index(call.args[1])).value;
+                    const elem = file.typ(file.underlying(body.typeOf(call.args[0]))).pointer;
+                    const is_string = builtin == .stringfrom;
+                    _ = try body.callRuntime(.zgo_check_unsafe, &.{
+                        try body.add(.{ .ptrtoint = .{ .a = address } }, .i64),
+                        len,
+                        try body.int(.i64, @intCast(body.l.layouts.of(elem).size)),
+                        try body.int(.i32, @intFromBool(is_string)),
+                    });
+                    if (!is_string) return body.one(try body.makeSlice(result, address, len, len));
+                    return body.one(try body.make(try body.l.typeOf(result), &.{ try body.as(address, .ref), len }));
                 },
                 else => return body.l.unsupported("the builtin {t}", .{builtin}),
             },
@@ -1167,19 +1552,15 @@ test "an instruction that is not supported yet gives an error that names it" {
 
 test "operands, types and calls that are not supported yet give an error" {
     const int: Operand = .init(.constant, 0);
-    const string: Operand = .init(.constant, 1);
-    const no_string: Operand = .init(.constant, 2);
     const no_shape: Operand = .init(.constant, 3);
     const shape: TypeIndex = @fromBackingInt(TypeIndex.first + 2);
     const function: Operand = .init(.function, 0);
     const Case = struct { []const u8, TypeIndex, gsir.Op };
     const cases: []const Case = &.{
         .{ "an address as a constant", .unsafe_pointer, .{ .changetype = .init(.constant, 5) } },
-        .{ "a string constant", .string, .{ .changetype = string } },
-        .{ "a comparison of values of type string", .bool, .{ .eql = .{ .x = no_string, .y = no_string } } },
-        .{ "the concatenation of strings", .string, .{ .add = .{ .x = no_string, .y = no_string } } },
         .{ "the builtin len for a value of type map[int]int", .int, .{ .call = .{ .callee = .{ .builtin = .len }, .args = &.{.init(.constant, 4)} } } },
-        .{ "a conversion from int to string", .string, .{ .convert = int } },
+        .{ "the builtin clear for a value of type map[int]int", .none, .{ .call = .{ .callee = .{ .builtin = .clear }, .args = &.{.init(.constant, 4)} } } },
+        .{ "a loop over a value of type map[int]int", .none, .{ .range = .init(.constant, 4) } },
         .{ "an assertion to an interface with methods", shape, .{ .typeassert = .{ .x = no_shape, .type = shape } } },
         .{ "a package-level variable", .int, .{ .neg = .init(.global, 0) } },
         .{ "a function as a value", .int, .{ .neg = function } },
@@ -1190,14 +1571,10 @@ test "operands, types and calls that are not supported yet give an error" {
     };
     for (cases) |case| try expectUnsupported(case[0], &.{.{ .pos = test_pos, .type = case[1], .op = case[2] }});
 
-    for (std.enums.values(gsir.Builtin)) |builtin| switch (builtin) {
-        .complex, .real, .imag, .len, .cap => {},
-        else => {
-            var buffer: [64]u8 = undefined;
-            try expectUnsupported(try std.fmt.bufPrint(&buffer, "the builtin {t}", .{builtin}), &.{.{
-                .pos = test_pos,
-                .op = .{ .call = .{ .callee = .{ .builtin = builtin }, .args = &.{} } },
-            }});
-        },
-    };
+    inline for (.{ .delete, .close, .print, .println, .panic, .recover, .wrapnilchk }) |builtin| {
+        try expectUnsupported("the builtin " ++ @tagName(builtin), &.{.{
+            .pos = test_pos,
+            .op = .{ .call = .{ .callee = .{ .builtin = builtin }, .args = &.{} } },
+        }});
+    }
 }

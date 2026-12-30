@@ -55,7 +55,18 @@ b0(%0: i64, %1: f64):
     %47: f32 = sitofp %42
     %48: f64 = uitofp %46
     %49: i64 = select %3, %0, %2
+    %50: f64 = fmin %1, %23
+    %51: f64 = fmax %50, %1
     ret (%39)
+}
+
+func @"data"(ref borrowed, i64) -> () {
+b0(%0: ref borrowed, %1: i64):
+    %2: ref unmanaged = bytes "text\x00\xff\"\n"
+    %3: ptr = bytes ""
+    move %0, %2, %1
+    clear %0, %1
+    ret ()
 }
 
 func @"references"(ref borrowed, {ref, i64} owned, ptr) -> (ref owned) {

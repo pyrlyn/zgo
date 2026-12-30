@@ -158,8 +158,11 @@ const Program = struct {
         try args.appendSlice(arena, &.{
             "--dep",
             "runtime",
+            "--dep",
+            "attempt",
             try std.fmt.allocPrint(arena, "-Mroot={s}/test/{s}/main.zig", .{ root, p.name }),
             try std.fmt.allocPrint(arena, "-Mruntime={s}/runtime/runtime.zig", .{root}),
+            try std.fmt.allocPrint(arena, "-Mattempt={s}/test/attempt.zig", .{root}),
             "-femit-bin=compiled",
         });
         _ = try programs.run(arena, p.dir, args.items, null);
@@ -207,6 +210,12 @@ test "compiled programs do the same as those of stock Go" {
     operationsOf(&.{&checks.packages[0].lowered.module}, &tested);
     const results = try programs.run(arena, checks.dir, &.{checks.stock}, null);
 
+    var data_dir = testing.tmpDir(.{});
+    defer data_dir.cleanup();
+    const data: Program = try .init(arena, data_dir.dir, "data", &.{"cases"});
+    operationsOf(&.{&data.packages[0].lowered.module}, &tested);
+    const texts = try programs.run(arena, data.dir, &.{data.stock}, null);
+
     for (levels) |passes| {
         errdefer std.debug.print("with the passes {?s}\n", .{passes});
         const scalars_exe = try scalars.build(passes, &operations);
@@ -216,6 +225,10 @@ test "compiled programs do the same as those of stock Go" {
         const checks_exe = try checks.build(passes, null);
         try expectSameLines(results, try programs.run(arena, checks.dir, &.{checks_exe}, null));
         for ([_][]const u8{ "Index", "Slice", "Pointer", "Assert" }) |name| try checks.expectSamePanic(checks_exe, name);
+
+        const data_exe = try data.build(passes, null);
+        try expectSameLines(texts, try programs.run(arena, data.dir, &.{data_exe}, null));
+        try data.expectSamePanic(data_exe, "Make");
     }
 
     for (std.enums.values(std.meta.Tag(mir.Op))) |op| {

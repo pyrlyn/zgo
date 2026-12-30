@@ -87,6 +87,7 @@ fn writeField(m: *const Module, field: anytype, w: *Writer) Writer.Error!void {
         Value => try w.print("%{d}", .{@backingInt(field)}),
         Type => try writeType(m, field, w),
         mir.Symbol => try w.print("@\"{f}\"", .{std.zig.fmtString(field.name)}),
+        mir.Bytes => try w.print("\"{f}\"", .{std.zig.fmtString(field.text)}),
         mir.FunctionIndex => try w.print("@\"{f}\"", .{std.zig.fmtString(m.functionAt(field).name)}),
         mir.Edge => {
             try w.print("b{d}", .{@backingInt(field.block)});
@@ -403,6 +404,7 @@ const Parser = struct {
             Value => return @fromBackingInt(try p.index("%")),
             Type => return p.typ(0),
             mir.Symbol => return .{ .name = try p.symbol() },
+            mir.Bytes => return .{ .text = try p.string() },
             mir.FunctionIndex => {
                 const name = try p.symbol();
                 return p.names.get(name) orelse p.fail("there is no function \"{f}\"", .{std.zig.fmtString(name)});

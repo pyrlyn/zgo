@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const abi = @import("runtime").abi;
+const print = @import("attempt").print;
 
 const Point = extern struct { x: i32, y: i32 };
 const Small = extern struct {
@@ -120,28 +121,10 @@ pub fn main(init: std.process.Init) !void {
     for (0..20) |n| for (0..9) |i| try attempt("Assert", zgo_test_Assert, &input, n, .{@as(i64, @intCast(i))});
 }
 
-/// Calls the function in a new process, since a panic ends it, and nothing
-/// that the function changes stays.
 fn attempt(name: []const u8, function: anytype, input: *const Input, n: usize, args: anytype) !void {
-    print("{s} {d}", .{ name, n });
-    inline for (args) |arg| print(" {d}", .{arg});
-    print("\n", .{});
-    const child = std.c.fork();
-    if (child < 0) return error.Fork;
-    if (child == 0) {
-        // Panics write to standard error.
-        if (std.c.dup2(1, 2) < 0) std.process.exit(100);
-        print("{d}\n", .{@call(.auto, function, .{ input, @as(i64, @intCast(n)) } ++ args)});
-        std.process.exit(0);
-    }
-    var status: c_int = undefined;
-    if (std.c.waitpid(child, &status, 0) != child) return error.Wait;
-    const s: u32 = @bitCast(status);
-    if (s & 0x7f != 0) print("signal {d}\n", .{s & 0x7f}) else print("exit {d}\n", .{s >> 8 & 0xff});
+    try @import("attempt").attempt(name, .{n} ++ args, result, .{ function, .{ input, @as(i64, @intCast(n)) } ++ args });
 }
 
-fn print(comptime format: []const u8, args: anytype) void {
-    var buffer: [256]u8 = undefined;
-    const text = std.fmt.bufPrint(&buffer, format, args) catch unreachable;
-    if (std.c.write(1, text.ptr, text.len) != text.len) std.process.exit(101);
+fn result(function: anytype, args: anytype) void {
+    print("{d}\n", .{@call(.auto, function, args)});
 }
