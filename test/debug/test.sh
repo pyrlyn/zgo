@@ -93,8 +93,10 @@ for level in 0 2; do
             echo "$debugger cannot start a program here" >&2
             continue
         fi
-        # LLDB shows the frame once more when it stops.
-        frames "$log" | uniq >"$log.frames"
+        # LLDB shows the frame once more when it stops, also at the second
+        # breakpoint.
+        sed '/breakpoint set -f main.go -l 51/,$d' "$log" >"$log.first"
+        frames "$log.first" | uniq >"$log.frames"
         if ! diff "$work/expected" "$log.frames" >&2; then
             echo "$debugger shows another backtrace at -O$level:" >&2
             cat "$log" >&2
