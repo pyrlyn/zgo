@@ -114,7 +114,7 @@ pub const Types = struct {
                 .file = types.fileOf(g.pos),
                 .line = g.pos.line,
                 .type = try types.get(file.typ(g.type).pointer),
-            }, symbol);
+            });
         }
     }
 };

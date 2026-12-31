@@ -547,10 +547,11 @@ pub const DebugBuilder = struct {
         _ = c.LLVMDIBuilderInsertDeclareRecordAtEnd(b.handle, memory, variable, expression, location.handle, entry);
     }
 
-    /// Describes `value`, a global variable of the module.
-    pub fn global(b: DebugBuilder, value: *Value, v: Variable, symbol: []const u8) void {
+    /// Describes `value`, a global variable of the module. It has no name of a
+    /// symbol, because GDB would know the variable only by that.
+    pub fn global(b: DebugBuilder, value: *Value, v: Variable) void {
         const expression = c.LLVMDIBuilderCreateExpression(b.handle, &[0]u64{}, 0);
-        const description = c.LLVMDIBuilderCreateGlobalVariableExpression(b.handle, v.file, v.name.ptr, v.name.len, symbol.ptr, symbol.len, v.file, v.line, v.type, 0, expression, null, 0);
+        const description = c.LLVMDIBuilderCreateGlobalVariableExpression(b.handle, v.file, v.name.ptr, v.name.len, v.name.ptr, 0, v.file, v.line, v.type, 0, expression, null, 0);
         c.LLVMGlobalSetMetadata(value, 0, description); // "dbg"
     }
 
