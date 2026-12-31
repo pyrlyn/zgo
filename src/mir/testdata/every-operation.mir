@@ -1,11 +1,12 @@
 // Every operation, for test.zig. The program does nothing useful.
+counted
 file 0 "main.go"
 data @"zeros" size 1000 align 8
 data @"table" size 48 align 16 [0: i8 -128, 2: i16 -1, 4: i32 7, 8: i64 -9223372036854775808, 16: @"zeros" + 24, 24: @"other data", 32: "a\tstring", 40: i64 8]
 data shared @"code" size 8 align 8 [0: function @"quiet"]
 
 func @"other"(ref borrowed, i64) -> (ref owned, i64)
-func @"quiet"(ref borrowed) -> (i64) nounwind
+func @"quiet"(ref borrowed) -> (i64) nounwind preserves
 func @"panic"({ref, ref} owned) noreturn
 
 func @"numbers"(i64, f64) -> (i1) nounwind as "main.numbers" !0:2:6 {
@@ -89,15 +90,17 @@ b0(%0: ref borrowed, %1: {ref, i64} owned, %2: ptr):
     %14: ref unmanaged = stack [4 x {i64, ref}]
     %15: ref owned = alloc @"type.int", %7, 3
     %16: ref unmanaged = offset %14, %7
-    %17: ref borrowed = load %16
     store %15, %16
-    ref_store %12, %0
+    release %15
+    %17: ref borrowed = load %16
     %18: ref owned = retain %0
     %19: ref owned, %20: ref owned = retain_n %17
+    ref_store %12, %0
+    keep %20
     release %19
     release %3
     %21: i64 = call @"quiet", (%18)
-    %22: i64 = call_indirect %6, (%18) (ref borrowed) -> (i64) nounwind
+    %22: i64 = call_indirect %6, (%18) (ref borrowed) -> (i64) nounwind preserves
     release %20
     yield
     nil_check %18, to b1, unwind b9(%18)

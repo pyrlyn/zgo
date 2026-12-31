@@ -7,12 +7,14 @@ const Value = mir.Value;
 /// The values that a later operation can use, at both ends of every block of
 /// a verified function. The parameters of a block are defined in it, and the
 /// values that a terminator gives to a block are used by the terminator.
+/// With `needs`, a use of a value is one of the values that `needs` has for it
+/// instead.
 pub const Liveness = struct {
     /// By block, sorted.
     in: []const std.ArrayList(Value),
     out: []const std.ArrayList(Value),
 
-    pub fn init(arena: Allocator, f: *const mir.Function, graph: Graph) Allocator.Error!Liveness {
+    pub fn init(arena: Allocator, f: *const mir.Function, graph: Graph, needs: ?[]const []const Value) Allocator.Error!Liveness {
         const count = f.blocks.items.len;
         // The blocks with uses of each value.
         const uses = try arena.alloc(std.ArrayList(u32), f.values.items.len);
@@ -26,10 +28,10 @@ pub const Liveness = struct {
                 for (in.results) |value| definition[@backingInt(value)] = b;
                 list.clearRetainingCapacity();
                 try in.op.uses(arena, &list);
-                for (list.items) |value| {
+                for (list.items) |use| for (if (needs) |all| all[@backingInt(use)] else &.{use}) |value| {
                     const blocks = &uses[@backingInt(value)];
                     if (blocks.getLastOrNull() != b) try blocks.append(arena, b);
-                }
+                };
             }
         }
 

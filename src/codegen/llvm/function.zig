@@ -77,8 +77,8 @@ pub fn isSupported(op: std.meta.Tag(mir.Op)) bool {
         .trunc, .zext, .sext, .fptrunc, .fpext, .fptosi, .fptoui, .sitofp, .uitofp, .ptrtoint, .inttoptr => true,
         .select, .make, .extract, .insert, .unpack => true,
         .call, .call_indirect, .br, .cond_br, .@"switch", .ret, .@"unreachable" => true,
-        .address, .bytes, .function, .stack, .alloc, .offset, .load, .store, .ref_store, .move, .clear => true,
-        .retain, .retain_n, .release => false,
+        .address, .bytes, .function, .stack, .alloc, .offset, .load, .store, .move, .clear => true,
+        .retain, .retain_n, .release, .ref_store, .keep => true,
         .yield => false,
         .@"resume", .invoke, .invoke_indirect, .nil_check, .bounds_check => false,
     };
@@ -135,11 +135,18 @@ const Generator = struct {
         return result;
     }
 
-    /// The function of the runtime for new objects.
-    fn alloc(g: *Generator) *llvm.Value {
+    /// A function of the runtime for objects.
+    fn runtimeFunction(g: *Generator, which: enum { zgo_alloc, zgo_retain, zgo_release }) *llvm.Value {
         const pointer = g.context.pointerType();
-        const function = g.module.findFunction("zgo_alloc") orelse g.module.addFunction("zgo_alloc", llvm.functionType(pointer, &.{ pointer, g.context.intType(64) }));
-        // It ends the program if there is no memory.
+        const size = g.context.intType(64);
+        const name = @tagName(which);
+        const function = g.module.findFunction(name) orelse g.module.addFunction(name, switch (which) {
+            .zgo_alloc => llvm.functionType(pointer, &.{ pointer, size }),
+            .zgo_retain => llvm.functionType(g.context.voidType(), &.{ pointer, size }),
+            .zgo_release => llvm.functionType(g.context.voidType(), &.{pointer}),
+        });
+        // `zgo_alloc` ends the program if there is no memory, and none of them
+        // calls a function of the program.
         g.context.promise(function, .nounwind);
         return function;
     }
@@ -283,6 +290,7 @@ const Generator = struct {
             for (block.instructions.items) |in| switch (in.op) {
                 .stack => |o| body.values[@backingInt(in.results[0])] = body.b.alloca(g.typeOf(o.type), ""),
                 .load, .zero, .make, .insert, .call, .call_indirect => for (in.results) |r| body.makeRoom(r),
+                .ref_store => |o| if (body.isLarge(o.value)) try body.temporaries.put(arena, o.value, body.b.alloca(body.typeOf(o.value), "")),
                 else => {},
             };
         }
@@ -312,7 +320,8 @@ const Body = struct {
     b: llvm.Builder,
     values: []*llvm.Value,
     blocks: []*llvm.BasicBlock,
-    /// More memory for the large parameters of blocks that have several.
+    /// More memory for the large parameters of blocks that have several, and for
+    /// what a large value replaces.
     temporaries: std.AutoHashMapUnmanaged(mir.Value, *llvm.Value) = .empty,
 
     fn value(body: *const Body, v: mir.Value) *llvm.Value {
@@ -360,6 +369,65 @@ const Body = struct {
     fn extract(body: *Body, v: mir.Value, aggregate: mir.Value, index: u32) *llvm.Value {
         if (!body.isLarge(aggregate)) return body.b.extract(body.value(aggregate), index);
         return body.read(v, body.partAddress(aggregate, index));
+    }
+
+    /// How many references each one in a value becomes. Null releases it.
+    fn count(body: *Body, t: mir.Type, v: *llvm.Value, n: ?*llvm.Value) void {
+        const g = body.g;
+        if (!g.m.hasReferences(t)) return;
+        if (g.isLarge(t)) return body.countMemory(t, v, n);
+        const parts = g.m.aggregateOf(t) orelse {
+            _ = if (n) |more| body.b.call(g.runtimeFunction(.zgo_retain), &.{ v, more }) else body.b.call(g.runtimeFunction(.zgo_release), &.{v});
+            return;
+        };
+        switch (parts) {
+            .@"struct" => |types| for (types, 0..) |part, i| {
+                if (g.m.hasReferences(part)) body.count(part, body.b.extract(v, @intCast(i)), n);
+            },
+            .array => |array| for (0..array.len) |i| body.count(array.elem, body.b.extract(v, @intCast(i)), n),
+        }
+    }
+
+    /// The same for a value in memory.
+    fn countMemory(body: *Body, t: mir.Type, address: *llvm.Value, n: ?*llvm.Value) void {
+        const g = body.g;
+        const b = body.b;
+        if (!g.m.hasReferences(t)) return;
+        if (!g.isLarge(t)) return body.count(t, b.load(g.typeOf(t), address, ""), n);
+        const array = switch (g.m.aggregateOf(t).?) {
+            .@"struct" => |types| {
+                for (types, 0..) |part, i| body.countMemory(part, b.partAddress(g.context.intType(32), g.typeOf(t), address, @intCast(i)), n);
+                return;
+            },
+            .array => |array| array,
+        };
+        const word = g.context.intType(64);
+        const before = b.currentBlock();
+        const loop = b.addBlock(body.function, "");
+        const after = b.addBlock(body.function, "");
+        b.br(loop);
+        b.moveTo(loop);
+        const i = b.phi(word);
+        const size = g.module.layoutOf(g.typeOf(array.elem)).size;
+        body.countMemory(array.elem, b.offset(g.context.intType(8), address, b.binary(.mul, i, llvm.constInt(word, size))), n);
+        const next = b.binary(.add, i, llvm.constInt(word, 1));
+        llvm.addIncoming(i, llvm.constInt(word, 0), before);
+        llvm.addIncoming(i, next, b.currentBlock());
+        b.condBr(b.icmp(.eq, next, llvm.constInt(word, array.len)), after, loop);
+        b.moveTo(after);
+    }
+
+    /// Writes a value to memory, and releases the one that was there.
+    fn replace(body: *Body, v: mir.Value, address: *llvm.Value) void {
+        const t = body.f.typeOf(v).type;
+        const old = if (body.isLarge(v)) old: {
+            const layout = body.g.module.layoutOf(body.typeOf(v));
+            const temporary = body.temporaries.get(v).?;
+            body.b.copy(temporary, address, layout, llvm.constInt(body.g.context.intType(64), layout.size));
+            break :old temporary;
+        } else body.b.load(body.typeOf(v), address, "");
+        body.store(v, address);
+        body.count(t, old, null);
     }
 
     fn clear(body: *Body, address: *llvm.Value, address_type: *llvm.Type, bytes: *llvm.Value) void {
@@ -428,8 +496,16 @@ const Body = struct {
                 return body.setCall(in.results, b.callAddress(function_type, body.value(o.callee), args, .fast));
             },
             .zero, .load, .make, .insert => if (body.isLarge(in.results[0])) return body.largeInstruction(in),
-            // Nothing counts references yet, so there is nothing to release.
-            inline .store, .ref_store => |o| return body.store(o.value, body.value(o.address)),
+            .store => |o| return body.store(o.value, body.value(o.address)),
+            .ref_store => |o| return body.replace(o.value, body.value(o.address)),
+            // Each new reference is the same value.
+            .retain, .retain_n => |o| {
+                for (in.results) |r| body.values[@backingInt(r)] = body.value(o.a);
+                return body.count(body.f.typeOf(o.a).type, body.value(o.a), llvm.constInt(body.g.context.intType(64), in.results.len));
+            },
+            .release => |o| return body.count(body.f.typeOf(o.a).type, body.value(o.a), null),
+            // Only for the passes on MIR.
+            .keep => return,
             // Already in the entry block.
             .stack => return,
             // The two pieces of memory can overlap.
@@ -521,7 +597,7 @@ const Body = struct {
             .extract => |o| body.extract(in.results[0], o.aggregate, o.index),
             .insert => |o| b.insert(body.value(o.aggregate), body.value(o.part), o.index),
 
-            .alloc => |o| b.call(body.g.alloc(), &.{
+            .alloc => |o| b.call(body.g.runtimeFunction(.zgo_alloc), &.{
                 body.g.module.external(try body.arena.dupeSentinel(u8, o.descriptor.name, 0)),
                 body.value(o.count),
             }),

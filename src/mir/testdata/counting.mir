@@ -1,0 +1,562 @@
+=== a result that the function does not own
+func @"f"(ref borrowed) -> (ref owned) {
+b0(%0: ref borrowed):
+    ret (%0)
+}
+---
+counted
+
+func @"f"(ref borrowed) -> (ref owned) {
+b0(%0: ref borrowed):
+    %1: ref owned = retain %0
+    ret (%1)
+}
+=== a new object that nothing needs
+func @"f"() {
+b0:
+    %0: i64 = int 1
+    %1: ref owned = alloc @"t", %0, 0
+    ret ()
+}
+---
+counted
+
+func @"f"() {
+b0:
+    %0: i64 = int 1
+    %1: ref owned = alloc @"t", %0, 0
+    release %1
+    ret ()
+}
+=== the address in an object keeps it until the last use
+func @"f"() -> (i64) {
+b0:
+    %0: i64 = int 8
+    %1: ref owned = alloc @"t", %0, 0
+    %2: ref borrowed = offset %1, %0
+    %3: i64 = load %2
+    %4: i64 = add %3, %0
+    ret (%4)
+}
+---
+counted
+
+func @"f"() -> (i64) {
+b0:
+    %0: i64 = int 8
+    %1: ref owned = alloc @"t", %0, 0
+    %2: ref borrowed = offset %1, %0
+    %3: i64 = load %2
+    release %1
+    %4: i64 = add %3, %0
+    ret (%4)
+}
+=== a branch where only one way consumes
+func @"f"(i1, ref borrowed) {
+b0(%0: i1, %1: ref borrowed):
+    %2: i64 = int 1
+    %3: ref owned = alloc @"t", %2, 0
+    cond_br %0, then b1, else b2
+b1:
+    ref_store %3, %1
+    br to b2
+b2:
+    ret ()
+}
+---
+counted
+
+func @"f"(i1, ref borrowed) {
+b0(%0: i1, %1: ref borrowed):
+    %2: i64 = int 1
+    %3: ref owned = alloc @"t", %2, 0
+    cond_br %0, then b1, else b3
+b1:
+    ref_store %3, %1
+    br to b2
+b2:
+    ret ()
+b3:
+    release %3
+    br to b2
+}
+=== both ways of a branch to one block
+func @"f"(i1, ref borrowed) -> (ref owned) {
+b0(%0: i1, %1: ref borrowed):
+    cond_br %0, then b1(%1), else b1(%1)
+b1(%2: ref borrowed):
+    ret (%2)
+}
+---
+counted
+
+func @"f"(i1, ref borrowed) -> (ref owned) {
+b0(%0: i1, %1: ref borrowed):
+    cond_br %0, then b2, else b2
+b1(%2: ref owned):
+    ret (%2)
+b2:
+    %3: ref owned = retain %1
+    br to b1(%3)
+}
+=== an early return
+func @"g"(ref borrowed) -> (i1) nounwind
+func @"f"(ref borrowed) -> (ref owned) {
+b0(%0: ref borrowed):
+    %1: i64 = int 1
+    %2: ref owned = alloc @"t", %1, 0
+    %3: ref owned = alloc @"t", %1, 1
+    %4: i1 = call @"g", (%2)
+    cond_br %4, then b1, else b2
+b1:
+    ret (%0)
+b2:
+    %5: i1 = call @"g", (%3)
+    cond_br %5, then b3, else b4
+b3:
+    ret (%3)
+b4:
+    ret (%2)
+}
+---
+counted
+
+func @"g"(ref borrowed) -> (i1) nounwind
+
+func @"f"(ref borrowed) -> (ref owned) {
+b0(%0: ref borrowed):
+    %1: i64 = int 1
+    %2: ref owned = alloc @"t", %1, 0
+    %3: ref owned = alloc @"t", %1, 1
+    %4: i1 = call @"g", (%2)
+    cond_br %4, then b1, else b2
+b1:
+    release %2
+    release %3
+    %6: ref owned = retain %0
+    ret (%6)
+b2:
+    %5: i1 = call @"g", (%3)
+    cond_br %5, then b3, else b4
+b3:
+    release %2
+    ret (%3)
+b4:
+    release %3
+    ret (%2)
+}
+=== a loop over a list
+func @"g"(ref borrowed) nounwind
+func @"f"(ref borrowed) {
+b0(%0: ref borrowed):
+    br to b1(%0)
+b1(%1: ref borrowed):
+    %2: ref borrowed = zero
+    %3: i1 = eq %1, %2
+    cond_br %3, then b3, else b2
+b2:
+    call @"g", (%1)
+    %4: ref borrowed = load %1
+    br to b1(%4)
+b3:
+    ret ()
+}
+---
+counted
+
+func @"g"(ref borrowed) nounwind
+
+func @"f"(ref borrowed) {
+b0(%0: ref borrowed):
+    %5: ref owned = retain %0
+    br to b1(%5)
+b1(%1: ref owned):
+    %2: ref borrowed = zero
+    %3: i1 = eq %1, %2
+    cond_br %3, then b3, else b2
+b2:
+    call @"g", (%1)
+    %4: ref borrowed = load %1
+    %6: ref owned = retain %4
+    release %1
+    br to b1(%6)
+b3:
+    release %1
+    ret ()
+}
+=== a loop that needs something from before
+func @"f"(ref borrowed, i64) {
+b0(%0: ref borrowed, %1: i64):
+    %2: i64 = int 1
+    %3: ref owned = alloc @"t", %2, 0
+    br to b1(%1)
+b1(%4: i64):
+    ref_store %3, %0
+    %5: i64 = sub %4, %2
+    %6: i64 = int 0
+    %7: i1 = eq %5, %6
+    cond_br %7, then b2, else b1(%5)
+b2:
+    ret ()
+}
+---
+counted
+
+func @"f"(ref borrowed, i64) {
+b0(%0: ref borrowed, %1: i64):
+    %2: i64 = int 1
+    %3: ref owned = alloc @"t", %2, 0
+    br to b1(%1)
+b1(%4: i64):
+    %8: ref owned = retain %3
+    ref_store %8, %0
+    %5: i64 = sub %4, %2
+    %6: i64 = int 0
+    %7: i1 = eq %5, %6
+    cond_br %7, then b2, else b1(%5)
+b2:
+    release %3
+    ret ()
+}
+=== a loop that swaps
+func @"f"(ref owned, ref owned, i1) -> (ref owned) {
+b0(%0: ref owned, %1: ref owned, %2: i1):
+    br to b1(%0, %1)
+b1(%3: ref owned, %4: ref owned):
+    cond_br %2, then b1(%4, %3), else b2
+b2:
+    ret (%4)
+}
+---
+counted
+
+func @"f"(ref owned, ref owned, i1) -> (ref owned) {
+b0(%0: ref owned, %1: ref owned, %2: i1):
+    br to b1(%0, %1)
+b1(%3: ref owned, %4: ref owned):
+    cond_br %2, then b1(%4, %3), else b2
+b2:
+    release %3
+    ret (%4)
+}
+=== what a load gives while the memory changes
+func @"g"() nounwind
+func @"quiet"(ref borrowed) nounwind preserves
+func @"f"(ref borrowed) -> (ref owned) {
+b0(%0: ref borrowed):
+    %1: ref borrowed = load %0
+    call @"quiet", (%1)
+    %2: {ref, i64} borrowed = load %1
+    %3: ref borrowed = extract %2, 0
+    call @"g", ()
+    %4: ref borrowed = zero
+    ref_store %3, %1
+    ref_store %4, %0
+    ret (%3)
+}
+---
+counted
+
+func @"g"() nounwind
+
+func @"quiet"(ref borrowed) nounwind preserves
+
+func @"f"(ref borrowed) -> (ref owned) {
+b0(%0: ref borrowed):
+    %5: ref borrowed = load %0
+    %1: ref owned = retain %5
+    call @"quiet", (%1)
+    %6: {ref, i64} borrowed = load %1
+    %2: {ref, i64} owned = retain %6
+    %3: ref borrowed = extract %2, 0
+    call @"g", ()
+    %4: ref borrowed = zero
+    %7: ref owned = retain %3
+    ref_store %7, %1
+    release %1
+    %8: ref owned = retain %4
+    ref_store %8, %0
+    %9: ref owned = retain %3
+    release %2
+    ret (%9)
+}
+=== a load from an object that is new
+func @"f"() -> (i64) {
+b0:
+    %0: i64 = int 1
+    %1: ref owned = alloc @"t", %0, 0
+    %2: ref borrowed = load %1
+    %3: i64 = load %2
+    ret (%3)
+}
+---
+counted
+
+func @"f"() -> (i64) {
+b0:
+    %0: i64 = int 1
+    %1: ref owned = alloc @"t", %0, 0
+    %2: ref borrowed = load %1
+    %3: i64 = load %2
+    release %1
+    ret (%3)
+}
+=== a string
+func @"g"(ref owned, i64) -> ({ref, i64} owned) nounwind
+func @"f"({ref, i64} borrowed) -> ({ref, i64} owned, i64) {
+b0(%0: {ref, i64} borrowed):
+    %1: ref borrowed = extract %0, 0
+    %2: i64 = extract %0, 1
+    %3: {ref, i64} owned = call @"g", (%1, %2)
+    %4: i64 = extract %3, 1
+    ret (%3, %4)
+}
+---
+counted
+
+func @"g"(ref owned, i64) -> ({ref, i64} owned) nounwind
+
+func @"f"({ref, i64} borrowed) -> ({ref, i64} owned, i64) {
+b0(%0: {ref, i64} borrowed):
+    %1: ref borrowed = extract %0, 0
+    %2: i64 = extract %0, 1
+    %5: ref owned = retain %1
+    %3: {ref, i64} owned = call @"g", (%5, %2)
+    %4: i64 = extract %3, 1
+    ret (%3, %4)
+}
+=== a slice that is cut
+func @"f"({ref, i64, i64} owned, i64) -> ({ref, i64, i64} owned) {
+b0(%0: {ref, i64, i64} owned, %1: i64):
+    %2: ref borrowed = extract %0, 0
+    %3: ref borrowed = offset %2, %1
+    %4: {ref, i64, i64} owned = make (%3, %1, %1)
+    ret (%4)
+}
+---
+counted
+
+func @"f"({ref, i64, i64} owned, i64) -> ({ref, i64, i64} owned) {
+b0(%0: {ref, i64, i64} owned, %1: i64):
+    %2: ref borrowed = extract %0, 0
+    %3: ref borrowed = offset %2, %1
+    %5: ref owned = retain %3
+    %4: {ref, i64, i64} owned = make (%5, %1, %1)
+    release %0
+    ret (%4)
+}
+=== an interface
+func @"f"(ref borrowed) -> ({ptr, ref} owned) {
+b0(%0: ref borrowed):
+    %1: ptr = address @"type.*t"
+    %2: {ptr, ref} borrowed = make (%1, %0)
+    ret (%2)
+}
+---
+counted
+
+func @"f"(ref borrowed) -> ({ptr, ref} owned) {
+b0(%0: ref borrowed):
+    %1: ptr = address @"type.*t"
+    %2: {ptr, ref} borrowed = make (%1, %0)
+    %3: {ptr, ref} owned = retain %2
+    ret (%3)
+}
+=== a struct with a part that is another one
+func @"f"({ref, i64} owned, {i64, ref} owned) -> ({{ref, i64}, i64} owned, ref owned) {
+b0(%0: {ref, i64} owned, %1: {i64, ref} owned):
+    %2: i64 = int 1
+    %3: {{ref, i64}, i64} owned = make (%0, %2)
+    %4: {{ref, i64}, i64} owned = insert %3, 1, %2
+    %5: {i64, ref} borrowed = insert %1, 0, %2
+    %6: ref borrowed = extract %5, 1
+    ret (%4, %6)
+}
+---
+counted
+
+func @"f"({ref, i64} owned, {i64, ref} owned) -> ({{ref, i64}, i64} owned, ref owned) {
+b0(%0: {ref, i64} owned, %1: {i64, ref} owned):
+    %2: i64 = int 1
+    %3: {{ref, i64}, i64} owned = make (%0, %2)
+    %4: {{ref, i64}, i64} owned = insert %3, 1, %2
+    %5: {i64, ref} borrowed = insert %1, 0, %2
+    %6: ref borrowed = extract %5, 1
+    %7: ref owned = retain %6
+    release %1
+    ret (%4, %7)
+}
+=== an array
+func @"f"([2 x ref] borrowed, i1) -> ([2 x ref] owned) {
+b0(%0: [2 x ref] borrowed, %1: i1):
+    %2: ref owned, %3: ref owned = unpack %0
+    %4: ref borrowed = select %1, %2, %3
+    %5: [2 x ref] owned = make (%4, %3)
+    ret (%5)
+}
+---
+counted
+
+func @"f"([2 x ref] borrowed, i1) -> ([2 x ref] owned) {
+b0(%0: [2 x ref] borrowed, %1: i1):
+    %6: [2 x ref] owned = retain %0
+    %2: ref owned, %3: ref owned = unpack %6
+    %4: ref borrowed = select %1, %2, %3
+    %7: ref owned = retain %4
+    %5: [2 x ref] owned = make (%7, %3)
+    release %2
+    ret (%5)
+}
+=== a value and its part in one operation
+func @"g"({ref, ref} owned, ref borrowed) nounwind
+func @"f"({ref, ref} owned) {
+b0(%0: {ref, ref} owned):
+    %1: ref borrowed = extract %0, 1
+    call @"g", (%0, %1)
+    ret ()
+}
+---
+counted
+
+func @"g"({ref, ref} owned, ref borrowed) nounwind
+
+func @"f"({ref, ref} owned) {
+b0(%0: {ref, ref} owned):
+    %1: ref borrowed = extract %0, 1
+    %2: {ref, ref} owned = retain %0
+    call @"g", (%2, %1)
+    release %0
+    ret ()
+}
+=== an address that was a number
+func @"system"(i64) -> (i64) nounwind
+func @"f"() -> (i64) {
+b0:
+    %0: i64 = int 8
+    %1: ref owned = alloc @"t", %0, 0
+    %2: i64 = ptrtoint %1
+    %3: i64 = call @"system", (%2)
+    %4: i64 = add %2, %0
+    %5: ref borrowed = inttoptr %4
+    %6: i64 = load %5
+    ret (%3)
+}
+---
+counted
+
+func @"system"(i64) -> (i64) nounwind
+
+func @"f"() -> (i64) {
+b0:
+    %0: i64 = int 8
+    %1: ref owned = alloc @"t", %0, 0
+    %2: i64 = ptrtoint %1
+    %3: i64 = call @"system", (%2)
+    %4: i64 = add %2, %0
+    %5: ref borrowed = inttoptr %4
+    %6: i64 = load %5
+    release %1
+    ret (%3)
+}
+=== a call that can panic
+func @"g"(ref owned) -> (ref owned)
+func @"f"(ref borrowed) -> (ref owned) {
+b0(%0: ref borrowed):
+    %1: i64 = int 1
+    %2: ref owned = alloc @"t", %1, 0
+    %3: ref owned = alloc @"t", %1, 1
+    invoke @"g", (%2), to b1, unwind b2
+b1(%4: ref owned):
+    invoke @"g", (%4), to b3(%2), unwind b2
+b2:
+    resume
+b3(%5: ref owned, %6: ref borrowed):
+    ref_store %5, %0
+    ret (%6)
+}
+---
+counted
+
+func @"g"(ref owned) -> (ref owned)
+
+func @"f"(ref borrowed) -> (ref owned) {
+b0(%0: ref borrowed):
+    %1: i64 = int 1
+    %2: ref owned = alloc @"t", %1, 0
+    %3: ref owned = alloc @"t", %1, 1
+    release %3
+    %7: ref owned = retain %2
+    invoke @"g", (%7), to b1, unwind b4
+b1(%4: ref owned):
+    invoke @"g", (%4), to b3(%2), unwind b5
+b2:
+    resume
+b3(%5: ref owned, %6: ref owned):
+    ref_store %5, %0
+    ret (%6)
+b4:
+    release %2
+    br to b2
+b5:
+    release %2
+    br to b2
+}
+=== a way that ends the program
+func @"stop"(ref borrowed) nounwind noreturn
+func @"f"(i1, ref owned) -> (ref owned) {
+b0(%0: i1, %1: ref owned):
+    %2: i64 = int 1
+    %3: ref owned = alloc @"t", %2, 0
+    cond_br %0, then b1, else b2
+b1:
+    call @"stop", (%3)
+    unreachable
+b2:
+    ret (%1)
+}
+---
+counted
+
+func @"stop"(ref borrowed) nounwind noreturn
+
+func @"f"(i1, ref owned) -> (ref owned) {
+b0(%0: i1, %1: ref owned):
+    %2: i64 = int 1
+    %3: ref owned = alloc @"t", %2, 0
+    cond_br %0, then b1, else b2
+b1:
+    call @"stop", (%3)
+    unreachable
+b2:
+    release %3
+    ret (%1)
+}
+=== a switch
+func @"f"(i64, ref owned, ref owned) -> (ref owned) {
+b0(%0: i64, %1: ref owned, %2: ref owned):
+    switch %0, [1 to b1(%1), 2 to b1(%1), 3 to b2], default b3(%2)
+b1(%3: ref owned):
+    ret (%3)
+b2:
+    br to b3(%1)
+b3(%4: ref owned):
+    ret (%4)
+}
+---
+counted
+
+func @"f"(i64, ref owned, ref owned) -> (ref owned) {
+b0(%0: i64, %1: ref owned, %2: ref owned):
+    switch %0, [1 to b1(%1), 2 to b1(%1), 3 to b2], default b4
+b1(%3: ref owned):
+    release %2
+    ret (%3)
+b2:
+    release %2
+    br to b3(%1)
+b3(%4: ref owned):
+    ret (%4)
+b4:
+    release %1
+    br to b3(%2)
+}

@@ -16,12 +16,13 @@ const max_values = 1 << 24;
 const max_type_depth = 100;
 
 pub fn write(m: *const Module, w: *Writer) Writer.Error!void {
+    if (m.counted) try w.writeAll("counted\n");
     for (m.files.items, 0..) |file, i| {
         try w.print("file {d} \"{f}\"\n", .{ i, std.zig.fmtString(file) });
     }
     for (m.data.items) |data| try writeData(m, data, w);
     for (m.functions.items, 0..) |*f, i| {
-        if (i > 0 or m.files.items.len > 0 or m.data.items.len > 0) try w.writeByte('\n');
+        if (i > 0 or m.counted or m.files.items.len > 0 or m.data.items.len > 0) try w.writeByte('\n');
         try writeFunction(m, f, w);
     }
 }
@@ -155,6 +156,7 @@ fn writeField(m: *const Module, field: anytype, w: *Writer) Writer.Error!void {
             if (field.nounwind) try w.writeAll(" nounwind");
             if (field.noreturn) try w.writeAll(" noreturn");
             if (field.c_abi) try w.writeAll(" c_abi");
+            if (field.preserves) try w.writeAll(" preserves");
         },
         else => |T| @compileError("no text for " ++ @typeName(T)),
     }
@@ -215,7 +217,9 @@ pub fn parse(arena: Allocator, source: []const u8, problem: *mir.Problem) mir.Er
     lines = p.start(source);
     var functions: usize = 0;
     while (p.next(&lines)) {
-        if (p.eat("file ")) {
+        if (p.eat("counted")) {
+            p.module.counted = true;
+        } else if (p.eat("file ")) {
             if (try p.number(usize) != p.module.files.items.len) return p.fail("the files have the numbers 0, 1 and so on", .{});
             try p.module.files.append(arena, try p.string());
         } else if (p.eat("data ")) {
@@ -511,6 +515,7 @@ const Parser = struct {
                 result.nounwind = p.eat("nounwind");
                 result.noreturn = p.eat("noreturn");
                 result.c_abi = p.eat("c_abi");
+                result.preserves = p.eat("preserves");
                 return result;
             },
             else => @compileError("no text for " ++ @typeName(T)),

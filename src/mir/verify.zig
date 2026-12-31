@@ -1,6 +1,8 @@
 const std = @import("std");
 const mir = @import("mir.zig");
 const graph = @import("../graph.zig");
+const ownership = @import("ownership.zig");
+const Liveness = @import("liveness.zig").Liveness;
 const Allocator = std.mem.Allocator;
 const Error = mir.Error;
 const Module = mir.Module;
@@ -9,8 +11,8 @@ const Typed = mir.Typed;
 const Value = mir.Value;
 const Op = mir.Op;
 
-/// Checks the rules of docs/mir.md, except that references are balanced. The
-/// text of `problem` is in the module's arena; everything else is freed.
+/// Checks the rules of docs/mir.md. The text of `problem` is in the module's
+/// arena; everything else is freed.
 pub fn verify(gpa: Allocator, m: *const Module, problem: *mir.Problem) Error!void {
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
@@ -28,7 +30,9 @@ pub fn verify(gpa: Allocator, m: *const Module, problem: *mir.Problem) Error!voi
         if ((try names.getOrPut(gpa, f.name)).found_existing) return v.fail("something else has the name", .{});
         try v.signature(f.signature);
         try v.checkPosition(f.pos);
-        if (f.blocks.items.len > 0) try v.body();
+        if (f.blocks.items.len == 0) continue;
+        try v.body();
+        if (m.counted) try v.counts();
     }
 }
 
@@ -65,6 +69,10 @@ const Verifier = struct {
     graph: graph.Graph = undefined,
     /// By value.
     definitions: []?Place = &.{},
+    /// For each value, the owned ones that keep its objects alive.
+    needs: ownership.Table = &.{},
+    /// The owned values that nothing has consumed.
+    held: std.DynamicBitSetUnmanaged = .{},
 
     /// The parameters of a block are before its instruction 0.
     const Place = struct { block: u32, after: u32 };
@@ -90,7 +98,10 @@ const Verifier = struct {
 
     fn signature(v: *Verifier, s: mir.Signature) Error!void {
         for (s.params) |typed| try v.kind(typed);
-        for (s.results) |typed| try v.kind(typed);
+        for (s.results) |typed| {
+            try v.kind(typed);
+            if (typed.kind == .borrowed) return v.fail("nothing says how long a borrowed result is good", .{});
+        }
     }
 
     fn kind(v: *Verifier, typed: Typed) Error!void {
@@ -190,7 +201,7 @@ const Verifier = struct {
             for (list.items, 0..) |edge, j| {
                 const to = @backingInt(edge.block);
                 if (to == 0 or to >= blocks.len) return v.fail("nothing can go to b{d}", .{to});
-                const how: Entered = if (unwinds(op) and j == list.items.len - 1) .by_unwinding else .normally;
+                const how: Entered = if (op.unwinds() and j == list.items.len - 1) .by_unwinding else .normally;
                 if (entered[to] != .no and entered[to] != how) return v.fail("b{d} is entered both normally and by unwinding", .{to});
                 entered[to] = how;
                 for (list.items[0..j]) |other| {
@@ -227,13 +238,6 @@ const Verifier = struct {
                 try stack.append(v.arena, to);
             }
         }
-    }
-
-    /// Whether the last edge of the operation is for a panic.
-    fn unwinds(op: Op) bool {
-        return switch (op) {
-            inline else => |payload| @typeInfo(@TypeOf(payload)) == .@"struct" and @hasField(@TypeOf(payload), "unwind"),
-        };
     }
 
     /// Checks that values have the types, and that they can be used as the
@@ -281,7 +285,7 @@ const Verifier = struct {
     fn operation(v: *Verifier, in: *const mir.Instruction) Error!void {
         const single = switch (in.op) {
             .unpack, .retain_n, .call, .call_indirect => null,
-            .store, .ref_store, .move, .clear, .release, .yield => false,
+            .store, .ref_store, .keep, .move, .clear, .release, .yield => false,
             else => |op| !op.isTerminator(),
         };
         if (single) |one| if (in.results.len != @intFromBool(one)) {
@@ -381,11 +385,15 @@ const Verifier = struct {
                 const from = v.f.typeOf(o.aggregate);
                 const count = v.partCount(from.type) orelse return v.fail("the operand is not an aggregate", .{});
                 if (count != in.results.len) return v.fail("the aggregate has {d} parts", .{count});
+                var owned: usize = 0;
+                var others: usize = 0;
                 for (in.results, 0..) |value, i| {
                     const to = v.f.typeOf(value);
                     try v.haveType(&.{to.type}, v.partType(from.type, i));
-                    if (to.kind != .none and to.kind != from.kind) return v.fail("the kind of a part is not that of the aggregate", .{});
+                    try v.flows(o.aggregate, to.kind);
+                    if (to.kind == .owned) owned += 1 else others += @intFromBool(to.kind != .none);
                 }
+                if (owned > 0 and others > 0) return v.fail("some of the parts are owned, but not all", .{});
             },
 
             .stack => {
@@ -405,7 +413,13 @@ const Verifier = struct {
                 try v.address(o.address);
                 if (result.kind == .owned) return v.fail("the result of a load is not owned", .{});
             },
-            .store => |o| try v.address(o.address),
+            .store => |o| {
+                try v.address(o.address);
+                // Memory of counted objects releases what it has.
+                if (canCount(v.f.typeOf(o.address).kind) and canCount(v.f.typeOf(o.value).kind)) {
+                    return v.fail("a store in an object does not count its references", .{});
+                }
+            },
             .move => |o| {
                 try v.address(o.to);
                 try v.address(o.from);
@@ -420,6 +434,7 @@ const Verifier = struct {
                 if (!v.m.hasReferences(v.of(o.value))) return v.fail("the value has no references", .{});
             },
 
+            .keep => |o| if (!canCount(v.f.typeOf(o.a).kind)) return v.fail("the value has no counted objects", .{}),
             .retain, .retain_n, .release => |o| {
                 const from = v.f.typeOf(o.a);
                 if (from.kind == .none or from.kind == .unmanaged) return v.fail("the value has no counted objects", .{});
@@ -484,6 +499,88 @@ const Verifier = struct {
                 try v.checkEdge(o.unwind);
             },
         }
+    }
+
+    /// Checks that every owned value is consumed exactly once on every way, and that
+    /// the objects of all others live as long as something uses them.
+    fn counts(v: *Verifier) Error!void {
+        const count = v.f.values.items.len;
+        const from = try ownership.origins(v.arena, v.f, v.graph);
+        v.block = null;
+        v.instruction = null;
+        const expired = try ownership.findExpired(v.arena, v.m, v.f, v.graph, from);
+        if (expired.findFirstSet()) |i| return v.fail("%{d} is used after its memory can have changed", .{i});
+        v.needs = try ownership.owners(v.arena, v.f, v.graph, from, try .initEmpty(v.arena, count));
+        v.held = try .initEmpty(v.arena, count);
+        const live: Liveness = try .init(v.arena, v.f, v.graph, v.needs);
+        const doomed = try ownership.findDoomed(v.arena, v.f, v.graph);
+
+        var uses: std.ArrayList(Value) = .empty;
+        var list: std.ArrayList(mir.Edge) = .empty;
+        for (v.f.blocks.items, 0..) |block, i| {
+            v.block = i;
+            // To consume a value is a use. So a block has exactly these from the ones
+            // before, which is checked at the end of those.
+            v.held.unsetAll();
+            for (live.in[i].items) |value| v.held.set(@backingInt(value));
+            v.hold(block.params);
+            for (block.instructions.items, 0..) |*in, j| {
+                v.instruction = j;
+                uses.clearRetainingCapacity();
+                try in.op.uses(v.arena, &uses);
+                list.clearRetainingCapacity();
+                try in.op.edges(v.arena, &list);
+                var own = uses.items;
+                for (list.items) |edge| own.len -= edge.args.len;
+                try v.consume(own, try ownership.consumed(v.arena, v.m, v.f, in, own));
+                v.hold(in.results);
+            }
+            const before = v.held;
+            for (list.items) |edge| {
+                const to = @backingInt(edge.block);
+                v.held = try before.clone(v.arena);
+                const params = v.f.blocks.items[to].params;
+                const modes = try v.arena.alloc(bool, edge.args.len);
+                for (modes, params[params.len - modes.len ..]) |*mode, param| mode.* = v.f.typeOf(param).kind == .owned;
+                try v.consume(edge.args, modes);
+                for (live.in[to].items) |value| {
+                    if (!v.held.isSet(@backingInt(value))) return v.fail("%{d} is consumed, but b{d} uses it", .{ @backingInt(value), to });
+                    v.held.unset(@backingInt(value));
+                }
+                if (v.held.findFirstSet()) |left| if (!doomed[to]) return v.fail("%{d} is not consumed on the way to b{d}", .{ left, to });
+            }
+            v.held = before;
+            if (list.items.len > 0 or doomed[i]) continue;
+            if (v.held.findFirstSet()) |left| return v.fail("%{d} is never consumed", .{left});
+        }
+    }
+
+    fn hold(v: *Verifier, values: []const Value) void {
+        for (values) |value| if (v.f.typeOf(value).kind == .owned) v.held.set(@backingInt(value));
+    }
+
+    fn consume(v: *Verifier, values: []const Value, modes: []const bool) Error!void {
+        for (values) |value| try v.checkHeld(value);
+        for (values, modes) |value, mode| if (mode) switch (v.f.typeOf(value).kind) {
+            .none, .unmanaged => {},
+            .borrowed => return v.fail("%{d} is borrowed, so nothing can consume it", .{@backingInt(value)}),
+            .owned => {
+                try v.checkHeld(value);
+                v.held.unset(@backingInt(value));
+            },
+        };
+        for (values, modes) |value, mode| if (!mode) try v.checkHeld(value);
+    }
+
+    /// Checks that the owned values are there that keep the objects of a value alive.
+    fn checkHeld(v: *Verifier, value: Value) Error!void {
+        for (v.needs[@backingInt(value)]) |owner| if (!v.held.isSet(@backingInt(owner))) {
+            return v.fail("%{d} is used, but %{d} is consumed", .{ @backingInt(value), @backingInt(owner) });
+        };
+    }
+
+    fn canCount(typed: mir.Kind) bool {
+        return typed == .owned or typed == .borrowed;
     }
 
     fn of(v: *Verifier, value: Value) Type {
