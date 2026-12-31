@@ -155,13 +155,14 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 ## Runtime
 
 - **Path:** [runtime](../runtime)
-- **Purpose:** the part of a compiled program that is not Go. It has no scheduler yet, and never frees an object.
+- **Purpose:** the part of a compiled program that is not Go. It has no scheduler yet.
 - **Files:** `entry.zig` is the root of the static library `libzgort.a`, with the function `main` and the arguments of the
   program. `runtime.zig` has everything else, and is the root of the tests. `abi.zig` declares what the compiler and the runtime share, and is also a module
   of the compiler. `compare.zig` has the comparisons and hashes to which type descriptors refer, `interface.zig` finds and keeps itabs, `arithmetic.zig` has the
-  division of complex numbers, `memory.zig` new objects, `alloc/heap.zig` the memory for them, which [[heap]] describes,
-  `slice.zig` and `string.zig` what Go does with slices and strings, `print.zig` the builtins `print` and `println`,
-  `panic.zig` the end of a program after a panic, and `trace.zig` its stack trace.
+  division of complex numbers, `memory.zig` new objects, `rc/objects.zig` [[arc#Counts|their counts]] and
+  `alloc/heap.zig` the memory for them, which [[heap]] describes, `slice.zig` and `string.zig` what Go does with slices
+  and strings, `print.zig` the builtins `print` and `println`, `panic.zig` the end of a program after a panic, and
+  `trace.zig` its stack trace.
 - **Depends on:** the Zig standard library, and libc for the start of the program.
 - **Tests:** in the files, and the programs of [test/run](../test/run) and [test/entry](../test/entry).
 

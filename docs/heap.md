@@ -11,7 +11,7 @@ tags:
 [runtime/alloc/heap.zig](../runtime/alloc/heap.zig) has the memory of all objects. It does two things that other
 allocators do not do together: it finds the start of an object from any address inside it, because a Go pointer may point
 there and the count of references is in front of the object, and it says for every other address that it is not in the heap.
-[[arc]] describes what the memory of an object has. Nothing in a program is freed yet.
+[[arc]] describes what the memory of an object has. Programs do not free anything until the compiler counts references (T21).
 
 ## Pages, spans and slots
 

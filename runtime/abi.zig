@@ -18,7 +18,7 @@ pub const word = 8;
 
 /// In front of every object on the heap.
 pub const Header = extern struct {
-    /// The number of references, and flags in the high bits.
+    /// The number of references.
     count: u64,
     type: *const Type,
 };
@@ -133,8 +133,8 @@ pub const Type = extern struct {
     alignment: u8,
     kind: Kind,
     flags: Flags,
-    /// Destroys a value whose references are not all in the bitmap. If it is
-    /// null, the bitmap says everything.
+    /// Releases the references of an object that are not in the bitmap, before
+    /// those that are. If it is null, the bitmap says everything.
     drop: ?*const fn (*anyopaque) callconv(.c) void,
     /// Null if values of the type cannot be compared.
     comparison: ?*const Comparison,
@@ -157,7 +157,8 @@ pub const Type = extern struct {
         unused: u6 = 0,
     };
 
-    /// The offsets of the references in `len` bytes of values of the type.
+    /// The offsets of the references in `len` bytes of values of the type. Only a
+    /// part of the last one has to be there.
     pub fn references(t: *const Type, len: u64) References {
         return .{ .type = t, .len = if (t.pointer_bytes == 0) 0 else len };
     }
@@ -174,7 +175,8 @@ pub const Type = extern struct {
                     const i = it.offset / word;
                     const at = it.unit + it.offset;
                     it.offset += word;
-                    if (it.type.pointers.?[i / 8] >> @intCast(i % 8) & 1 != 0) return at;
+                    if (it.type.pointers.?[i / 8] >> @intCast(i % 8) & 1 == 0) continue;
+                    if (at < it.len) return at;
                 }
                 it.offset = 0;
                 it.unit += it.type.unit;
@@ -312,6 +314,8 @@ test "the references of arrays" {
     for ([_]?u64{ 8, 32, 56, null, null }) |expected| {
         try std.testing.expectEqual(expected, it.next());
     }
+    it = t.references(2 * 24 + 8);
+    for ([_]?u64{ 8, 32, null }) |expected| try std.testing.expectEqual(expected, it.next());
     t.pointer_bytes = 0;
     it = t.references(3 * 24);
     try std.testing.expectEqual(null, it.next());

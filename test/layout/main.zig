@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const abi = @import("runtime").abi;
+const Objects = @import("runtime").Objects;
 const Type = abi.Type;
 
 const Table = extern struct { len: u64, types: [1 << 16]*const Type };
@@ -27,6 +28,7 @@ pub fn main(init: std.process.Init) !void {
         if (a != b) std.process.fatal("two descriptors for {s}", .{a.name.get()});
     }
     try testComparisons(types);
+    for (types) |t| try testRelease(t);
 
     var buffer: [4096]u8 = undefined;
     var out = std.Io.File.stdout().writer(init.io, &buffer);
@@ -62,6 +64,29 @@ fn print(w: *std.Io.Writer, i: usize, t: *const Type) !void {
         try w.print(" method {s} {s}", .{ method.name.text.get(), method.type.name.get() });
     }
     try w.writeByte('\n');
+}
+
+/// An object with values of the type has to release each reference in them once,
+/// and nothing else. main.go says whether these are the right ones.
+fn testRelease(t: *const Type) !void {
+    const count = 3;
+    if (t.size == 0 or t.size > 1 << 20) return;
+    errdefer std.debug.print("{s}\n", .{t.name.get()});
+    var objects: Objects = .{ .budget = std.math.maxInt(u64) };
+    const object: [*]usize = @ptrCast(@alignCast(objects.allocate(t, count * t.size).?));
+    const words = object[0..@intCast(count * t.size / abi.word)];
+    var byte = t.*;
+    byte.pointer_bytes = 0;
+    const other = @intFromPtr(objects.allocate(&byte, 8).?);
+    @memset(words, other);
+    var references = t.references(count * t.size);
+    while (references.next()) |offset| {
+        words[@intCast(offset / abi.word)] = @intFromPtr(objects.allocate(&byte, 8).?);
+    }
+    objects.release(@intFromPtr(object));
+    try std.testing.expectEqual(1, objects.live);
+    objects.release(other);
+    try std.testing.expectEqual(0, objects.live);
 }
 
 const seed = 12345;

@@ -10,8 +10,8 @@ tags:
 
 The compiler and the runtime have to agree on how values and types look in memory.
 [runtime/abi.zig](../runtime/abi.zig) is the only definition: the runtime uses its types, and the compiler asks Zig for
-the offsets of their fields. This note says what they mean. Counting references itself is still a plan
-([PLAN.md, section 6](../PLAN.md#6-arc-memory-model)).
+the offsets of their fields. This note says what they mean, and how the runtime counts references. Programs do not use the
+counts yet: the compiler does not place them until T21 ([PLAN.md, section 6](../PLAN.md#6-arc-memory-model)).
 
 Every target has 64-bit little-endian words, and so does the computer on which zgo runs.
 
@@ -64,7 +64,7 @@ A comparison never uses the address of an itab, only the types in it, because tw
 | `unit`, `pointer_bytes`, `pointers` | the bitmap, see below |
 | `hash` | a number for tables of types |
 | `flags` | `direct`: an interface holds the value itself. `cycle_capable`: an object can be in a reference cycle. Until T59 analyses the program, that is every type with references |
-| `drop` | how to destroy a value whose references are not all in the bitmap. Always null so far |
+| `drop` | releases what an object has and the bitmap does not say, for types of the runtime such as maps. Always null so far |
 | `comparison`, `parts` | how `==` and map keys work, see below |
 | `name` | what `reflect.Type.String` returns, which messages of panics need |
 | `package` | the path of the package that declares the type, or nothing for a type without a name. Failed type assertions need it when two types have the same name |
@@ -90,6 +90,40 @@ no code for a type:
 channel or function, that is what the method takes anyway, and `function` is its symbol. Otherwise it is that symbol with
 `$word` at the end, a function that gets the receiver from the word and calls the method. Lowering makes it in each file
 that has the method set, and the linker keeps one.
+
+## Counts
+
+Every object on the heap has a `Header` of 16 bytes in front: the number of references to it, and the descriptor of its
+values. An object can have several, such as the elements of a slice. [runtime/rc/objects.zig](../runtime/rc/objects.zig) counts:
+
+- `zgo_retain(address, n)` adds `n` references, and `zgo_release(address)` removes one. The address can be anywhere in the
+  object, and [[heap#The page map|the page map]] leads to the header.
+- **Nothing else is counted.** A string constant, a package-level variable, the stack, memory of C and null are not in the
+  page map, so both do nothing. Objects that live forever need no mark for that.
+- All counts are atomic. Adding needs no order, because the caller has a reference already. Removing one is a release
+  operation, and whoever removes the last one sees with an acquire load what the others did before. A count of 1 is
+  not decremented: nobody else can have a reference then.
+
+**Freeing.** When the last reference is gone, the object's own references are released, and then its memory is free. The
+compiler makes no function for that. The descriptor says where the references are, and the slot how many values there can be:
+if there are references, a new object is zero up to the end of its slot, so nothing has to keep the length.
+
+This is no recursion. An object without references gets into a list, in which the word of the count has the address of the next
+one, and one loop takes them out. So a list of any length needs no stack.
+
+**The budget.** One `zgo_release` looks at no more than 10,000 references and objects. Then it stops, also in the middle of
+a large object, and keeps the rest:
+
+- The next `zgo_release` that frees something goes on, with the same budget.
+- Every new object goes on with 100, and with two for each word that it has itself if it can have references. So a program that
+  replaces its objects all the time frees them at least as fast as it makes them.
+- The scheduler will do it for a P that is idle (T31).
+
+`ZGODEBUG=releasebudget=N` in the environment of a program sets another budget, and 0 means no limit.
+
+**Threads.** `Objects` has the cache of the heap, the list and a counter of the objects that exist. Only one thread can use it at
+a time, and the scheduler will give one to each P. Objects can be released by any of them. A pointer that two threads read and write
+without a lock is not safe yet ([PLAN.md, section 6.7](../PLAN.md#67-concurrency-and-races), T60).
 
 ## Symbols
 
@@ -130,4 +164,8 @@ stock Go for macOS and Linux on arm64 and x86_64:
 - For the host, two packages with the same types become two objects.
   [test/layout/main.zig](../test/layout/main.zig) is linked with both and the runtime. It checks that each type has one
   address, compares and hashes values, and prints every descriptor, which has to give the text that the Go program
-  prints.
+  prints. For each type it also makes an object with three values, whose references each have an object of their own. All other
+  words are the address of one more object. Releasing the first has to free exactly the ones that a reference is for.
+
+The tests of [runtime/rc/objects.zig](../runtime/rc/objects.zig) release a list of 10 million objects on a thread with a stack of
+128 KiB, check the budget, and let eight threads count shared objects, also with ThreadSanitizer.
