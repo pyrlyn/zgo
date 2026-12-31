@@ -78,7 +78,7 @@ pub fn isSupported(op: std.meta.Tag(mir.Op)) bool {
         .select, .make, .extract, .insert, .unpack => true,
         .call, .call_indirect, .br, .cond_br, .@"switch", .ret, .@"unreachable" => true,
         .address, .bytes, .function, .stack, .alloc, .offset, .load, .store, .move, .clear => true,
-        .retain, .retain_n, .release, .ref_store, .keep => true,
+        .retain, .retain_n, .transfer, .release, .ref_store, .ref_swap, .keep => true,
         .yield => false,
         .@"resume", .invoke, .invoke_indirect, .nil_check, .bounds_check => false,
     };
@@ -287,10 +287,11 @@ const Generator = struct {
                     try body.temporaries.put(arena, param, body.b.alloca(body.typeOf(param), ""));
                 };
             }
-            for (block.instructions.items) |in| switch (in.op) {
+            for (block.instructions.items) |*in| switch (in.op) {
                 .stack => |o| body.values[@backingInt(in.results[0])] = body.b.alloca(g.typeOf(o.type), ""),
                 .load, .zero, .make, .insert, .call, .call_indirect => for (in.results) |r| body.makeRoom(r),
-                .ref_store => |o| if (body.isLarge(o.value)) try body.temporaries.put(arena, o.value, body.b.alloca(body.typeOf(o.value), "")),
+                .ref_store => |o| if (body.isLarge(o.value)) try body.replaced.put(arena, in, body.b.alloca(body.typeOf(o.value), "")),
+                .ref_swap => |o| if (g.isLarge(o.type)) try body.replaced.put(arena, in, body.b.alloca(g.typeOf(o.type), "")),
                 else => {},
             };
         }
@@ -320,9 +321,10 @@ const Body = struct {
     b: llvm.Builder,
     values: []*llvm.Value,
     blocks: []*llvm.BasicBlock,
-    /// More memory for the large parameters of blocks that have several, and for
-    /// what a large value replaces.
+    /// More memory for the large parameters of blocks that have several.
     temporaries: std.AutoHashMapUnmanaged(mir.Value, *llvm.Value) = .empty,
+    /// The same for the large values that operations take out of memory.
+    replaced: std.AutoHashMapUnmanaged(*const mir.Instruction, *llvm.Value) = .empty,
 
     fn value(body: *const Body, v: mir.Value) *llvm.Value {
         return body.values[@backingInt(v)];
@@ -418,16 +420,34 @@ const Body = struct {
     }
 
     /// Writes a value to memory, and releases the one that was there.
-    fn replace(body: *Body, v: mir.Value, address: *llvm.Value) void {
+    fn replace(body: *Body, in: *const mir.Instruction, v: mir.Value, address: *llvm.Value) void {
         const t = body.f.typeOf(v).type;
         const old = if (body.isLarge(v)) old: {
             const layout = body.g.module.layoutOf(body.typeOf(v));
-            const temporary = body.temporaries.get(v).?;
+            const temporary = body.replaced.get(in).?;
             body.b.copy(temporary, address, layout, llvm.constInt(body.g.context.intType(64), layout.size));
             break :old temporary;
         } else body.b.load(body.typeOf(v), address, "");
         body.store(v, address);
         body.count(t, old, null);
+    }
+
+    /// Both can be the same address.
+    fn swap(body: *Body, in: *const mir.Instruction, t: mir.Type, first: *llvm.Value, second: *llvm.Value) void {
+        const b = body.b;
+        const of = body.g.typeOf(t);
+        if (!body.g.isLarge(t)) {
+            const values = .{ b.load(of, first, ""), b.load(of, second, "") };
+            b.store(values[1], first);
+            b.store(values[0], second);
+            return;
+        }
+        const layout = body.g.module.layoutOf(of);
+        const size = llvm.constInt(body.g.context.intType(64), layout.size);
+        const temporary = body.replaced.get(in).?;
+        b.copy(temporary, first, layout, size);
+        b.copy(first, second, layout, size);
+        b.copy(second, temporary, layout, size);
     }
 
     fn clear(body: *Body, address: *llvm.Value, address_type: *llvm.Type, bytes: *llvm.Value) void {
@@ -497,11 +517,16 @@ const Body = struct {
             },
             .zero, .load, .make, .insert => if (body.isLarge(in.results[0])) return body.largeInstruction(in),
             .store => |o| return body.store(o.value, body.value(o.address)),
-            .ref_store => |o| return body.replace(o.value, body.value(o.address)),
+            .ref_store => |o| return body.replace(in, o.value, body.value(o.address)),
+            .ref_swap => |o| return body.swap(in, o.type, body.value(o.a), body.value(o.b)),
             // Each new reference is the same value.
             .retain, .retain_n => |o| {
                 for (in.results) |r| body.values[@backingInt(r)] = body.value(o.a);
                 return body.count(body.f.typeOf(o.a).type, body.value(o.a), llvm.constInt(body.g.context.intType(64), in.results.len));
+            },
+            .transfer => |o| {
+                body.values[@backingInt(in.results[0])] = body.value(o.to);
+                return;
             },
             .release => |o| return body.count(body.f.typeOf(o.a).type, body.value(o.a), null),
             // Only for the passes on MIR.

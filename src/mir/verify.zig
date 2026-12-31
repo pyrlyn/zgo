@@ -285,7 +285,7 @@ const Verifier = struct {
     fn operation(v: *Verifier, in: *const mir.Instruction) Error!void {
         const single = switch (in.op) {
             .unpack, .retain_n, .call, .call_indirect => null,
-            .store, .ref_store, .keep, .move, .clear, .release, .yield => false,
+            .store, .ref_store, .ref_swap, .keep, .move, .clear, .release, .yield => false,
             else => |op| !op.isTerminator(),
         };
         if (single) |one| if (in.results.len != @intFromBool(one)) {
@@ -429,11 +429,20 @@ const Verifier = struct {
                 try v.address(o.address);
                 try v.haveType(&.{v.of(o.bytes)}, .i64);
             },
+            .ref_swap => |o| {
+                try v.address(o.a);
+                try v.address(o.b);
+                if (!v.m.hasReferences(o.type)) return v.fail("the type has no references", .{});
+            },
             .ref_store => |o| {
                 try v.address(o.address);
                 if (!v.m.hasReferences(v.of(o.value))) return v.fail("the value has no references", .{});
             },
 
+            .transfer => |o| {
+                if (v.f.typeOf(o.from).kind != .owned) return v.fail("only an owned value has a count", .{});
+                if (!std.meta.eql(result, .{ .type = v.of(o.to), .kind = .owned })) return v.fail("the result is not an owned value of the same type", .{});
+            },
             .keep => |o| if (!canCount(v.f.typeOf(o.a).kind)) return v.fail("the value has no counted objects", .{}),
             .retain, .retain_n, .release => |o| {
                 const from = v.f.typeOf(o.a);
@@ -514,6 +523,7 @@ const Verifier = struct {
         v.held = try .initEmpty(v.arena, count);
         const live: Liveness = try .init(v.arena, v.f, v.graph, v.needs);
         const doomed = try ownership.findDoomed(v.arena, v.f, v.graph);
+        const definitions = try ownership.definitionsOf(v.arena, v.f);
 
         var uses: std.ArrayList(Value) = .empty;
         var list: std.ArrayList(mir.Edge) = .empty;
@@ -532,7 +542,13 @@ const Verifier = struct {
                 try in.op.edges(v.arena, &list);
                 var own = uses.items;
                 for (list.items) |edge| own.len -= edge.args.len;
-                try v.consume(own, try ownership.consumed(v.arena, v.m, v.f, in, own));
+                // The result keeps the object of the first value from here on.
+                if (in.op == .transfer) {
+                    if (!ownership.haveSameObject(v.m, v.f, definitions, own[0], own[1])) return v.fail("%{d} and %{d} are not references to one object", .{ @backingInt(own[0]), @backingInt(own[1]) });
+                    try v.checkHeld(own[0]);
+                }
+                const skipped: usize = @intFromBool(in.op == .transfer);
+                try v.consume(own[skipped..], (try ownership.consumed(v.arena, v.m, v.f, in, own))[skipped..]);
                 v.hold(in.results);
             }
             const before = v.held;

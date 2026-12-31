@@ -130,6 +130,29 @@ programs in `test/run` run like that, unless they say that they are `cyclic`.
 a time, and the scheduler will give one to each P. Objects can be released by any of them. A pointer that two threads read and write
 without a lock is not safe yet ([PLAN.md, section 6.7](../PLAN.md#67-concurrency-and-races), T60).
 
+## Moves
+
+A reference that only changes its place keeps its count. The compiler and the runtime find these cases:
+
+- **A value that nothing uses any more** goes to where it is stored, to the caller or to the function that takes it over. This
+  also holds for a part of a slice or a string: `s = s[1:]` counts nothing ([[mir#Counting]]).
+- **`append` to a full array.** If the slice had the only reference to it, `zgo_grow` moves the elements to the larger array
+  and leaves zeros behind. If another slice has the array too, both have the elements then, and each is counted.
+- **New elements of `append`.** The array that the compiler makes for `append(s, a, b)` has no other user, so its elements
+  move as well.
+- **Swaps.** `a[i], a[j] = a[j], a[i]`, also with a variable for one of the values, exchanges the bits. Lowering finds
+  two loads and two stores of the same two addresses. Nothing between them may change memory or call something, and nothing
+  between the stores may panic, because the first store stays then.
+
+`x.list = append(x.list, v)` still counts the elements when the array grows. The field has a reference to the old array until the
+store, so there are two.
+
+For everything else, a new reference is counted before the old one in its place is released. So `x = x` and
+`copy(s, s[1:])` never free an object that is still in use.
+
+The function `Counts` in [test/data/cases/cases.go](../test/data/cases/cases.go) says for each such case how many references it
+copies, and the test compares that with the number that the runtime added.
+
 ## Symbols
 
 Two types are equal exactly if the addresses of their descriptors are, so a program has one descriptor for each type.

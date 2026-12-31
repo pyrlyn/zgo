@@ -146,10 +146,11 @@ return is `owned`. One without any bytes behind it can be null.
 | Function | What it does |
 | --- | --- |
 | `zgo_alloc(ptr type, i64 count) -> ref` | a new object with zero values. The operation `alloc` calls it |
-| `zgo_retain(ref, i64 count)`, `zgo_release(ref)` | adds and removes references to the object that the address is in ([[arc#Counts]]). Nothing calls them yet |
+| `zgo_retain(ref, i64 count)`, `zgo_release(ref)` | adds and removes references to the object that the address is in ([[arc#Counts]]) |
 | `zgo_make_slice(ptr type, i64 len, i64 cap) -> ref` | `make([]T, len, cap)`. It panics if a number is out of range |
-| `zgo_grow(ptr type, ref, i64 len, i64 cap, i64 count) -> (ref, i64)` | the elements in a larger array and its capacity, for an `append` of `count` more |
+| `zgo_grow(ptr type, ref, i64 len, i64 cap, i64 count) -> (ref, i64)` | the elements in a larger array and its capacity, for an `append` of `count` more. It consumes the old array, and moves the elements if that was the only reference |
 | `zgo_copy(ptr type, ref to, ref from, i64 count)` | copies elements with references. They can overlap |
+| `zgo_move(ptr type, ref to, ref from, i64 count)` | the same, but it consumes `from`, and moves the elements if that was the only reference |
 | `zgo_clear(ptr type, ref, i64 count)` | sets elements with references to zero |
 | `zgo_check_unsafe(i64 address, i64 len, i64 size, i32 is_string)` | panics if the arguments of `unsafe.Slice` or `unsafe.String` are wrong |
 | `zgo_equal(ptr type, ref, ref) -> i32` | 1 if two values are equal whose bytes alone do not say so |
@@ -188,7 +189,7 @@ nothing is left, the driver does not call the function.
   The new capacity is that of stock Go, which rounds up to the sizes of its own allocator, because programs can see it.
   A test compares them. Stock Go gives short slices that stay on the stack other capacities, which zgo does not copy.
 - Elements without references are copied and cleared by the operations `move` and `clear`. The runtime does it for the
-  others, because it counts them. `append` leaves the old elements where they are and counts those in the new array.
+  others, because it counts them. [[arc#Moves]] says when they are not counted.
 - A slice or string with nothing in it never has the address behind its object, which would keep the next object alive.
 - `a + b + c` makes one string. Lowering collects the operands of such a chain, as long as each result is only used by
   the next one in the same block.

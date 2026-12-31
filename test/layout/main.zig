@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const abi = @import("runtime").abi;
-const Objects = @import("runtime").Objects;
+const Objects = @import("runtime").rc.Objects;
 const Type = abi.Type;
 
 const Table = extern struct { len: u64, types: [1 << 16]*const Type };

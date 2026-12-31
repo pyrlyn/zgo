@@ -139,6 +139,7 @@ const Runtime = enum {
     zgo_make_slice,
     zgo_grow,
     zgo_copy,
+    zgo_move,
     zgo_clear,
     zgo_check_unsafe,
     memcmp,
@@ -170,8 +171,9 @@ const Runtime = enum {
             .zgo_panic_assertion => panic(&.{ descriptor, descriptor, descriptor }),
             .zgo_itab => known(&.{ descriptor, descriptor }, &.{descriptor}),
             .zgo_make_slice => known(&.{ descriptor, size, size }, &.{object}),
-            .zgo_grow => known(&.{ descriptor, address, size, size, size }, &.{ object, size }),
+            .zgo_grow => known(&.{ descriptor, object, size, size, size }, &.{ object, size }),
             .zgo_copy => releasing(&.{ descriptor, address, address, size }),
+            .zgo_move => releasing(&.{ descriptor, address, object, size }),
             .zgo_clear => releasing(&.{ descriptor, address, size }),
             .zgo_check_unsafe => known(&.{ size, size, size, int }, &.{}),
             .memcmp => known(&.{ address, address, size }, &.{int}),
@@ -533,6 +535,10 @@ const Body = struct {
     described: std.AutoHashMapUnmanaged(Described, Value) = .empty,
     /// The number of the first value that each block defines.
     firsts: []u32 = &.{},
+    /// The instruction that defines each local value. Null for parameters.
+    definitions: []?*const gsir.Instruction = &.{},
+    /// The second store of a swap, for which there is nothing left to do.
+    swapped: ?*const gsir.Instruction = null,
     /// The block that is lowered now.
     block: u32 = 0,
     /// The number that the value of the instruction gets.
@@ -566,6 +572,15 @@ const Body = struct {
         for (f.blocks, body.firsts) |block, *first| {
             first.* = count;
             for (block) |in| count += @intFromBool(in.type != .none);
+        }
+        body.definitions = try body.scratch.alloc(?*const gsir.Instruction, body.types.len);
+        @memset(body.definitions, null);
+        for (f.blocks, body.firsts) |block, first| {
+            var next = first;
+            for (block) |*in| if (in.type != .none) {
+                body.definitions[next] = in;
+                next += 1;
+            };
         }
         body.locals = try body.scratch.alloc([]const Value, body.types.len);
         body.not_null = try .initEmpty(body.scratch, body.types.len);
@@ -802,7 +817,14 @@ const Body = struct {
             },
             .load => |p| return body.one(try body.load(try body.typeAt(p), try body.checked(p))),
             .store => |o| {
+                if (body.swapped == in) return &.{};
                 const address = try body.checked(o.address);
+                if (body.findSwap(in)) |swap| {
+                    const other = try body.checked(swap.other);
+                    try body.effect(.{ .ref_swap = .{ .a = address, .b = other, .type = body.typed(try body.value(o.value)).type } });
+                    body.swapped = swap.second;
+                    return &.{};
+                }
                 try body.store(try body.value(o.value), address);
             },
             .fieldaddr => |o| {
@@ -1120,6 +1142,88 @@ const Body = struct {
         try body.effect(if (has_references) .{ .ref_store = .{ .value = v, .address = address } } else .{ .store = .{ .value = v, .address = address } });
     }
 
+    /// The second store of `*p, *q = *q, *p` and the address `q`, if `in` is the
+    /// first one. References that only change their places need no counts. The
+    /// addresses are computed again for each use, so they are other values.
+    fn findSwap(body: *Body, in: *const gsir.Instruction) ?struct { second: *const gsir.Instruction, other: Operand } {
+        const first = in.op.store;
+        const loaded = body.loadedBy(first.value) orelse return null;
+        if (body.typed(body.locals[first.value.index()][0]).kind == .none) return null;
+        const block = body.f.blocks[body.block];
+        const i = in - block.ptr;
+        // Between the two can be the address of the second one.
+        const second = for (block[i + 1 ..]) |*next| {
+            if (next.op == .store) break next;
+            if (!isPure(next.op)) return null;
+        } else return null;
+        const previous = body.loadedBy(second.op.store.value) orelse return null;
+        // From here on nothing changes memory.
+        var start = i;
+        while (start > 0 and (isPure(block[start - 1].op) or block[start - 1].op == .load)) start -= 1;
+        const quiet = block[start..i];
+        if (!isIn(loaded, quiet) or !isIn(previous, quiet)) return null;
+        if (!body.areSame(first.address, previous.op.load, quiet, 8) or !body.areSame(second.op.store.address, loaded.op.load, quiet, 8)) return null;
+        // The first one stays if the program panics between them, so that must not
+        // happen: everything there has to have been done before.
+        for (block[i + 1 .. second - block.ptr]) |*between| {
+            if (between.op == .debugref or between.op == .debugaddr) continue;
+            for (quiet) |*before| {
+                if (body.haveSameResult(before, between, quiet, 8)) break;
+            } else return null;
+        }
+        return .{ .second = second, .other = loaded.op.load };
+    }
+
+    fn loadedBy(body: *const Body, operand: Operand) ?*const gsir.Instruction {
+        if (operand.kind() != .local) return null;
+        const in = body.definitions[operand.index()] orelse return null;
+        return if (in.op == .load) in else null;
+    }
+
+    fn isIn(in: *const gsir.Instruction, instructions: []const gsir.Instruction) bool {
+        const address = @intFromPtr(in);
+        return address >= @intFromPtr(instructions.ptr) and address < @intFromPtr(instructions.ptr + instructions.len);
+    }
+
+    /// Whether the instruction gives the same for the same operands, and changes
+    /// nothing.
+    fn isPure(op: gsir.Op) bool {
+        return switch (op) {
+            .add, .sub, .mul, .quo, .rem, .@"and", .@"or", .xor, .andnot, .shl, .shr, .neg, .com => true,
+            .changetype, .fieldaddr, .field, .indexaddr, .index, .extract, .debugref, .debugaddr => true,
+            else => false,
+        };
+    }
+
+    /// Whether two operands have the same value for sure. Memory does not change
+    /// in `quiet`.
+    fn areSame(body: *const Body, a: Operand, b: Operand, quiet: []const gsir.Instruction, depth: u32) bool {
+        if (a == b) return true;
+        if (depth == 0 or a.kind() != .local or b.kind() != .local) return false;
+        const x = body.definitions[a.index()] orelse return false;
+        const y = body.definitions[b.index()] orelse return false;
+        return body.haveSameResult(x, y, quiet, depth - 1);
+    }
+
+    fn haveSameResult(body: *const Body, x: *const gsir.Instruction, y: *const gsir.Instruction, quiet: []const gsir.Instruction, depth: u32) bool {
+        if (x.op == .load) {
+            if (!isIn(x, quiet) or !isIn(y, quiet)) return false;
+        } else if (!isPure(x.op)) return false;
+        switch (x.op) {
+            inline else => |payload, tag| {
+                if (y.op != tag) return false;
+                const other = @field(y.op, @tagName(tag));
+                switch (@TypeOf(payload)) {
+                    Operand => return body.areSame(payload, other, quiet, depth),
+                    gsir.Op.Binary => return body.areSame(payload.x, other.x, quiet, depth) and body.areSame(payload.y, other.y, quiet, depth),
+                    gsir.Op.Index => return body.areSame(payload.x, other.x, quiet, depth) and body.areSame(payload.index, other.index, quiet, depth),
+                    gsir.Op.Member => return payload.index == other.index and body.areSame(payload.x, other.x, quiet, depth),
+                    else => return false,
+                }
+            },
+        }
+    }
+
     fn offset(body: *Body, base: Value, bytes: u64) Allocator.Error!Value {
         if (bytes == 0) return base;
         return body.offsetBy(base, try body.int(.i64, @bitCast(bytes)));
@@ -1297,14 +1401,25 @@ const Body = struct {
         return body.make(m, &.{ try body.as(address, body.partType(m)), len, cap });
     }
 
+    const slice_parts = [_]mir.Typed{ .{ .type = .ref, .kind = .owned }, .{ .type = .i64 }, .{ .type = .i64 } };
+
+    /// Whether this is a slice of a new object.
+    fn isNew(body: *const Body, operand: Operand) bool {
+        if (operand.kind() != .local) return false;
+        const in = body.definitions[operand.index()] orelse return false;
+        if (in.op != .slice or in.op.slice.x.kind() != .local) return false;
+        const from = body.definitions[in.op.slice.x.index()] orelse return false;
+        return from.op == .new;
+    }
+
     /// `append(x, y)`. `y` can be a string.
-    fn append(body: *Body, t: TypeIndex, x: Value, y: Value) Error!Value {
+    fn append(body: *Body, t: TypeIndex, x: Value, operand: Operand) Error!Value {
         const elem = body.l.file.typ(body.l.file.underlying(t)).slice;
-        const len = try body.partOf(x, 1);
+        // If nothing else uses `x`, its reference moves to the result.
+        const old, const len, const cap = (try body.b.add(.{ .unpack = .{ .aggregate = x } }, &slice_parts))[0..3].*;
+        const y = try body.value(operand);
         const count = try body.partOf(y, 1);
         const new_len = try body.add(.{ .add = .{ .a = len, .b = count } }, .i64);
-        const old = try body.as(try body.partOf(x, 0), .ref);
-        const cap = try body.partOf(x, 2);
 
         const here = body.b.block;
         // The sum is negative if it is too large.
@@ -1323,7 +1438,13 @@ const Body = struct {
 
         const address = body.b.param(0);
         const new_cap = body.b.param(1);
-        try body.copy(elem, try body.at(address, .{ .value = len }, elem), try body.partOf(y, 0), count);
+        const to = try body.at(address, .{ .value = len }, elem);
+        if (body.isNew(operand) and body.l.layouts.of(elem).pointer_bytes > 0) {
+            // Such as the array that a call makes for `...`. It has no other use, so
+            // its elements move.
+            const from = (try body.b.add(.{ .unpack = .{ .aggregate = y } }, &slice_parts))[0];
+            _ = try body.callRuntime(.zgo_move, &.{ try body.descriptor(elem, .memory), try body.as(to, .ref), from, count });
+        } else try body.copy(elem, to, try body.partOf(y, 0), count);
         return body.makeSlice(t, address, new_len, new_cap);
     }
 
@@ -2103,7 +2224,7 @@ const Body = struct {
                 },
                 .append => {
                     const x = try body.value(call.args[0]);
-                    return body.one(try body.append(result, x, try body.value(call.args[1])));
+                    return body.one(try body.append(result, x, call.args[1]));
                 },
                 .copy => {
                     const file = body.l.file;

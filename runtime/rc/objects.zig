@@ -2,6 +2,8 @@
 //! docs/arc.md#Counts describes it.
 
 const std = @import("std");
+const builtin = @import("builtin");
+const root = @import("root");
 const abi = @import("../abi.zig");
 const heap = @import("../alloc/heap.zig");
 const assert = std.debug.assert;
@@ -15,12 +17,26 @@ fn headerOf(address: usize) ?*Header {
     return @ptrFromInt(heap.find(address) orelse return null);
 }
 
+/// How many references `retain` has added, for tests. A test program asks for
+/// it with a declaration in its root.
+pub var added: u64 = 0;
+const counts_added = builtin.is_test or @hasDecl(root, "counts_added_references");
+
 /// Adds `n` references to the object that the address lies in. The caller has one,
 /// or something else that keeps the object alive.
 pub fn retain(address: usize, n: u64) void {
     const header = headerOf(address) orelse return;
     const old = @atomicRmw(u64, &header.count, .Add, n, .monotonic);
     assert(old > 0);
+    if (counts_added) _ = @atomicRmw(u64, &added, .Add, n, .monotonic);
+}
+
+/// Whether the caller has the only reference to an object on the heap, so that
+/// nobody else can find what is in it.
+pub fn isUnique(address: usize) bool {
+    const header = headerOf(address) orelse return false;
+    // What others did before they removed their references is visible then.
+    return @atomicLoad(u64, &header.count, .acquire) == 1;
 }
 
 /// Whether that was the last reference.

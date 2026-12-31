@@ -376,6 +376,14 @@ clear %2, %7
 ref_store %3, %0
 === @"f", b0, operation 0 (ref_store): the value has no references
 ref_store %0, %2
+=== @"f", b0, operation 0 (ref_swap): %0 is not an address
+ref_swap %2, %0, ref
+=== @"f", b0, operation 0 (ref_swap): the type has no references
+ref_swap %2, %3, i64
+=== @"f", b0, operation 0 (transfer): only an owned value has a count
+%9: ref owned = transfer %2, %2
+=== @"f", b0, operation 0 (transfer): the result is not an owned value of the same type
+%9: ref owned = transfer %5, %3
 === @"f", b0, operation 0 (store): a store in an object does not count its references
 store %3, %2
 === @"f": nothing says how long a borrowed result is good
@@ -610,6 +618,34 @@ func @"g"(ref owned, ref borrowed) nounwind
 func @"f"(ref owned) {
 b0(%0: ref owned):
 call @"g", (%0, %0)
+ret ()
+}
+=== @"f", b0, operation 0 (transfer): %1 and %0 are not references to one object
+counted
+func @"f"(ref owned, ref owned) {
+b0(%0: ref owned, %1: ref owned):
+%2: ref owned = transfer %1, %0
+release %1
+release %2
+ret ()
+}
+=== @"f", b0, operation 1 (transfer): %1 and %0 are not references to one object
+counted
+func @"f"({ref, ref} owned) {
+b0(%0: {ref, ref} owned):
+%1: ref borrowed = extract %0, 0
+%2: ref owned = transfer %1, %0
+release %2
+ret ()
+}
+=== @"f", b0, operation 2 (offset): %1 is used, but %0 is consumed
+counted
+func @"f"({ref, i64} owned, i64) {
+b0(%0: {ref, i64} owned, %4: i64):
+%1: ref borrowed = extract %0, 0
+%2: ref owned = transfer %1, %0
+%3: ref borrowed = offset %1, %4
+release %2
 ret ()
 }
 === @"f": %1 is used after its memory can have changed

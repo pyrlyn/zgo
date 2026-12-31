@@ -171,6 +171,7 @@ An address is a `ptr` or a `ref`. The operations borrow it, and it must not be n
 | `move %a, %b, %n` | copies `%n` bytes from `%b` to `%a`. They can overlap. Nothing is counted, so they have no references | borrows both |
 | `clear %a, %n` | sets `%n` bytes to 0. They have no references either | borrows `%a` |
 | `ref_store %v, %a` | writes the value, and then releases the one that was there | consumes `%v`, borrows `%a` |
+| `ref_swap %a, %b, T` | exchanges two values of type `T`, which has references. Both places can be the same, but not overlap otherwise. The counts stay | borrows both |
 | `keep %a` | nothing. The objects are alive until here, for a use that only memory shows, such as a value that a `store` has put there for a call | borrows the operand |
 
 ### Counts
@@ -179,6 +180,7 @@ An address is a `ptr` or a `ref`. The operations borrow it, and it must not be n
 | --- | --- | --- |
 | `retain %a` | adds one to the count of each reference | borrows the operand, produces `owned` |
 | `retain_n %a` | adds one for each of its results, which are two or more | borrows the operand, produces `owned` |
+| `transfer %a, %b` | `%a`, with the count of `%b`. Both have one reference, and `%a` was made from `%b` with `offset`, `extract` and `make`, so they are to the same object | borrows `%a`, consumes `%b`, produces `owned` |
 | `release %a` | takes one from the count of each reference, and frees the objects that have none left | consumes the operand |
 
 `retain` has a result, so that there is a value for each count. All of them have the same bits.
@@ -221,13 +223,15 @@ same values.
 the verifier checks the rules of the kinds as well.
 
 - An owned value goes to the last operation that consumes it. Any other one gets a `retain` of it.
+- If that operation consumes a borrowed value that was made from the owned one, such as a part of a slice, a
+  `transfer` gives it the count. Each of the two has to have a single reference.
 - An owned value that nothing consumes is released behind its last use. If only some ways out of a block need it, the
   others release it where they begin, or in a new block between the two. That is how a panic releases it too.
 - Nothing is released where every way ends in `unreachable`, because the program ends there.
 - A borrowed value is good as long as what it comes from. The address of a field keeps the object, `select` both of its
   values, and `load` what keeps the memory.
 - Memory can change, and with it what keeps the result of a `load`. If something uses such a result behind a
-  `ref_store`, a `keep`, a `yield` or a call that does not `preserve`, a `retain` follows the `load`.
+  `ref_store`, a `ref_swap`, a `keep`, a `yield` or a call that does not `preserve`, a `retain` follows the `load`.
 - A parameter of a block that is borrowed becomes `owned`, except in the entry. The caller keeps the arguments.
 - An `i64` from `ptrtoint` counts as the address if it becomes one again in the function, or is for a call. So an
   object is there during a call that gets its address as a `uintptr`.
