@@ -135,14 +135,19 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 - **Debug information:** [title.zig](../src/lower/title.zig) gives functions the names of `gc`, as if that inlined nothing.
   [debug.zig](../src/codegen/llvm/debug.zig) makes DWARF 4 from them and from the positions of MIR. Its language is C99, because LLDB
   skips the functions of a language that it does not know, such as Go. Positions have the paths of `-trimpath`; `zgo-front encode`
-  writes the real directories to the file `:directories`, and `zgo build -g` puts them into the DWARF.
+  writes the real directories to the file `:directories`, which has them for the DWARF. Without `-g`
+  the linker for macOS removes it, and a Linux program keeps the lines.
+- **Stack traces:** after LLVM's passes, `Debug.numberCalls` gives each place with a call in a function a number, and
+  LLVM writes these numbers into the line table as discriminators. [lines.zig](../src/codegen/llvm/lines.zig) reads them back
+  from the object, and [table.zig](../src/codegen/llvm/table.zig) makes a second object with the
+  [[abi#Stack traces|tables of the runtime]].
 - **Depends on:** the GSIR reader, type layouts, MIR and the LLVM binding.
 - **Tests:** in `lower.zig`, and `function_test.zig`, which compiles the packages of three programs, runs them with and
   without LLVM's optimizations, and compares what they print with stock Go. [test/scalars](../test/scalars) has every
   operator for every type of number with values such as the smallest and the largest, which are about 300,000 results.
   [test/checks](../test/checks) has everything that can panic, and starts a process for each call.
   [test/data](../test/data) works with strings, slices, structs and arrays, and prints about 5,000 results.
-  `title.zig` compares the names with those that [test/names](../test/names) prints when stock Go builds it, and
+  `lines.zig` reads the objects of three targets. `title.zig` compares the names with those that [test/names](../test/names) prints when stock Go builds it, and
   [test/debug](../test/debug) stops in LLDB and GDB, whichever can start a program, at `-O0` and `-O2`.
 
 ## Runtime
@@ -153,7 +158,8 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
   program. `runtime.zig` has everything else, and is the root of the tests. `abi.zig` declares what the compiler and the runtime share, and is also a module
   of the compiler. `compare.zig` has the comparisons and hashes to which type descriptors refer, `interface.zig` finds and keeps itabs, `arithmetic.zig` has the
   division of complex numbers, `memory.zig` new objects, `slice.zig` and `string.zig` what Go does with slices and
-  strings, `print.zig` the builtins `print` and `println`, and `panic.zig` the end of a program after a panic.
+  strings, `print.zig` the builtins `print` and `println`, `panic.zig` the end of a program after a panic, and
+  `trace.zig` its stack trace.
 - **Depends on:** the Zig standard library, and libc for the start of the program.
 - **Tests:** in the files, and the programs of [test/run](../test/run) and [test/entry](../test/entry).
 

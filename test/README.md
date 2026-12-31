@@ -28,7 +28,7 @@ directive per line:
 | --- | --- |
 | `// exit: 2` | The expected exit code. The default is 0. |
 | `// opt: 0 2` | The optimization levels, from 0 to 3. The default is `0 2`. |
-| `// stderr` | Compare stderr too. |
+| `// stderr` | Compare stderr too. In a stack trace, only the functions, files and lines count. |
 | `// cyclic` | The program leaks reference cycles. For the leak gate, which does not exist yet. |
 | `// unsupported: <reason>` | `zgo build` must refuse the program with a message. |
 | `// differs: <reason>` | zgo behaves differently on purpose (`PLAN.md`, section 10). Its output must match `<program>.stdout` and, with `// stderr`, `<program>.stderr`; for example, `map.go.stdout`. |

@@ -124,7 +124,7 @@ b0:
   t2 = makeinterface 1 : interface{}
   defer builtin panic(t2)  @76:2
   call t1()  @77:3
-  rundefers
+  rundefers  @78:1
   return
 b1:
   return

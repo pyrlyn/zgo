@@ -3,13 +3,22 @@
 
 const std = @import("std");
 const abi = @import("abi.zig");
+const trace = @import("trace.zig");
 const interfaces = @import("interface.zig");
 const Type = abi.Type;
 
 /// Ends the program like a panic that nobody recovers.
 pub fn fail(comptime format: []const u8, args: anytype) noreturn {
-    std.debug.print("panic: " ++ format ++ "\n", args);
+    var buffer: [512]u8 = undefined;
+    const stderr = std.debug.lockStderr(&buffer);
+    print(stderr.terminal().writer, format, args) catch {};
     std.process.exit(2);
+}
+
+fn print(w: *std.Io.Writer, comptime format: []const u8, args: anytype) std.Io.Writer.Error!void {
+    try w.print("panic: " ++ format ++ "\n", args);
+    try trace.print(w, @frameAddress());
+    try w.flush();
 }
 
 // Generated code calls the following functions.

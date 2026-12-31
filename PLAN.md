@@ -798,7 +798,7 @@ behavior; nothing changes silently.
 | Order of variable reads and calls in one expression (unspecified in Go) | Mostly reads variables after the calls | Left to right ([audit](docs/go-ssa-audit.md)). |
 | `T.Method[A]` as a value in a generic function, where the method is generic and depends on its type parameters | Supported | Compile error; call the method in a function. |
 | `reflect.MakeFunc`, `FuncOf`, `StructOf` | Supported | Unsupported in 1.0 (§9.10). |
-| Stack traces / `runtime.Callers` | Exact | Exact in debug builds; inlined frames recovered from DWARF in release. |
+| Stack traces / `runtime.Callers` | Exact | The same functions, files and lines, also through inlined calls, from tables in the program. |
 | Performance profile | GC CPU + pauses | RC CPU on pointer-heavy mutation; no collection pauses unless `-cycles=collect`; lower RSS is a goal. |
 
 Programs that rely only on documented Go semantics should behave the same

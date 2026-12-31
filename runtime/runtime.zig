@@ -1,6 +1,7 @@
 //! The runtime of a compiled Go program.
 
 pub const abi = @import("abi.zig");
+pub const trace = @import("trace.zig");
 
 comptime {
     _ = @import("arithmetic.zig");
@@ -15,6 +16,7 @@ comptime {
 
 test {
     _ = abi;
+    _ = trace;
     _ = @import("interface.zig");
     _ = @import("print.zig");
 }

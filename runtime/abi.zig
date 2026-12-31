@@ -23,6 +23,22 @@ pub const Header = extern struct {
     type: *const Type,
 };
 
+/// What a stack trace knows of all functions with calls.
+pub const FunctionLists = Slice(*const FunctionList);
+
+/// The functions of a package.
+pub const FunctionList = extern struct {
+    /// Names, each with a zero at its end.
+    strings: [*:0]const u8,
+    functions: Slice(Function),
+};
+
+pub const Function = extern struct {
+    code: *const anyopaque,
+    /// src/codegen/llvm/table.zig says what is there.
+    lines: [*]const u8,
+};
+
 /// The memory of a Go slice, without its capacity.
 pub fn Slice(comptime T: type) type {
     return extern struct {

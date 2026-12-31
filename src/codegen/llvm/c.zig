@@ -115,12 +115,26 @@ pub extern fn LLVMCreateEnumAttribute(context: *Context, kind: c_uint, value: u6
 /// `attribute_function`.
 pub extern fn LLVMAddAttributeAtIndex(function: *Value, index: c_uint, attribute: *Attribute) void;
 pub const attribute_function: c_uint = 0xffff_ffff;
+pub extern fn LLVMAddCallSiteAttribute(call: *Value, index: c_uint, attribute: *Attribute) void;
+pub extern fn LLVMCreateStringAttribute(context: *Context, key: [*]const u8, key_len: c_uint, value: [*]const u8, value_len: c_uint) *Attribute;
 pub extern fn LLVMLookupIntrinsicID(name: [*]const u8, len: usize) c_uint;
 pub extern fn LLVMGetIntrinsicDeclaration(module: *Module, id: c_uint, types: [*]const *Type, count: usize) *Value;
 pub extern fn LLVMGlobalGetValueType(global: *Value) *Type;
 pub extern fn LLVMSetFunctionCallConv(function: *Value, convention: CallConv) void;
 pub extern fn LLVMGetFunctionCallConv(function: *Value) CallConv;
 pub extern fn LLVMSetInstructionCallConv(call: *Value, convention: CallConv) void;
+pub extern fn LLVMGetFirstFunction(module: *Module) ?*Value;
+pub extern fn LLVMGetNextFunction(function: *Value) ?*Value;
+pub extern fn LLVMGetFirstBasicBlock(function: *Value) ?*BasicBlock;
+pub extern fn LLVMGetNextBasicBlock(block: *BasicBlock) ?*BasicBlock;
+pub extern fn LLVMGetFirstInstruction(block: *BasicBlock) ?*Value;
+pub extern fn LLVMGetNextInstruction(instruction: *Value) ?*Value;
+pub extern fn LLVMIsACallInst(value: *Value) ?*Value;
+pub extern fn LLVMIsAInvokeInst(value: *Value) ?*Value;
+pub extern fn LLVMGetCalledValue(call: *Value) *Value;
+pub extern fn LLVMGetIntrinsicID(function: *Value) c_uint;
+pub extern fn LLVMIsAFunction(value: *Value) ?*Value;
+pub extern fn LLVMGetValueName2(value: *Value, len: *usize) [*]const u8;
 pub extern fn LLVMGetParam(function: *Value, index: c_uint) *Value;
 pub extern fn LLVMAppendBasicBlockInContext(context: *Context, function: *Value, name: [*:0]const u8) *BasicBlock;
 pub extern fn LLVMCreateBuilderInContext(context: *Context) *Builder;
@@ -208,6 +222,13 @@ pub extern fn LLVMDIBuilderCreateFunction(
 pub extern fn LLVMDIBuilderCreateLexicalBlockFile(builder: *DebugBuilder, scope: *Metadata, file: *Metadata, discriminator: c_uint) *Metadata;
 pub extern fn LLVMDIBuilderCreateDebugLocation(context: *Context, line: c_uint, column: c_uint, scope: *Metadata, inlined_at: ?*Metadata) *Metadata;
 pub extern fn LLVMSetSubprogram(function: *Value, subprogram: *Metadata) void;
+pub extern fn LLVMGetSubprogram(function: *Value) ?*Metadata;
+pub extern fn LLVMInstructionGetDebugLoc(instruction: *Value) ?*Metadata;
+pub extern fn LLVMInstructionSetDebugLoc(instruction: *Value, location: ?*Metadata) void;
+pub extern fn LLVMDILocationGetLine(location: *Metadata) c_uint;
+pub extern fn LLVMDILocationGetColumn(location: *Metadata) c_uint;
+pub extern fn LLVMDILocationGetScope(location: *Metadata) *Metadata;
+pub extern fn LLVMDILocationGetInlinedAt(location: *Metadata) ?*Metadata;
 
 // Error.h
 /// Consumes `err`.

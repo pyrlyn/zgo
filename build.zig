@@ -57,6 +57,8 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .link_libc = true,
             .pic = true,
+            // For stack traces.
+            .omit_frame_pointer = false,
         }),
     });
     b.installArtifact(runtime);

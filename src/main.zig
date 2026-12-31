@@ -110,5 +110,6 @@ test {
     _ = @import("lower/lower.zig");
     _ = @import("lower/title.zig");
     _ = @import("codegen/llvm/function_test.zig");
+    _ = @import("codegen/llvm/lines.zig");
     _ = @import("codegen/llvm/descriptor_test.zig");
 }

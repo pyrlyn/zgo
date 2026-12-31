@@ -1,7 +1,7 @@
 // exit: 2
+// stderr
 
-// A failed check ends the program with code 2. Its stderr has the stack in
-// stock Go, so it is not compared.
+// A failed check ends the program with code 2.
 package main
 
 var values = []int{1, 2, 3}
