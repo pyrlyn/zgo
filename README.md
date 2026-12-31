@@ -21,8 +21,9 @@ counting** instead of a tracing garbage collector.
 
 ## Status
 
-Early development. The build and the command line exist, but zgo cannot compile
-Go programs yet.
+Early development. `zgo build` compiles small programs with numbers, strings,
+slices, structs, closures, interfaces, `defer` and `println`. Maps, goroutines
+and most of the standard library do not work yet, and memory is never freed.
 
 - [PLAN.md](PLAN.md): architecture, the ARC memory model, runtime design,
   semantic differences from `gc`, testing, risks, and every task with its

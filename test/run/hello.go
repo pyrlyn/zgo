@@ -1,4 +1,4 @@
-// unsupported: zgo has no build command yet
+// unsupported: zgo has no panic yet, which fmt needs
 
 package main
 

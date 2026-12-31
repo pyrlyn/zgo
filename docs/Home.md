@@ -13,8 +13,13 @@ repository as it is today; the design and the task list live in the plan.
 ## Start here
 
 - [[Overview]]: what zgo is, what exists today and what is planned.
-- [[Architecture]]: the planned pipeline and the parts of it that exist.
+- [[Architecture]]: the pipeline and the parts of it that exist.
 - [[Modules]]: every source directory, its entry points and its dependencies.
+
+- [[gsir|GSIR version 1]]: the file between the frontend and the backend. `zgo-front` writes it, `zgo dump gsir` reads it.
+- [[arc|Memory layout and type descriptors]]: what the compiler and the runtime have to agree on.
+- [[mir|MIR]]: the form of a program in which references are counted, with every operation.
+- [[abi|Calls]]: how compiled functions pass values to each other and to the runtime.
 
 ## Guides
 
@@ -27,6 +32,8 @@ repository as it is today; the design and the task list live in the plan.
 - [[arc-cost|Spike: the cost of ARC on Go-shaped workloads]]: the measurements of task T04 and
   what they mean for later tasks. The raw samples are in
   [docs/spikes/arc-cost](spikes/arc-cost).
+- [[go-ssa-audit|Audit: go/ssa against the Go specification]]: where the SSA that the frontend builds differs from the
+  language and from `gc`, and what zgo does about it (task T09).
 
 ## Root files
 

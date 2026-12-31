@@ -17,28 +17,27 @@ zgo is two programs that are installed next to each other in `zig-out/bin`:
 - `zgo-front`, written in Go, reuses Go's own type checker. It loads packages with
   `golang.org/x/tools/go/packages`, type-checks them with `go/types` and builds SSA with
   `golang.org/x/tools/go/ssa`.
-- `zgo`, written in Zig, is the driver and the backend. It is planned to read what the frontend
-  writes, lower it and emit LLVM IR through the LLVM C API.
+- `zgo`, written in Zig, is the driver and the backend. It reads what the frontend writes,
+  lowers it, emits LLVM IR through the LLVM C API and links the program.
 
 ```mermaid
 flowchart TD
-    src["Go source and go.mod"] --> front["zgo-front (Go): load, type-check, build SSA"]
-    front -. "GSIR, one file per package (planned)" .-> reader["GSIR reader (planned)"]
+    src["Go source and go.mod"] --> front["zgo-front (Go): load, type-check, build SSA, encode"]
+    front -- "GSIR, one file per package" --> reader["GSIR reader: decode, verify"]
     subgraph backend["zgo backend (Zig)"]
-        reader --> mir["Lower to MIR (planned)"]
+        reader --> mir["Lower to MIR"]
         mir --> analysis["Whole-program and escape analysis (planned)"]
         analysis --> arc["ARC insertion and optimizer (planned)"]
-        arc --> lower["MIR to LLVM IR (planned)"]
+        arc --> lower["MIR to LLVM IR"]
         lower --> llvm["LLVM binding: verify, passes, object files"]
     end
-    llvm -. "object files (planned)" .-> link["Link with the Zig runtime (planned)"]
+    llvm -- "one object file per package" --> link["Link with the Zig runtime: zig cc"]
     link --> exe["Native executable"]
 ```
 
-The boxes that are not marked "(planned)" exist: `zgo-front` up to SSA construction, and the LLVM binding.
-Nothing connects them yet. `zgo` does not start `zgo-front`, and `zgo-front` builds the SSA form
-in memory and then exits ([frontend/main.go](../frontend/main.go)); writing it as GSIR is task
-T07. The stages of the backend are specified in
+The boxes that are not marked "(planned)" exist, and `zgo build` runs them. They support a part of Go so far.
+`zgo dump gsir` runs the first two and prints the [[gsir|GSIR]]. [[mir|MIR]] has a text form that `zgo dump mir` reads.
+The stages of the backend are specified in
 [PLAN.md, section 4.3](../PLAN.md#43-pass-pipeline-backend).
 
 ## Design decisions
@@ -73,7 +72,8 @@ These are decisions of the plan that the existing code already follows.
 
 ## Memory model
 
-The memory model is not implemented. The plan specifies it in
+The memory layout of values, the descriptors of types and their symbols exist, see [[arc]]. Counting
+references does not. The plan specifies it in
 [PLAN.md, sections 6 to 8](../PLAN.md#6-arc-memory-model): object layout, retain and release
 insertion, the ARC optimizer, concurrency, weak references, cycle handling and escape analysis.
 [[arc-cost|The T04 spike]] measured the cost of that model with hand-written variants and

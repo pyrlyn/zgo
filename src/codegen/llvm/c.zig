@@ -5,8 +5,10 @@
 
 pub const Bool = c_int;
 
+pub const Attribute = opaque {};
 pub const BasicBlock = opaque {};
 pub const Builder = opaque {};
+pub const Comdat = opaque {};
 pub const Context = opaque {};
 pub const DiagnosticInfo = opaque {};
 pub const Error = opaque {};
@@ -24,8 +26,42 @@ pub const CodeGenOptLevel = enum(c_int) { none, less, default, aggressive };
 pub const CodeModel = enum(c_int) { default, jit_default, tiny, small, kernel, medium, large };
 pub const DiagnosticHandler = fn (*DiagnosticInfo, ?*anyopaque) callconv(.c) void;
 pub const DiagnosticSeverity = enum(c_int) { @"error", warning, remark, note, _ };
+pub const CallConv = enum(c_uint) { c = 0, fast = 8 };
+pub const UnnamedAddr = enum(c_int) { none, local, global };
+pub const IntPredicate = enum(c_int) { eq = 32, ne, ugt, uge, ult, ule, sgt, sge, slt, sle };
+pub const Linkage = enum(c_int) { external, available_externally, link_once_any, link_once_odr, private = 9, _ };
+pub const Opcode = enum(c_int) {
+    add = 8,
+    fadd,
+    sub,
+    fsub,
+    mul,
+    fmul,
+    udiv,
+    sdiv,
+    fdiv,
+    urem,
+    srem,
+    shl = 20,
+    lshr,
+    ashr,
+    @"and",
+    @"or",
+    xor,
+    trunc = 30,
+    zext,
+    sext,
+    uitofp = 35,
+    sitofp,
+    fptrunc,
+    fpext,
+    ptrtoint,
+    inttoptr,
+};
+pub const RealPredicate = enum(c_int) { oeq = 1, ogt, oge, olt, ole, une = 14 };
 pub const RelocMode = enum(c_int) { default, static, pic, dynamic_no_pic, ropi, rwpi, ropi_rwpi };
 pub const VerifierFailureAction = enum(c_int) { abort_process, print_message, return_status };
+pub const Visibility = enum(c_int) { default, hidden, protected };
 
 // Core.h
 pub extern fn LLVMGetVersion(major: *c_uint, minor: *c_uint, patch: *c_uint) void;
@@ -41,20 +77,79 @@ pub extern fn LLVMSetTarget(module: *Module, triple: [*:0]const u8) void;
 pub extern fn LLVMSetModuleInlineAsm2(module: *Module, text: [*]const u8, len: usize) void;
 pub extern fn LLVMPrintModuleToString(module: *Module) [*:0]u8;
 pub extern fn LLVMAddFunction(module: *Module, name: [*:0]const u8, function_type: *Type) *Value;
+pub extern fn LLVMGetNamedFunction(module: *Module, name: [*:0]const u8) ?*Value;
+pub extern fn LLVMAddGlobal(module: *Module, value_type: *Type, name: [*:0]const u8) *Value;
+pub extern fn LLVMGetNamedGlobal(module: *Module, name: [*:0]const u8) ?*Value;
+pub extern fn LLVMSetInitializer(global: *Value, constant: *Value) void;
+pub extern fn LLVMSetGlobalConstant(global: *Value, is_constant: Bool) void;
+pub extern fn LLVMIsDeclaration(global: *Value) Bool;
+pub extern fn LLVMSetLinkage(global: *Value, linkage: Linkage) void;
+pub extern fn LLVMSetUnnamedAddress(global: *Value, unnamed: UnnamedAddr) void;
+pub extern fn LLVMSetVisibility(global: *Value, visibility: Visibility) void;
+pub extern fn LLVMSetAlignment(value: *Value, bytes: c_uint) void;
 pub extern fn LLVMIntTypeInContext(context: *Context, bits: c_uint) *Type;
+pub extern fn LLVMPointerTypeInContext(context: *Context, address_space: c_uint) *Type;
+pub extern fn LLVMArrayType2(element: *Type, count: u64) *Type;
+pub extern fn LLVMStructTypeInContext(context: *Context, elements: [*]const *Type, count: c_uint, is_packed: Bool) *Type;
+pub extern fn LLVMFloatTypeInContext(context: *Context) *Type;
+pub extern fn LLVMDoubleTypeInContext(context: *Context) *Type;
+pub extern fn LLVMVoidTypeInContext(context: *Context) *Type;
 pub extern fn LLVMFunctionType(return_type: *Type, params: [*]const *Type, param_count: c_uint, is_var_arg: Bool) *Type;
 pub extern fn LLVMConstInt(int_type: *Type, value: c_ulonglong, sign_extend: Bool) *Value;
+pub extern fn LLVMConstNull(value_type: *Type) *Value;
+pub extern fn LLVMConstBitCast(constant: *Value, value_type: *Type) *Value;
+pub extern fn LLVMGetPoison(value_type: *Type) *Value;
+pub extern fn LLVMConstStringInContext2(context: *Context, bytes: [*]const u8, len: usize, dont_null_terminate: Bool) *Value;
+pub extern fn LLVMConstStructInContext(context: *Context, values: [*]const *Value, count: c_uint, is_packed: Bool) *Value;
+pub extern fn LLVMConstInBoundsGEP2(element: *Type, pointer: *Value, indices: [*]const *Value, count: c_uint) *Value;
+pub extern fn LLVMGetEnumAttributeKindForName(name: [*]const u8, len: usize) c_uint;
+pub extern fn LLVMCreateEnumAttribute(context: *Context, kind: c_uint, value: u64) *Attribute;
+/// The index is that of a parameter from 1, 0 for the result, or
+/// `attribute_function`.
+pub extern fn LLVMAddAttributeAtIndex(function: *Value, index: c_uint, attribute: *Attribute) void;
+pub const attribute_function: c_uint = 0xffff_ffff;
+pub extern fn LLVMLookupIntrinsicID(name: [*]const u8, len: usize) c_uint;
+pub extern fn LLVMGetIntrinsicDeclaration(module: *Module, id: c_uint, types: [*]const *Type, count: usize) *Value;
+pub extern fn LLVMGlobalGetValueType(global: *Value) *Type;
+pub extern fn LLVMSetFunctionCallConv(function: *Value, convention: CallConv) void;
+pub extern fn LLVMGetFunctionCallConv(function: *Value) CallConv;
+pub extern fn LLVMSetInstructionCallConv(call: *Value, convention: CallConv) void;
+pub extern fn LLVMGetParam(function: *Value, index: c_uint) *Value;
 pub extern fn LLVMAppendBasicBlockInContext(context: *Context, function: *Value, name: [*:0]const u8) *BasicBlock;
 pub extern fn LLVMCreateBuilderInContext(context: *Context) *Builder;
 pub extern fn LLVMDisposeBuilder(builder: *Builder) void;
 pub extern fn LLVMPositionBuilderAtEnd(builder: *Builder, block: *BasicBlock) void;
+pub extern fn LLVMGetInsertBlock(builder: *Builder) *BasicBlock;
+pub extern fn LLVMBuildBr(builder: *Builder, to: *BasicBlock) *Value;
+pub extern fn LLVMBuildCondBr(builder: *Builder, condition: *Value, then: *BasicBlock, otherwise: *BasicBlock) *Value;
+pub extern fn LLVMBuildSwitch(builder: *Builder, value: *Value, default: *BasicBlock, case_count: c_uint) *Value;
+pub extern fn LLVMAddCase(instruction: *Value, value: *Value, to: *BasicBlock) void;
+pub extern fn LLVMBuildUnreachable(builder: *Builder) *Value;
+pub extern fn LLVMBuildPhi(builder: *Builder, value_type: *Type, name: [*:0]const u8) *Value;
+pub extern fn LLVMAddIncoming(phi: *Value, values: [*]const *Value, blocks: [*]const *BasicBlock, count: c_uint) void;
+pub extern fn LLVMBuildCall2(builder: *Builder, function_type: *Type, function: *Value, args: [*]const *Value, count: c_uint, name: [*:0]const u8) *Value;
+pub extern fn LLVMBuildBinOp(builder: *Builder, opcode: Opcode, a: *Value, b: *Value, name: [*:0]const u8) *Value;
+pub extern fn LLVMBuildFNeg(builder: *Builder, a: *Value, name: [*:0]const u8) *Value;
+pub extern fn LLVMBuildCast(builder: *Builder, opcode: Opcode, a: *Value, to: *Type, name: [*:0]const u8) *Value;
+pub extern fn LLVMBuildICmp(builder: *Builder, predicate: IntPredicate, a: *Value, b: *Value, name: [*:0]const u8) *Value;
+pub extern fn LLVMBuildFCmp(builder: *Builder, predicate: RealPredicate, a: *Value, b: *Value, name: [*:0]const u8) *Value;
+pub extern fn LLVMBuildSelect(builder: *Builder, condition: *Value, then: *Value, otherwise: *Value, name: [*:0]const u8) *Value;
+pub extern fn LLVMBuildExtractValue(builder: *Builder, aggregate: *Value, index: c_uint, name: [*:0]const u8) *Value;
+pub extern fn LLVMBuildInsertValue(builder: *Builder, aggregate: *Value, part: *Value, index: c_uint, name: [*:0]const u8) *Value;
 pub extern fn LLVMBuildRet(builder: *Builder, value: *Value) *Value;
+pub extern fn LLVMBuildRetVoid(builder: *Builder) *Value;
+pub extern fn LLVMBuildGEP2(builder: *Builder, element: *Type, pointer: *Value, indices: [*]const *Value, count: c_uint, name: [*:0]const u8) *Value;
+pub extern fn LLVMBuildMemCpy(builder: *Builder, to: *Value, to_alignment: c_uint, from: *Value, from_alignment: c_uint, size: *Value) *Value;
 pub extern fn LLVMBuildAlloca(builder: *Builder, value_type: *Type, name: [*:0]const u8) *Value;
 pub extern fn LLVMBuildLoad2(builder: *Builder, value_type: *Type, pointer: *Value, name: [*:0]const u8) *Value;
 pub extern fn LLVMBuildStore(builder: *Builder, value: *Value, pointer: *Value) *Value;
 pub extern fn LLVMGetBufferStart(buffer: *MemoryBuffer) [*]const u8;
 pub extern fn LLVMGetBufferSize(buffer: *MemoryBuffer) usize;
 pub extern fn LLVMDisposeMemoryBuffer(buffer: *MemoryBuffer) void;
+
+// Comdat.h
+pub extern fn LLVMGetOrInsertComdat(module: *Module, name: [*:0]const u8) *Comdat;
+pub extern fn LLVMSetComdat(value: *Value, comdat: *Comdat) void;
 
 // Error.h
 /// Consumes `err`.
@@ -68,6 +163,9 @@ pub extern fn LLVMVerifyModule(module: *Module, action: VerifierFailureAction, m
 pub extern fn LLVMWriteBitcodeToMemoryBuffer(module: *Module) *MemoryBuffer;
 
 // Target.h
+pub extern fn LLVMGetModuleDataLayout(module: *Module) *TargetData;
+pub extern fn LLVMABISizeOfType(layout: *TargetData, value_type: *Type) c_ulonglong;
+pub extern fn LLVMABIAlignmentOfType(layout: *TargetData, value_type: *Type) c_uint;
 pub extern fn LLVMSetModuleDataLayout(module: *Module, layout: *TargetData) void;
 pub extern fn LLVMDisposeTargetData(layout: *TargetData) void;
 pub extern fn LLVMInitializeAArch64TargetInfo() void;

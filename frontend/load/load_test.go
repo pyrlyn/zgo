@@ -49,9 +49,9 @@ func writeFiles(t *testing.T, archive string) string {
 	return dir
 }
 
-func mustLoad(t *testing.T, cfg Config, patterns ...string) []*packages.Package {
+func mustLoad(t *testing.T, cfg Config, patterns ...string) *Program {
 	t.Helper()
-	pkgs, diags, err := Load(cfg, patterns...)
+	prog, diags, err := Load(cfg, patterns...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func mustLoad(t *testing.T, cfg Config, patterns ...string) []*packages.Package 
 	if t.Failed() {
 		t.FailNow()
 	}
-	return pkgs
+	return prog
 }
 
 // errorPosition matches the position of an error, but not those of its
@@ -290,7 +290,7 @@ const Name = "from the directory"
 				// A module cache of its own, which the test can remove.
 				"GOFLAGS="+tt.goflags+" -mod=mod -modcacherw", "GOMODCACHE="+t.TempDir(),
 				"GOPROXY="+proxy, "GONOSUMDB=*", "GONOPROXY=none")
-			pkgs := mustLoad(t, Config{Dir: dir, Env: env, Tags: tt.tags}, ".")
+			pkgs := mustLoad(t, Config{Dir: dir, Env: env, Tags: tt.tags}, ".").Packages
 
 			got := make(map[string][]string)
 			for p := range packages.Postorder(pkgs) {
@@ -392,11 +392,15 @@ var X int = 1 << 40
 		}},
 	} {
 		t.Run(tt.goos+"_"+tt.goarch, func(t *testing.T) {
-			pkgs, diags, err := Load(Config{Dir: dir, Env: testEnv("GOOS="+tt.goos, "GOARCH="+tt.goarch)}, ".", "./big")
+			prog, diags, err := Load(Config{Dir: dir, Env: testEnv("GOOS="+tt.goos, "GOARCH="+tt.goarch)}, ".", "./big")
 			if err != nil {
 				t.Fatal(err)
 			}
 			checkDiags(t, diags, tt.diags...)
+			if prog.GOOS != tt.goos || prog.GOARCH != tt.goarch {
+				t.Errorf("the target is %s/%s", prog.GOOS, prog.GOARCH)
+			}
+			pkgs := prog.Packages
 			i := slices.IndexFunc(pkgs, func(p *packages.Package) bool { return p.Name == "sizes" })
 			for name, want := range map[string]int64{
 				"Word": tt.word, "Str": tt.str, "Size": tt.size, "Align": tt.align,
@@ -468,7 +472,7 @@ func TestX(t *testing.T) { _ = p.F() }
 		t.Fatal(err)
 	}
 	var ids []string
-	for _, p := range mustLoad(t, cfg) {
+	for _, p := range mustLoad(t, cfg).Packages {
 		ids = append(ids, p.ID)
 	}
 	slices.Sort(ids)
@@ -640,7 +644,7 @@ func TestGoVersion(t *testing.T) {
 // TestSSA builds this package, with its tests and dependencies.
 func TestSSA(t *testing.T) {
 	t.Parallel()
-	prog := SSA(mustLoad(t, Config{Env: testEnv(), Tests: true}, "."))
+	prog := mustLoad(t, Config{Env: testEnv(), Tests: true}, ".").SSA()
 	instances := 0
 	for f := range ssautil.AllFunctions(prog) {
 		if len(f.TypeArgs()) > 0 && f.Blocks != nil {
@@ -675,4 +679,66 @@ func init() { println("raw cgo") }
 		t.Fatal(err)
 	}
 	checkDiags(t, diags, "raw.go:3:8: cgo is not supported yet; set CGO_ENABLED=0 to build without this file")
+}
+
+// TestGenericMethodExpr checks that the method expressions that go/ssa panics
+// on are errors, and that it builds the others.
+func TestGenericMethodExpr(t *testing.T) {
+	t.Parallel()
+	dir := writeFiles(t, `-- go.mod --
+module m
+
+go 1.27
+-- m.go --
+package m
+
+type plain struct{}
+
+func (plain) M[T any]() {}
+
+type box[A any] struct{}
+
+func (*box[A]) M[T any]() {}
+
+func F[A any]() {
+	_ = plain.M[A]
+	_ = (*box[A]).M[int]
+	type local struct{ plain }
+	_ = local.M[A]
+}
+
+func G() {
+	_ = (*box[int]).M[int]
+	F[int]()
+}
+`)
+	prog, diags, err := Load(Config{Dir: dir, Env: testEnv()}, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, d := range diags {
+		got = append(got, d.Pos.String())
+		if !strings.Contains(d.Msg, "is not supported yet") {
+			t.Errorf("the message is %q", d.Msg)
+		}
+	}
+	if want := []string{"m.go:13:16", "m.go:15:12"}; !slices.Equal(got, want) {
+		t.Errorf("the errors are at %v, want %v", got, want)
+	}
+
+	source := filepath.Join(dir, "m.go")
+	text, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(text), "\n")
+	lines[12], lines[14] = "", "_ = local{}"
+	if err := os.WriteFile(source, []byte(strings.Join(lines, "\n")), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if prog, diags, err = Load(Config{Dir: dir, Env: testEnv()}, "."); err != nil || len(diags) > 0 {
+		t.Fatal(diags, err)
+	}
+	prog.SSA()
 }

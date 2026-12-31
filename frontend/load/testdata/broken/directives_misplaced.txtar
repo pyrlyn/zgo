@@ -1,0 +1,37 @@
+Directives that belong to nothing, which stock Go reports before all others.
+-- a.go --
+package broken
+
+func f() {
+	//go:embed a.txt
+	g()
+}
+
+func g() { //go:noescape
+}
+
+//go:noescape
+-- a.txt --
+a
+-- b/b.go --
+package b
+
+import _ "unsafe"
+
+//go:linkname push a b
+var push int
+-- c/c.go --
+package c
+
+import _ "embed"
+
+//go:embed a.txt
+var (
+	d string
+
+	e string //go:embed a.txt
+
+	//go:embed a.txt
+)
+-- c/a.txt --
+a

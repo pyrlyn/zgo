@@ -128,7 +128,9 @@ program, **zgo-front**, that:
    overlay directory (§11.3).
 2. Type checks with `go/types` (with `types.Info` fully populated).
 3. Builds SSA with `x/tools/go/ssa` in `InstantiateGenerics` mode, so every
-   generic function arrives monomorphized.
+   generic function arrives monomorphized, and in `BareInits` mode, because
+   zgo orders package initialization itself: `go/ssa` calls imported
+   packages in source order, not in the order Go has required since 1.21.
 4. Runs `go tool cgo` on files that `import "C"` (§11.1).
 5. Serializes everything the backend needs into **GSIR** (§4.1).
 
@@ -213,29 +215,42 @@ code elimination all need a closed world. For build speed:
 ### 4.1 GSIR (Go SSA IR, the frontend/backend contract)
 
 - Versioned binary format (LEB128-encoded tables, string pool, no
-  pointers), one file per package, plus `zgo dump-gsir` for a text form.
+  pointers), one file per package, plus `zgo dump gsir` for a text form.
 - Contents: type table (all named/unnamed types with layout-independent
   structure, method sets, embedded fields, struct tags), constants, global
   variables, functions as SSA (basic blocks, phis, instructions mirroring
   `x/tools/go/ssa`: `Alloc`, `Store`, `Call`, `Go`, `Defer`, `Select`,
   `MakeInterface`, `TypeAssert`, `Range`/`Next`, `MakeClosure`, `Panic`,
-  `RunDefers`, ...), source positions, and init order.
+  `RunDefers`, ...), source positions, and the direct imports, from which
+  the driver computes the init order.
 - Escape hints from `ssa.Alloc.Heap` are carried but not trusted; zgo runs
   its own escape analysis.
-- The schema lives in `docs/gsir.md` and is checked by round-trip tests.
+- A reader accepts exactly one version. The cache key contains the zgo
+  version, so there is nothing to convert.
+- `go/ssa` v0.54.0 differs from the specification in seven places, for
+  example it loses the deferred calls of a range-over-func body. The
+  frontend corrects six and rejects the seventh, a rare expression, with
+  an error ([`docs/go-ssa-audit.md`](docs/go-ssa-audit.md)).
+- The schema lives in [`docs/gsir.md`](docs/gsir.md) and is checked by
+  round-trip tests.
 
 ### 4.2 MIR (zgo mid-level IR, in Zig)
 
 MIR is where Go semantics become explicit and where ARC lives.
 
-- SSA form, typed with *machine-level* types (iN, fN, ptr, aggregates)
-  plus a reference kind on every pointer-carrying value:
-  `owned`, `borrowed`, `unmanaged` (stack, static, raw C pointer).
+[docs/mir.md](docs/mir.md) describes every operation.
+
+- SSA form with block parameters, typed with *machine-level* types (iN,
+  fN, addresses, aggregates). An address is a `ref`, which can keep an
+  object alive, or a `ptr`, which is never counted (code, descriptors).
+  Every value with a `ref` has a reference kind: `owned`, `borrowed`,
+  `unmanaged` (stack, static, raw C pointer).
 - Explicit operations: `alloc(type, site)`, `retain`, `release`,
   `retain_n`, `load`/`store` (with `ref_store` that releases the old
   value), `nil_check`, `bounds_check`, `call` / `invoke` (with an unwind
-  edge), `defer_push`, `defer_run`, `yield` (scheduler safepoint), and
-  intrinsics for maps, channels, interfaces and strings.
+  edge) and `yield` (scheduler safepoint).
+  Maps, channels, interfaces and strings are calls of runtime functions,
+  whose signatures have the reference kinds.
 - Every block that can be left by a panic has an explicit cleanup edge, so
   ARC insertion sees all exits, including unwinding.
 - Analyses on MIR: dominators, loops, liveness, RC identity (which values
@@ -309,7 +324,8 @@ Every heap object starts with a 16-byte header:
   count then lives in the side table), *buffered* (in the cycle
   collector's candidate buffer).
 - `type descriptor`: size, pointer map (offsets of managed fields),
-  drop function, cycle-capable flag, and reflection metadata if retained.
+  drop function, cycle-capable flag, and reflection metadata if retained
+  ([docs/arc.md](docs/arc.md)).
 - Objects with no managed fields (e.g. `[]byte` backing arrays, numeric
   structs) use the same header; their drop is just `free`.
 
@@ -647,11 +663,13 @@ overlays that call into it (§11.3).
 
 ### 9.5 Defer, panic, recover
 
-- **Open-coded defers** (as in `gc` since 1.14) for functions with a
-  bounded number of defers not in loops: a bitmask in the frame, deferred
+- **Open-coded defers** (as in `gc` since 1.14) for functions whose
+  defers are not in loops: a flag for each in the frame, deferred
   calls emitted inline at each return and in the landing pad.
-- Other defers push a record on the goroutine's defer chain (allocated on
-  the stack when the defer is not in a loop, heap otherwise).
+- Functions with other defers have a list of records on the heap, which
+  starts in their frame. It cannot be one chain for the goroutine: the
+  body of a range-over-func loop adds to the list of the function around
+  the loop while the iterator has deferred calls of its own.
 - **Panic** allocates a panic record, raises a zgo exception through the
   unwinder; each frame's landing pad runs ARC cleanups and deferred calls.
   **Recover** is only effective when called directly by a deferred
@@ -700,10 +718,10 @@ overlays that call into it (§11.3).
 
 - Empty interface: `{type descriptor, data}`; non-empty: `{itab, data}`.
 - **Itabs are generated at compile time** for every (concrete type,
-  interface) pair the whole-program analysis finds; a runtime fallback
-  builds missing itabs (e.g. assertions to interfaces of types created
-  only through reflection) from method tables in type descriptors and
-  caches them in a concurrent hash map.
+  interface) pair of a conversion in the program; for assertions and
+  conversions between interfaces, the runtime builds them from method
+  tables in type descriptors and caches them in a concurrent hash map.
+  Whole-program analysis (T59) can add pairs at compile time.
 - Pointer-shaped values are stored directly; other values are boxed in a
   heap object (stack-allocated when the interface does not escape).
 - Type switches compile to descriptor-pointer comparisons (and hashed
@@ -712,7 +730,7 @@ overlays that call into it (§11.3).
 ### 9.9 Closures and method values
 
 - Closures are heap (or stack, if non-escaping) objects
-  `{header, fn, captured...}`; captured variables that are mutated are
+  `{header, fn, captured...}`, and functions that capture nothing are data; captured variables that are mutated are
   boxed per Go semantics (`ssa.Alloc` heap cells).
 - Method values bind the receiver in a closure; method expressions are
   plain functions.
@@ -777,6 +795,8 @@ behavior; nothing changes silently.
 | Plan 9 assembly (`.s`) | Supported | Unsupported; build with `purego`/`noasm` fallbacks (§11.3). |
 | `plugin` | Supported (some OSes) | Unsupported. |
 | `go:linkname` to runtime internals | Tolerated for listed symbols | Only the symbols zgo's overlays define. |
+| Order of variable reads and calls in one expression (unspecified in Go) | Mostly reads variables after the calls | Left to right ([audit](docs/go-ssa-audit.md)). |
+| `T.Method[A]` as a value in a generic function, where the method is generic and depends on its type parameters | Supported | Compile error; call the method in a function. |
 | `reflect.MakeFunc`, `FuncOf`, `StructOf` | Supported | Unsupported in 1.0 (§9.10). |
 | Stack traces / `runtime.Callers` | Exact | Exact in debug builds; inlined frames recovered from DWARF in release. |
 | Performance profile | GC CPU + pauses | RC CPU on pointer-heavy mutation; no collection pauses unless `-cycles=collect`; lower RSS is a goal. |
@@ -895,7 +915,7 @@ zgo/
 │   └── link/
 ├── runtime/                # Zig runtime
 │   ├── alloc/  rc/  cycle/  sched/  chan/  select/  map/  str/
-│   ├── iface/  panic/  defer/  reflect/  netpoll/  timer/  os/
+│   ├── iface/  panic/  reflect/  netpoll/  timer/  os/
 ├── overlay/                # Go sources replacing GOROOT packages
 ├── third_party/goroot/     # pinned GOROOT/src snapshot (or fetched)
 ├── test/
@@ -1041,7 +1061,7 @@ number.
 | **Cycles in stdlib and dependencies** are common, and they leak by default | Memory growth in long-running programs; collector cost in `collect` mode | Scoped tracking via type graph; `detect` mode with allocation sites; upstream-compatible fixes only where cheap. |
 | **Race-induced use-after-free** in racy programs | Memory corruption, hard bugs | Epoch quarantine (§6.7) for all shared frees; `-rcdebug` race reports; never ship a mode without quarantine for shared objects. |
 | **Fixed stacks** break deeply recursive programs or bloat memory with many goroutines | Crashes or high commit | Configurable reservations, clear overflow message; investigate segmented stacks only if data demands it. |
-| **Frontend dependency on `go/types` and `x/tools/go/ssa`** (Go toolchain needed to build zgo-front; SSA package API changes). The `go/ssa` documentation says it is not intended for machine code generation | Build complexity; upgrade friction | Pin versions; GSIR isolates the backend; T09 audits `go/ssa` against the Go specification before code generation starts; a Zig frontend remains possible later. |
+| **Frontend dependency on `go/types` and `x/tools/go/ssa`** (Go toolchain needed to build zgo-front; SSA package API changes). The `go/ssa` documentation says it is not intended for machine code generation | Build complexity; upgrade friction | Pin versions; GSIR isolates the backend; `go/ssa` is audited against the Go specification ([T09](docs/go-ssa-audit.md)), again with every update; a Zig frontend remains possible later. |
 | **Standard library assumes the `gc` runtime** (linkname, assembly, GC hooks) | Large overlay surface | TinyGo's experience as a map; overlays kept minimal and tested against each Go release; pin one Go version at a time. |
 | **Zig is pre-1.0** (language and std changes) | Churn on upgrades | Pin Zig; upgrade in dedicated PRs; keep Zig-version-sensitive code (build system, std I/O) behind thin modules. |
 | **LLVM C API gaps and version churn** | Missing features (e.g. some debug-info or EH APIs) | Pin one LLVM major; small C++ shim compiled with `zig c++` for missing APIs. |
@@ -1094,22 +1114,22 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 **Phase 1: Frontend and GSIR**
 
 - [x] [T05](#t05-frontend-driver-load-parse-and-type-check-go-packages) Frontend driver: load, parse and type-check Go packages ([#5](https://github.com/pyrlyn/zgo/issues/5)). Depends on: T01
-- [ ] [T06](#t06-specify-gsir-version-1) Specify GSIR version 1 ([#6](https://github.com/pyrlyn/zgo/issues/6)). Depends on: T05
-- [ ] [T07](#t07-encode-gossa-into-gsir) Encode go/ssa into GSIR ([#7](https://github.com/pyrlyn/zgo/issues/7)). Depends on: T06
-- [ ] [T08](#t08-decode-verify-and-print-gsir-in-zig) Decode, verify and print GSIR in Zig ([#8](https://github.com/pyrlyn/zgo/issues/8)). Depends on: T06
-- [ ] [T09](#t09-audit-gossa-against-the-go-specification) Audit go/ssa against the Go specification ([#9](https://github.com/pyrlyn/zgo/issues/9)). Depends on: T07
-- [ ] [T10](#t10-type-layouts-pointer-maps-and-type-descriptors) Type layouts, pointer maps and type descriptors ([#10](https://github.com/pyrlyn/zgo/issues/10)). Depends on: T08
-- [ ] [T58](#t58-mir-data-structures-verifier-and-printer) MIR: data structures, verifier and printer ([#58](https://github.com/pyrlyn/zgo/issues/58)). Depends on: T08
+- [x] [T06](#t06-specify-gsir-version-1) Specify GSIR version 1 ([#6](https://github.com/pyrlyn/zgo/issues/6)). Depends on: T05
+- [x] [T07](#t07-encode-gossa-into-gsir) Encode go/ssa into GSIR ([#7](https://github.com/pyrlyn/zgo/issues/7)). Depends on: T06
+- [x] [T08](#t08-decode-verify-and-print-gsir-in-zig) Decode, verify and print GSIR in Zig ([#8](https://github.com/pyrlyn/zgo/issues/8)). Depends on: T06
+- [x] [T09](#t09-audit-gossa-against-the-go-specification) Audit go/ssa against the Go specification ([#9](https://github.com/pyrlyn/zgo/issues/9)). Depends on: T07
+- [x] [T10](#t10-type-layouts-pointer-maps-and-type-descriptors) Type layouts, pointer maps and type descriptors ([#10](https://github.com/pyrlyn/zgo/issues/10)). Depends on: T08
+- [x] [T58](#t58-mir-data-structures-verifier-and-printer) MIR: data structures, verifier and printer ([#58](https://github.com/pyrlyn/zgo/issues/58)). Depends on: T08
 
 **Phase 2: Core code generation**
 
-- [ ] [T11](#t11-lower-scalars-control-flow-and-calls) Lower scalars, control flow and calls ([#11](https://github.com/pyrlyn/zgo/issues/11)). Depends on: T02, T09, T10, T58
-- [ ] [T12](#t12-implicit-checks-and-runtime-panics) Implicit checks and runtime panics ([#12](https://github.com/pyrlyn/zgo/issues/12)). Depends on: T11
-- [ ] [T13](#t13-arrays-structs-strings-and-slices) Arrays, structs, strings and slices ([#13](https://github.com/pyrlyn/zgo/issues/13)). Depends on: T11, T12
-- [ ] [T14](#t14-program-entry-package-initialization-and-the-minimal-runtime) Program entry, package initialization and the minimal runtime ([#14](https://github.com/pyrlyn/zgo/issues/14)). Depends on: T11
-- [ ] [T15](#t15-closures-function-values-and-method-values) Closures, function values and method values ([#15](https://github.com/pyrlyn/zgo/issues/15)). Depends on: T13, T14
-- [ ] [T16](#t16-interfaces-type-assertions-and-dynamic-dispatch) Interfaces, type assertions and dynamic dispatch ([#16](https://github.com/pyrlyn/zgo/issues/16)). Depends on: T10, T15
-- [ ] [T17](#t17-defer-on-normal-return) Defer on normal return ([#17](https://github.com/pyrlyn/zgo/issues/17)). Depends on: T15
+- [x] [T11](#t11-lower-scalars-control-flow-and-calls) Lower scalars, control flow and calls ([#11](https://github.com/pyrlyn/zgo/issues/11)). Depends on: T02, T09, T10, T58
+- [x] [T12](#t12-implicit-checks-and-runtime-panics) Implicit checks and runtime panics ([#12](https://github.com/pyrlyn/zgo/issues/12)). Depends on: T11
+- [x] [T13](#t13-arrays-structs-strings-and-slices) Arrays, structs, strings and slices ([#13](https://github.com/pyrlyn/zgo/issues/13)). Depends on: T11, T12
+- [x] [T14](#t14-program-entry-package-initialization-and-the-minimal-runtime) Program entry, package initialization and the minimal runtime ([#14](https://github.com/pyrlyn/zgo/issues/14)). Depends on: T11
+- [x] [T15](#t15-closures-function-values-and-method-values) Closures, function values and method values ([#15](https://github.com/pyrlyn/zgo/issues/15)). Depends on: T13, T14
+- [x] [T16](#t16-interfaces-type-assertions-and-dynamic-dispatch) Interfaces, type assertions and dynamic dispatch ([#16](https://github.com/pyrlyn/zgo/issues/16)). Depends on: T10, T15
+- [x] [T17](#t17-defer-on-normal-return) Defer on normal return ([#17](https://github.com/pyrlyn/zgo/issues/17)). Depends on: T15
 - [ ] [T18](#t18-debug-information-and-symbolized-stack-traces) Debug information and symbolized stack traces ([#18](https://github.com/pyrlyn/zgo/issues/18)). Depends on: T11, T14
 
 **Phase 3: ARC memory model**

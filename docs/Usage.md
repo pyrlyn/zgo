@@ -8,8 +8,8 @@ tags:
 # Usage
 
 > [!warning]
-> zgo cannot compile Go programs yet. The commands below are all that exist. The planned command
-> line (`zgo build`, `zgo run`, `zgo test`, `zgo dump`, `zgo env`) is in
+> zgo compiles a small part of Go so far, and never frees memory. The commands below are all that exist. The planned
+> command line (`zgo run`, `zgo test`, `zgo env`, more of `zgo build` and `zgo dump`) is in
 > [PLAN.md, section 12.1](../PLAN.md#121-driver).
 
 There are no releases and no install step. Build from source as [[Build]] describes; the
@@ -21,6 +21,14 @@ programs are then in `zig-out/bin`.
 Usage: zgo <command>
 
 Commands:
+  build [-o file] [-O0|-O1|-O2|-O3] [package or files]
+           make an executable from a main package and what it imports;
+           the default is -O2 and the package in the current directory
+  dump gsir [packages]
+           print what the frontend makes of the packages, as text;
+           GOOS and GOARCH select the target, as for the go command
+  dump mir <file>
+           read the text of MIR, check it and print it
   help     print this help
   version  print the versions of zgo and of the toolchain that built it
 ```
@@ -28,9 +36,28 @@ Commands:
 `zgo version` prints four lines: `zgo`, `zig`, `llvm` and `go`, each followed by a version. The
 LLVM version is that of the library the process runs with.
 
+`zgo build` compiles a package `main` and everything it imports for the host. The executable goes to the current
+directory, with the name that stock Go gives it: the last part of the import path, or the name of the first file
+without `.go`. It needs `zig` on `PATH`, whose `zig cc` links the program. There is no cache yet, so each build compiles
+everything. What zgo does not support yet is an error with the position in the source:
+
+```
+example.com/hello/main.go:9:2: makemap is not supported yet
+```
+
+That includes everything that needs `os` or `fmt`, so a program can only write to stderr, with `print` and `println`.
+[[Modules#Lowering and code generation]] lists what works.
+
+`zgo dump gsir` runs the `zgo-front` next to it on the packages, checks the [[gsir|GSIR]] files and
+prints their text form. Without packages it takes the one in the current directory, as the go
+command does. Build tags and an overlay come from `GOFLAGS`.
+
+`zgo dump mir` reads a file with the text form of [[mir|MIR]], checks it and prints it.
+
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The command ran. |
+| 1 | `build` or `dump` failed: the source has errors or something that zgo does not support, or `zgo-front` did not run or wrote a wrong file, the text of MIR is wrong, or the program could not be linked. |
 | 2 | No command, an unknown command, or an unexpected argument. The message goes to stderr. |
 
 ## zgo-front
@@ -42,22 +69,30 @@ Commands:
   load [-tags list] [-test] [-overlay file] [packages]
            load packages and everything they import, and report errors;
            GOOS and GOARCH select the target, as for the go command
+  encode [-tags list] [-overlay file] [-text] -o directory [packages]
+           load them like that, write each as path.gsir to the directory, and
+           print the names of the files of the packages on the command line;
+           an upper-case letter in a path becomes ! and the lower-case one;
+           -text also writes the text form as path.txt
   version  print the version of Go that built zgo-front
 ```
 
 `zgo-front load` loads and type-checks the packages, prints one line per error to stderr and
-builds the SSA form if there are none. It writes no output file.
+builds the SSA form if there are none. It writes no output file. `zgo-front encode` also writes a
+[[gsir|GSIR]] file for each package and everything it imports. If there is an error, it writes none.
 
 | Flag | Meaning |
 | --- | --- |
 | `-tags list` | Build tags, separated by commas. Without it they come from `GOFLAGS`. The tags `zgo`, `purego` and `noasm` are always set. |
-| `-test` | Also load the test variants of the packages. |
+| `-test` | Also load the test variants of the packages. Only for `load`. |
 | `-overlay file` | A file in the format of `go build -overlay`. Without it, it comes from `GOFLAGS`. |
+| `-text` | Also write the text form of each package. Only for `encode`. |
+| `-o directory` | Where `encode` writes the files. It makes directories that do not exist. |
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | The packages loaded without errors. |
-| 1 | The source has errors, or nothing could be loaded. |
+| 0 | The packages loaded without errors, and `encode` wrote all files. |
+| 1 | The source has errors, nothing could be loaded, or a file could not be written. |
 | 2 | Wrong usage. |
 
 It needs the `go` command of Go 1.27 on `PATH`, in any patch version. With cgo enabled in the

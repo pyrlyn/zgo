@@ -1,0 +1,518 @@
+=== @"d": something else has the name
+data @"d" size 1 align 1
+data @"d" size 1 align 1
+=== @"d": something else has the name
+data @"d" size 1 align 1
+func @"d"()
+=== @"d": the alignment is not a power of two
+data @"d" size 1 align 0
+=== @"d": the alignment is not a power of two
+data @"d" size 1 align 12
+=== @"d": a part has a wrong type
+data @"d" size 8 align 1 [0: i1 0]
+=== @"d": a part has a wrong type
+data @"d" size 8 align 1 [0: f64 0]
+=== @"d": a part does not fit into its type
+data @"d" size 8 align 1 [0: i8 128]
+=== @"d": the parts overlap
+data @"d" size 8 align 1 [0: i16 1, 1: i8 1]
+=== @"d": the parts overlap
+data @"d" size 16 align 1 [8: i8 1, 0: "text"]
+=== @"d": a part is outside
+data @"d" size 8 align 1 [7: i16 1]
+=== @"d": a part is outside
+data @"d" size 8 align 1 [1: @"d"]
+=== @"d": a part is outside
+data @"d" size 8 align 1 [18446744073709551615: i8 0]
+=== @"f": a type with references has no kind
+func @"f"(ref)
+=== @"f": a type without references has a kind
+func @"f"() -> (i64 owned)
+=== @"f", b0, operation 0 (zero): a type without references has a kind
+%9: ptr borrowed = zero
+=== @"f", b0, operation 0 (zero): a type with references has no kind
+%9: {i64, ref} = zero
+=== @"f", b0, operation 0 (zero): a type without references has a kind
+%9: [0 x ref] unmanaged = zero
+=== @"f", b0, operation 0 (int): %0 has a second definition
+%0: i64 = int 1
+=== @"f", b0, operation 0 (ret): only the last operation leaves the block, and it has to
+ret ()
+yield
+ret ()
+=== @"f", b0, operation 0 (yield): only the last operation leaves the block, and it has to
+func @"f"() {
+b0:
+yield
+}
+=== @"f", b0: the block is empty
+func @"f"() {
+b0:
+}
+=== @"f", b0: the parameters of the entry are not those of the function
+func @"f"(i64) {
+b0:
+ret ()
+}
+=== @"f", b0: the parameters of the entry are not those of the function
+func @"f"(i64) {
+b0(%0: i8):
+ret ()
+}
+=== @"f", b0: the parameters of the entry are not those of the function
+func @"f"(ref borrowed) {
+b0(%0: ref unmanaged):
+ret ()
+}
+=== @"f", b0, operation 0 (yield): there is no file 0
+yield !0:1:2
+=== @"f", b0, operation 0 (add): %8 has no definition
+%9: i64 = add %0, %8
+=== @"f", b0, operation 0 (add): %77 has no definition
+%9: i64 = add %0, %77
+=== @"f", b0, operation 0 (add): %9 is not defined on every way here
+%9: i64 = add %0, %9
+=== @"f", b2, operation 0 (add): %10 is not defined on every way here
+%9: i1 = int 1
+cond_br %9, then b1, else b2
+b1:
+%10: i64 = int 1
+br to b2
+b2:
+%11: i64 = add %0, %10
+=== @"f", b0, operation 0 (br): nothing can go to b0
+br to b0
+=== @"f", b0, operation 0 (br): nothing can go to b5
+br to b5
+=== @"f", b0, operation 0 (nil_check): b1 is entered both normally and by unwinding
+nil_check %2, to b1, unwind b1
+b1:
+unreachable
+=== @"f", b1, operation 0 (br): b2 is entered both normally and by unwinding
+nil_check %2, to b1, unwind b2
+b1:
+br to b2
+b2:
+resume
+=== @"f", b0, operation 1 (cond_br): two ways to b1 have different values
+%9: i1 = int 1
+cond_br %9, then b1(%0), else b1(%8)
+b1(%8: i64):
+unreachable
+=== @"f", b1: nothing leads to the block
+unreachable
+b1:
+br to b1
+=== @"f", b0, operation 0 (resume): nothing is unwinding on a way here
+resume
+=== @"f", b4, operation 0 (resume): nothing is unwinding on a way here
+%9: i1 = int 1
+cond_br %9, then b1, else b2
+b1:
+nil_check %2, to b2, unwind b3
+b2:
+br to b4
+b3:
+br to b4
+b4:
+resume
+=== @"f", b0, operation 0 (call): the arguments are not those that the function expects
+call @"quiet", ()
+=== @"f", b0, operation 0 (call): the arguments are not those that the function expects
+call @"quiet", (%1)
+=== @"f", b0, operation 0 (call_indirect): %2 can have counted objects, which is not expected here
+call_indirect %6, (%2) (ref unmanaged) nounwind
+=== @"f", b0, operation 0 (br): the values are not those that the block expects
+br to b1
+b1(%9: i64):
+unreachable
+=== @"f", b0, operation 0 (br): the values are not those that the block expects
+br to b1(%1)
+b1(%9: i64):
+unreachable
+=== @"f", b0, operation 0 (br): %3 can have counted objects, which is not expected here
+br to b1(%3)
+b1(%9: ref unmanaged):
+unreachable
+=== @"f", b0, operation 0 (call): the function can panic, so it needs an invoke
+%9: ref owned, %10: i64 = call @"g", (%2, %0)
+=== @"f", b0, operation 0 (call): the results are not those of the function
+%9: i64 = call @"quiet", (%0)
+=== @"f", b0, operation 0 (call_indirect): the results are not those of the function
+%9: ref borrowed = call_indirect %6, () () -> (ref owned) nounwind
+=== @"f", b0, operation 0 (invoke): the block has no parameters for the results
+invoke @"g", (%2, %0), to b1, unwind b2
+b1:
+unreachable
+b2:
+resume
+=== @"f", b0, operation 0 (invoke): the results are not those of the function
+invoke @"g", (%2, %0), to b1, unwind b2
+b1(%9: i64, %10: i64):
+unreachable
+b2:
+resume
+=== @"f", b0, operation 0 (invoke): the values are not those that the block expects
+invoke @"g", (%2, %0), to b1, unwind b2
+b1(%9: ref owned, %10: i64, %11: i64):
+unreachable
+b2:
+resume
+=== @"f", b0, operation 0 (invoke): the values are not those that the block expects
+invoke @"g", (%2, %0), to b1, unwind b2
+b1(%9: ref owned, %10: i64):
+unreachable
+b2(%11: i64):
+resume
+=== @"f", b0, operation 0 (invoke): the arguments are not those that the function expects
+invoke @"g", (%2), to b1, unwind b2
+b1(%9: ref owned, %10: i64):
+unreachable
+b2:
+resume
+=== @"f", b0, operation 0 (add): the operation has 1 results
+add %0, %0
+=== @"f", b0, operation 0 (add): the operation has 1 results
+%9: i64, %10: i64 = add %0, %0
+=== @"f", b0, operation 0 (yield): the operation has 0 results
+%9: i64 = yield
+=== @"f", b0, operation 0 (unreachable): the operation has 0 results
+func @"f"() {
+b0:
+%0: i64 = unreachable
+}
+=== @"f", b0, operation 0 (int): the result is not an integer with room for the value
+%9: i8 = int 128
+=== @"f", b0, operation 0 (int): the result is not an integer with room for the value
+%9: i8 = int -129
+=== @"f", b0, operation 0 (int): the result is not an integer with room for the value
+%9: i1 = int -1
+=== @"f", b0, operation 0 (int): the result is not an integer with room for the value
+%9: f64 = int 1
+=== @"f", b0, operation 0 (float): the result is not a floating-point number of this size
+%9: i64 = float 0x0
+=== @"f", b0, operation 0 (float): the result is not a floating-point number of this size
+%9: f32 = float 0x100000000
+=== @"f", b0, operation 0 (address): the result is not a ptr or ref unmanaged
+%9: i64 = address @"x"
+=== @"f", b0, operation 0 (address): the result is not a ptr or ref unmanaged
+%9: ref owned = address @"x"
+=== @"f", b0, operation 0 (address): the result is not a ptr or ref unmanaged
+%9: ref borrowed = address @"x"
+=== @"f", b0, operation 0 (function): a value has the type i64 instead of ptr
+%9: i64 = function @"g"
+=== @"f", b0, operation 0 (add): the operand is not an integer
+%9: f64 = add %1, %1
+=== @"f", b0, operation 0 (add): a value has the type i8 instead of i64
+%9: i64 = add %0, %7
+=== @"f", b0, operation 0 (add): a value has the type i8 instead of i64
+%9: i8 = add %0, %0
+=== @"f", b0, operation 0 (fadd): the operand is not a floating-point number
+%9: i64 = fadd %0, %0
+=== @"f", b0, operation 0 (fadd): a value has the type i64 instead of f64
+%9: f64 = fadd %1, %0
+=== @"f", b0, operation 0 (fadd): a value has the type f32 instead of f64
+%9: f32 = fadd %1, %1
+=== @"f", b0, operation 0 (fmin): the operand is not a floating-point number
+%9: i64 = fmin %0, %0
+=== @"f", b0, operation 0 (fmax): a value has the type i64 instead of f64
+%9: f64 = fmax %1, %0
+=== @"f", b0, operation 0 (fneg): the operand is not a floating-point number
+%9: i64 = fneg %0
+=== @"f", b0, operation 0 (fneg): a value has the type f32 instead of f64
+%9: f32 = fneg %1
+=== @"f", b0, operation 0 (eq): the operand is not an integer or an address
+%9: i1 = eq %1, %1
+=== @"f", b0, operation 0 (eq): a value has the type ptr instead of ref
+%9: i1 = eq %2, %6
+=== @"f", b0, operation 0 (eq): a value has the type i64 instead of i1
+%9: i64 = eq %0, %0
+=== @"f", b0, operation 0 (slt): the operand is not an integer
+%9: i1 = slt %2, %2
+=== @"f", b0, operation 0 (slt): a value has the type i8 instead of i64
+%9: i1 = slt %0, %7
+=== @"f", b0, operation 0 (slt): a value has the type i8 instead of i1
+%9: i8 = slt %0, %0
+=== @"f", b0, operation 0 (feq): the operand is not a floating-point number
+%9: i1 = feq %0, %0
+=== @"f", b0, operation 0 (feq): a value has the type i64 instead of f64
+%9: i1 = feq %1, %0
+=== @"f", b0, operation 0 (feq): a value has the type i8 instead of i1
+%9: i8 = feq %1, %1
+=== @"f", b0, operation 0 (trunc): the operation does not convert between these types
+%9: i64 = trunc %0
+=== @"f", b0, operation 0 (trunc): the operation does not convert between these types
+%9: f32 = trunc %0
+=== @"f", b0, operation 0 (zext): the operation does not convert between these types
+%9: i64 = zext %0
+=== @"f", b0, operation 0 (zext): the operation does not convert between these types
+%9: i64 = zext %2
+=== @"f", b0, operation 0 (sext): the operation does not convert between these types
+%9: i32 = sext %0
+=== @"f", b0, operation 0 (fptrunc): the operation does not convert between these types
+%9: f64 = fptrunc %1
+=== @"f", b0, operation 0 (fpext): the operation does not convert between these types
+%9: f64 = fpext %1
+=== @"f", b0, operation 0 (fptosi): the operation does not convert between these types
+%9: f64 = fptosi %1
+=== @"f", b0, operation 0 (fptoui): the operation does not convert between these types
+%9: i64 = fptoui %0
+=== @"f", b0, operation 0 (sitofp): the operation does not convert between these types
+%9: i64 = sitofp %0
+=== @"f", b0, operation 0 (uitofp): the operation does not convert between these types
+%9: f64 = uitofp %1
+=== @"f", b0, operation 0 (ptrtoint): the operation does not convert between these types
+%9: i32 = ptrtoint %2
+=== @"f", b0, operation 0 (ptrtoint): the operation does not convert between these types
+%9: i64 = ptrtoint %0
+=== @"f", b0, operation 0 (inttoptr): the operation does not convert between these types
+%9: ptr = inttoptr %7
+=== @"f", b0, operation 0 (inttoptr): the operation does not convert between these types
+%9: i64 = inttoptr %0
+=== @"f", b0, operation 0 (inttoptr): the operation does not convert between these types
+%9: ref owned = inttoptr %0
+=== @"f", b0, operation 0 (select): a value has the type i64 instead of i1
+%9: i64 = select %0, %0, %0
+=== @"f", b0, operation 1 (select): a value has the type f64 instead of i64
+%9: i1 = int 0
+%10: i64 = select %9, %0, %1
+=== @"f", b0, operation 1 (select): a value has the type f64 instead of i64
+%9: i1 = int 0
+%10: f64 = select %9, %0, %0
+=== @"f", b0, operation 1 (select): the operation does not make an owned value
+%9: i1 = int 0
+%10: ref owned = select %9, %3, %3
+=== @"f", b0, operation 1 (select): the result is unmanaged, but %2 is not
+%9: i1 = int 0
+%10: ref unmanaged = select %9, %4, %2
+=== @"f", b0, operation 0 (make): the result is not an aggregate
+%9: i64 = make (%0)
+=== @"f", b0, operation 0 (make): the aggregate has 2 parts
+%9: {i64, i64} = make (%0)
+=== @"f", b0, operation 0 (make): the aggregate has 3 parts
+%9: [3 x i64] = make (%0)
+=== @"f", b0, operation 0 (make): a value has the type f64 instead of i64
+%9: {i64, i64} = make (%0, %1)
+=== @"f", b0, operation 0 (make): the result is unmanaged, but %3 is not
+%9: {i64, ref} unmanaged = make (%0, %3)
+=== @"f", b0, operation 0 (extract): the operand is not an aggregate
+%9: i64 = extract %0, 0
+=== @"f", b0, operation 0 (extract): the aggregate has 2 parts
+%9: i64 = extract %5, 2
+=== @"f", b0, operation 0 (extract): a value has the type i8 instead of i64
+%9: i8 = extract %5, 0
+=== @"f", b0, operation 0 (extract): the operation does not make an owned value
+%9: ref owned = extract %5, 1
+=== @"f", b0, operation 0 (extract): the result is unmanaged, but %5 is not
+%9: ref unmanaged = extract %5, 1
+=== @"f", b0, operation 0 (insert): the operand is not an aggregate
+%9: i64 = insert %0, 0, %0
+=== @"f", b0, operation 0 (insert): the aggregate has 2 parts
+%9: {i64, ref} owned = insert %5, 2, %0
+=== @"f", b0, operation 0 (insert): a value has the type f64 instead of i64
+%9: {i64, ref} owned = insert %5, 0, %1
+=== @"f", b0, operation 0 (insert): a value has the type i64 instead of {i64, ref}
+%9: i64 = insert %5, 0, %0
+=== @"f", b0, operation 0 (insert): the result is unmanaged, but %5 is not
+%9: {i64, ref} unmanaged = insert %5, 0, %0
+=== @"f", b0, operation 1 (insert): the result is unmanaged, but %3 is not
+%9: {i64, ref} unmanaged = zero
+%10: {i64, ref} unmanaged = insert %9, 1, %3
+=== @"f", b0, operation 0 (insert): the replaced part of an owned value has references
+%9: {i64, ref} owned = insert %5, 1, %3
+=== @"f", b0, operation 0 (unpack): the operand is not an aggregate
+%9: i64 = unpack %0
+=== @"f", b0, operation 0 (unpack): the aggregate has 2 parts
+%9: i64 = unpack %5
+=== @"f", b0, operation 0 (unpack): a value has the type i64 instead of ref
+%9: i64, %10: i64 = unpack %5
+=== @"f", b0, operation 0 (unpack): the kind of a part is not that of the aggregate
+%9: i64, %10: ref borrowed = unpack %5
+=== @"f", b0, operation 0 (stack): the result is not a ref unmanaged
+%9: ptr = stack i64
+=== @"f", b0, operation 0 (stack): the result is not a ref unmanaged
+%9: ref owned = stack i64
+=== @"f", b0, operation 0 (alloc): a value has the type i8 instead of i64
+%9: ref owned = alloc @"t", %7, 0
+=== @"f", b0, operation 0 (alloc): the result is not a ref owned
+%9: ref borrowed = alloc @"t", %0, 0
+=== @"f", b0, operation 0 (offset): %0 is not an address
+%9: i64 = offset %0, %0
+=== @"f", b0, operation 0 (offset): a value has the type i8 instead of i64
+%9: ref borrowed = offset %2, %7
+=== @"f", b0, operation 0 (offset): a value has the type ptr instead of ref
+%9: ptr = offset %2, %0
+=== @"f", b0, operation 0 (offset): the operation does not make an owned value
+%9: ref owned = offset %3, %0
+=== @"f", b0, operation 0 (offset): the result is unmanaged, but %2 is not
+%9: ref unmanaged = offset %2, %0
+=== @"f", b0, operation 0 (load): %0 is not an address
+%9: i64 = load %0
+=== @"f", b0, operation 0 (load): the result of a load is not owned
+%9: ref owned = load %2
+=== @"f", b0, operation 0 (store): %0 is not an address
+store %0, %0
+=== @"f", b0, operation 0 (bytes): the result is not a ptr or ref unmanaged
+%9: ref borrowed = bytes "a"
+=== @"f", b0, operation 0 (move): %0 is not an address
+move %0, %2, %0
+=== @"f", b0, operation 0 (move): %0 is not an address
+move %2, %0, %0
+=== @"f", b0, operation 0 (move): a value has the type i8 instead of i64
+move %2, %2, %7
+=== @"f", b0, operation 0 (clear): %0 is not an address
+clear %0, %0
+=== @"f", b0, operation 0 (clear): a value has the type i8 instead of i64
+clear %2, %7
+=== @"f", b0, operation 0 (ref_store): %0 is not an address
+ref_store %3, %0
+=== @"f", b0, operation 0 (ref_store): the value has no references
+ref_store %0, %2
+=== @"f", b0, operation 0 (retain): the value has no counted objects
+%9: i64 = retain %0
+=== @"f", b0, operation 0 (retain): the value has no counted objects
+%9: ref owned = retain %4
+=== @"f", b0, operation 0 (retain): the result is not an owned value of the same type
+%9: ref borrowed = retain %2
+=== @"f", b0, operation 0 (retain): the result is not an owned value of the same type
+%9: ptr = retain %2
+=== @"f", b0, operation 0 (retain_n): the operation has several results
+%9: ref owned = retain_n %2
+=== @"f", b0, operation 0 (retain_n): the result is not an owned value of the same type
+%9: ref owned, %10: ref borrowed = retain_n %2
+=== @"f", b0, operation 0 (release): the value has no counted objects
+release %4
+=== @"f", b0, operation 0 (call_indirect): a value has the type i64 instead of ptr
+call_indirect %0, () () nounwind
+=== @"f", b0, operation 0 (call_indirect): a type with references has no kind
+call_indirect %6, () (ref) nounwind
+=== @"f", b0, operation 0 (cond_br): a value has the type i64 instead of i1
+cond_br %0, then b1, else b1
+b1:
+unreachable
+=== @"f", b0, operation 1 (cond_br): the values are not those that the block expects
+%9: i1 = int 0
+cond_br %9, then b1(%0), else b2
+b1:
+unreachable
+b2:
+unreachable
+=== @"f", b0, operation 1 (cond_br): the values are not those that the block expects
+%9: i1 = int 0
+cond_br %9, then b2, else b1(%0)
+b1:
+unreachable
+b2:
+unreachable
+=== @"f", b0, operation 0 (switch): the operand is not an integer with room for 128
+switch %7, [128 to b1], default b1
+b1:
+unreachable
+=== @"f", b0, operation 0 (switch): 5 has two cases
+switch %7, [5 to b1, 5 to b1], default b1
+b1:
+unreachable
+=== @"f", b0, operation 0 (switch): the values are not those that the block expects
+switch %7, [5 to b1(%0)], default b2
+b1:
+unreachable
+b2:
+unreachable
+=== @"f", b0, operation 0 (switch): the values are not those that the block expects
+switch %7, [5 to b1], default b2(%0)
+b1:
+unreachable
+b2:
+unreachable
+=== @"f", b0, operation 0 (switch): the operand is not an integer
+switch %2, [], default b1
+b1:
+unreachable
+=== @"f", b0, operation 0 (ret): the values are not the results of the function
+ret (%0)
+=== @"f", b0, operation 1 (ret): the values are not the results of the function
+func @"f"() -> (i64) {
+b0:
+%0: i8 = int 0
+ret (%0)
+}
+=== @"f", b0, operation 0 (ret): the function does not return
+func @"f"() noreturn {
+b0:
+ret ()
+}
+=== @"f", b2, operation 0 (resume): no panic leaves the function
+func @"f"(ptr) nounwind {
+b0(%0: ptr):
+nil_check %0, to b1, unwind b2
+b1:
+unreachable
+b2:
+resume
+}
+=== @"f", b0, operation 0 (invoke_indirect): a value has the type i64 instead of ptr
+invoke_indirect %0, () (), to b1, unwind b2
+b1:
+unreachable
+b2:
+resume
+=== @"f", b0, operation 0 (invoke_indirect): a type without references has a kind
+invoke_indirect %6, () (i64 owned), to b1, unwind b2
+b1:
+unreachable
+b2:
+resume
+=== @"f", b0, operation 0 (invoke_indirect): the arguments are not those that the function expects
+invoke_indirect %6, (%0) (), to b1, unwind b2
+b1:
+unreachable
+b2:
+resume
+=== @"f", b0, operation 0 (invoke_indirect): the values are not those that the block expects
+invoke_indirect %6, () (), to b1, unwind b2(%0)
+b1:
+unreachable
+b2:
+resume
+=== @"f", b0, operation 0 (nil_check): %0 is not an address
+nil_check %0, to b1, unwind b2
+b1:
+unreachable
+b2:
+resume
+=== @"f", b0, operation 0 (nil_check): the values are not those that the block expects
+nil_check %2, to b1(%0), unwind b2
+b1:
+unreachable
+b2:
+resume
+=== @"f", b0, operation 0 (nil_check): the values are not those that the block expects
+nil_check %2, to b1, unwind b2(%0)
+b1:
+unreachable
+b2:
+resume
+=== @"f", b0, operation 0 (bounds_check): a value has the type i8 instead of i64
+bounds_check %7, %0, to b1, unwind b2
+b1:
+unreachable
+b2:
+resume
+=== @"f", b0, operation 0 (bounds_check): a value has the type i8 instead of i64
+bounds_check %0, %7, to b1, unwind b2
+b1:
+unreachable
+b2:
+resume
+=== @"f", b0, operation 0 (bounds_check): the values are not those that the block expects
+bounds_check %0, %0, to b1(%0), unwind b2
+b1:
+unreachable
+b2:
+resume
+=== @"f", b0, operation 0 (bounds_check): the values are not those that the block expects
+bounds_check %0, %0, to b1, unwind b2(%0)
+b1:
+unreachable
+b2:
+resume

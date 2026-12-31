@@ -1,0 +1,249 @@
+Instances of functions, types and methods, with methods that have their own
+type parameters (Go 1.27), and types declared in functions.
+-- go.mod --
+module example.com/m
+
+go 1.27
+-- generics.go --
+package generics
+
+import "example.com/m/other"
+
+type List[T any] struct {
+	items []T
+}
+
+func (l *List[T]) Push(x T) { l.items = append(l.items, x) }
+
+// Map is a generic method of a generic type.
+func (l *List[T]) Map[U any](f func(T) U) *List[U] {
+	out := new(List[U])
+	for _, x := range l.items {
+		out.Push(f(x))
+	}
+	return out
+}
+
+type Plain struct{}
+
+// Same is a generic method of a type that is not generic.
+func (Plain) Same[T comparable](a, b T) bool { return a == b }
+
+func Use(l *List[int]) any {
+	f := Plain{}.Same[string]
+	g := Plain.Same[int]
+	if f("a", "b") || g(Plain{}, 1, 2) {
+		return nil
+	}
+	return l.Map(func(x int) string { return string(rune(x)) })
+}
+
+func Pair[A, B any](a A, b B) any {
+	type pair struct {
+		first  A
+		second B
+		next   *pair
+	}
+	return pair{a, b, nil}
+}
+
+func local() (a, b any) {
+	type pair struct{ x int }
+	a = Pair(pair{1}, 2)
+	{
+		type pair struct{ y int }
+		b = Pair(pair{1}, 2)
+	}
+	return a, b
+}
+
+func imported() any { return other.Box[Plain]{} }
+-- other/other.go --
+package other
+
+type Box[T any] struct{ Value T }
+
+func (b Box[T]) Get() T { return b.Value }
+-- want.txt --
+gsir 1 linux/amd64
+package example.com/m generics
+import example.com/m/other
+
+type example.com/m.List[int] = struct{example.com/m.items []int}  @generics.go:5:6
+
+type example.com/m.List[string] = struct{example.com/m.items []string}  @generics.go:5:6
+
+type example.com/m.Plain = struct{}  @generics.go:20:6
+
+type example.com/m.pair#1[example.com/m.pair#2, int] = struct{example.com/m.first example.com/m.pair#2; example.com/m.second int; example.com/m.next *example.com/m.pair#1[example.com/m.pair#2, int]}  @generics.go:35:7
+
+type example.com/m.pair#1[example.com/m.pair#3, int] = struct{example.com/m.first example.com/m.pair#3; example.com/m.second int; example.com/m.next *example.com/m.pair#1[example.com/m.pair#3, int]}  @generics.go:35:7
+
+type example.com/m.pair#2 = struct{example.com/m.x int}  @generics.go:44:7
+
+type example.com/m.pair#3 = struct{example.com/m.y int}  @generics.go:47:8
+
+type example.com/m/other.Box[example.com/m.Plain] = struct{Value example.com/m.Plain}  @other.go:3:6
+
+methods *example.com/m.List[string]:
+  Push = @(*example.com/m.List[string]).Push
+
+methods *example.com/m/other.Box[example.com/m.Plain]:
+  Get = @(*example.com/m/other.Box[example.com/m.Plain]).Get
+
+methods example.com/m/other.Box[example.com/m.Plain]:
+  Get = @(example.com/m/other.Box[example.com/m.Plain]).Get
+
+func @(*example.com/m.List[int]).Map[string](t0 *example.com/m.List[int] "l", t1 func(int) (string) "f") (*example.com/m.List[string]) shared {  @generics.go:12:19
+b0:
+  t2 = new example.com/m.List[string] "new" : *example.com/m.List[string]  @13:12
+  t3 = fieldaddr t0, #0 : *[]int  @14:22
+  t4 = load t3 : []int  @14:22
+  t5 = call builtin len(t4) : int
+  jump b1
+b1:
+  t6 = phi [b0: -1, b2: t7] "rangeindex" : int
+  t7 = add t6, 1 : int
+  t8 = lss t7, t5 : bool
+  if t8, b2, b3
+b2:
+  t9 = indexaddr t4, t7 : *int  @14:22
+  t10 = load t9 : int
+  t11 = call t1(t10) : string  @15:13
+  call @(*example.com/m.List[string]).Push(t2, t11)  @15:11
+  jump b1
+b3:
+  return t2  @17:2
+}
+
+func @(*example.com/m.List[string]).Push(t0 *example.com/m.List[string] "l", t1 string "x") shared {  @generics.go:9:19
+b0:
+  t2 = fieldaddr t0, #0 : *[]string  @9:50
+  t3 = load t2 : []string  @9:50
+  t4 = new [1]string "varargs" : *[1]string  @9:58
+  t5 = indexaddr t4, 0 : *string
+  store t5, t1  @9:57
+  t6 = slice t4 [_:_:_] : []string
+  t7 = call builtin append(t3, t6) : []string  @9:47
+  t8 = fieldaddr t0, #0 : *[]string  @9:33
+  store t8, t7  @9:33
+  return
+}
+
+func @(*example.com/m/other.Box[example.com/m.Plain]).Get(t0 *example.com/m/other.Box[example.com/m.Plain] "b") (example.com/m.Plain) shared wrapper {  @other.go:5:17
+b0:
+  t1 = call builtin wrapnilchk(t0, "example.com/m/other.Box[example.com/m.Plain]", "Get") : *example.com/m/other.Box[example.com/m.Plain]
+  t2 = load t1 : example.com/m/other.Box[example.com/m.Plain]
+  t3 = call @(example.com/m/other.Box[example.com/m.Plain]).Get(t2) : example.com/m.Plain
+  return t3
+}
+
+func @(example.com/m.Plain).Same[int](t0 example.com/m.Plain "", t1 int "a", t2 int "b") (bool) shared {  @generics.go:23:14
+b0:
+  t3 = eql t1, t2 : bool  @23:57
+  return t3  @23:48
+}
+
+func @(example.com/m.Plain).Same[int]$thunk(t0 example.com/m.Plain "", t1 int "a", t2 int "b") (bool) shared wrapper {  @generics.go:23:14
+b0:
+  t3 = call @(example.com/m.Plain).Same[int](t0, t1, t2) : bool
+  return t3
+}
+
+func @(example.com/m.Plain).Same[string](t0 example.com/m.Plain "", t1 string "a", t2 string "b") (bool) shared {  @generics.go:23:14
+b0:
+  t3 = eql t1, t2 : bool  @23:57
+  return t3  @23:48
+}
+
+func @(example.com/m.Plain).Same[string]$bound(t0 string "a", t1 string "b") (bool) free [t2 example.com/m.Plain "recv"] shared wrapper {  @generics.go:23:14
+b0:
+  t3 = call @(example.com/m.Plain).Same[string](t2, t0, t1) : bool
+  return t3
+}
+
+func @(example.com/m/other.Box[example.com/m.Plain]).Get(t0 example.com/m/other.Box[example.com/m.Plain] "b") (example.com/m.Plain) shared {  @other.go:5:17
+b0:
+  t1 = local example.com/m/other.Box[example.com/m.Plain] "b" : *example.com/m/other.Box[example.com/m.Plain]  @5:7
+  store t1, t0
+  t2 = fieldaddr t1, #0 : *example.com/m.Plain  @5:36
+  t3 = load t2 : example.com/m.Plain  @5:36
+  return t3  @5:27
+}
+
+func @example.com/m.Pair[example.com/m.pair#2, int](t0 example.com/m.pair#2 "a", t1 int "b") (interface{}) shared {  @generics.go:34:6
+b0:
+  t2 = local example.com/m.pair#1[example.com/m.pair#2, int] "complit" : *example.com/m.pair#1[example.com/m.pair#2, int]  @40:13
+  t3 = fieldaddr t2, #0 : *example.com/m.pair#2  @40:14
+  store t3, t0  @40:14
+  t4 = fieldaddr t2, #1 : *int  @40:17
+  store t4, t1  @40:17
+  t5 = fieldaddr t2, #2 : **example.com/m.pair#1[example.com/m.pair#2, int]  @40:20
+  store t5, zero(*example.com/m.pair#1[example.com/m.pair#2, int])  @40:20
+  t6 = load t2 : example.com/m.pair#1[example.com/m.pair#2, int]  @40:13
+  t7 = makeinterface t6 : interface{}
+  return t7  @40:2
+}
+
+func @example.com/m.Pair[example.com/m.pair#3, int](t0 example.com/m.pair#3 "a", t1 int "b") (interface{}) shared {  @generics.go:34:6
+b0:
+  t2 = local example.com/m.pair#1[example.com/m.pair#3, int] "complit" : *example.com/m.pair#1[example.com/m.pair#3, int]  @40:13
+  t3 = fieldaddr t2, #0 : *example.com/m.pair#3  @40:14
+  store t3, t0  @40:14
+  t4 = fieldaddr t2, #1 : *int  @40:17
+  store t4, t1  @40:17
+  t5 = fieldaddr t2, #2 : **example.com/m.pair#1[example.com/m.pair#3, int]  @40:20
+  store t5, zero(*example.com/m.pair#1[example.com/m.pair#3, int])  @40:20
+  t6 = load t2 : example.com/m.pair#1[example.com/m.pair#3, int]  @40:13
+  t7 = makeinterface t6 : interface{}
+  return t7  @40:2
+}
+
+func @example.com/m.Use(t0 *example.com/m.List[int] "l") (interface{}) {  @generics.go:25:6
+b0:
+  t1 = makeclosure @(example.com/m.Plain).Same[string]$bound [zero(example.com/m.Plain)] : func(string, string) (bool)  @26:15
+  t2 = call t1("a", "b") : bool  @28:6
+  if t2, b1, b3
+b1:
+  return zero(interface{})  @29:3
+b2:
+  t3 = call @(*example.com/m.List[int]).Map[string](t0, @example.com/m.Use$1) : *example.com/m.List[string]  @31:14
+  t4 = makeinterface t3 : interface{}
+  return t4  @31:2
+b3:
+  t5 = call @(example.com/m.Plain).Same[int]$thunk(zero(example.com/m.Plain), 1, 2) : bool  @28:21
+  if t5, b1, b2
+}
+
+func @example.com/m.Use$1(t0 int "x") (string) {  @generics.go:31:15
+b0:
+  t1 = convert t0 : int32  @31:54
+  t2 = convert t1 : string  @31:49
+  return t2  @31:36
+}
+
+func @example.com/m.imported() (interface{}) {  @generics.go:53:6
+b0:
+  t0 = makeinterface zero(example.com/m/other.Box[example.com/m.Plain]) : interface{}
+  return t0  @53:23
+}
+
+func @example.com/m.init() {
+b0:
+  return
+}
+
+func @example.com/m.local() (interface{}, interface{}) {  @generics.go:43:6
+b0:
+  t0 = local example.com/m.pair#2 "complit" : *example.com/m.pair#2  @45:15
+  t1 = fieldaddr t0, #0 : *int  @45:16
+  store t1, 1  @45:16
+  t2 = load t0 : example.com/m.pair#2  @45:15
+  t3 = call @example.com/m.Pair[example.com/m.pair#2, int](t2, 2) : interface{}  @45:10
+  t4 = local example.com/m.pair#3 "complit" : *example.com/m.pair#3  @48:16
+  t5 = fieldaddr t4, #0 : *int  @48:17
+  store t5, 1  @48:17
+  t6 = load t4 : example.com/m.pair#3  @48:16
+  t7 = call @example.com/m.Pair[example.com/m.pair#3, int](t6, 2) : interface{}  @48:11
+  return t3, t7  @50:2
+}

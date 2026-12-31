@@ -39,11 +39,27 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("src/main.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "versions", .module = versions.createModule() }},
+            .imports = &.{
+                .{ .name = "versions", .module = versions.createModule() },
+                // What the runtime uses too.
+                .{ .name = "abi", .module = b.createModule(.{ .root_source_file = b.path("runtime/abi.zig") }) },
+            },
         }),
     });
     const llvm_version = linkLlvm(b, exe.root_module);
     b.installArtifact(exe);
+
+    const runtime = b.addLibrary(.{
+        .name = "zgort",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("runtime/entry.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .pic = true,
+        }),
+    });
+    b.installArtifact(runtime);
 
     const go_build = goCommand(b, &.{ "build", "-trimpath", "-o" });
     // Go tracks its own inputs and caches its own output.
@@ -58,8 +74,12 @@ pub fn build(b: *std.Build) void {
     const unit_tests = b.addTest(.{ .root_module = exe.root_module });
     const test_options = b.addOptions();
     test_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
+    test_options.addOptionPath("zgo_front", front);
     unit_tests.root_module.addOptions("test_options", test_options);
-    test_step.dependOn(&b.addRunArtifact(unit_tests).step);
+    const run_unit_tests = b.addRunArtifact(unit_tests);
+    // They read files of the repository, and run zgo-front in other directories.
+    run_unit_tests.setCwd(b.path("."));
+    test_step.dependOn(&run_unit_tests.step);
     test_step.dependOn(&goCommand(b, &.{ "test", "./..." }).step);
 
     // Through a shared file, where zgo must not overwrite earlier output.
@@ -74,6 +94,52 @@ pub fn build(b: *std.Build) void {
     }));
     test_step.dependOn(&version_test.step);
 
+    // zgo looks for zgo-front next to itself, so test the installed pair.
+    const dump_test = std.Build.Step.Run.create(b, "zgo dump gsir");
+    dump_test.step.dependOn(b.getInstallStep());
+    dump_test.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
+    dump_test.addArgs(&.{ "dump", "gsir", "errors" });
+    dump_test.setCwd(b.path("frontend"));
+    dump_test.expectStdOutMatch("package errors errors\n");
+    dump_test.expectStdErrEqual("");
+    test_step.dependOn(&dump_test.step);
+    const dump_mir_test = std.Build.Step.Run.create(b, "zgo dump mir");
+    dump_mir_test.step.dependOn(b.getInstallStep());
+    dump_mir_test.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
+    dump_mir_test.addArgs(&.{ "dump", "mir" });
+    dump_mir_test.addFileArg(b.path("src/mir/testdata/every-operation.mir"));
+    dump_mir_test.expectStdOutMatch("func @\"numbers\"(i64, f64) -> (i1) nounwind {\n");
+    dump_mir_test.expectStdErrEqual("");
+    test_step.dependOn(&dump_mir_test.step);
+
+    const build_test = std.Build.Step.Run.create(b, "zgo build");
+    build_test.step.dependOn(b.getInstallStep());
+    build_test.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
+    build_test.addArgs(&.{ "build", "-o" });
+    const entry = build_test.addOutputFileArg("entry");
+    build_test.addFileArg(b.path("test/entry/main.go"));
+    build_test.has_side_effects = true;
+    const entry_test = std.Build.Step.Run.create(b, "test/entry");
+    entry_test.addFileArg(entry);
+    entry_test.addArgs(&.{ "a", "", "b c" });
+    entry_test.expectStdErrEqual("hello, street garden world\n1 1 a\n2 0 \n3 3 b c\n");
+    test_step.dependOn(&entry_test.step);
+    // Nothing of the runtime of stock Go may be in the program. The package has
+    // variables, but nothing to do for them at the start.
+    const symbols_test = b.addSystemCommand(&.{
+        "sh", "-ec", "symbols=$(go tool nm \"$0\")\necho \"$symbols\" | grep zgo_main\n! echo \"$symbols\" | grep -E '[ _]runtime[./]|command-line-arguments\\.init$' >&2",
+    });
+    symbols_test.setName("symbols of test/entry");
+    symbols_test.addFileArg(entry);
+    symbols_test.expectStdErrEqual("");
+    test_step.dependOn(&symbols_test.step);
+
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("runtime/runtime.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) })).step);
+
     const harness_module = b.createModule(.{
         .root_source_file = b.path("test/harness.zig"),
         .target = target,
@@ -84,7 +150,6 @@ pub fn build(b: *std.Build) void {
         .name = "harness",
         .root_module = harness_module,
     }));
-    // zgo looks for zgo-front next to itself, so test the installed pair.
     run_programs.step.dependOn(b.getInstallStep());
     run_programs.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
     run_programs.addDirectoryArg2(b.graph.path(.install_prefix, "test-run"), .{ .make_absolute = true });

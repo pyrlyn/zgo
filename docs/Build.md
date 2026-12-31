@@ -44,7 +44,7 @@ The mise tasks call steps of `build.zig`, so `mise run ci` and `zig build ci` ar
 
 | mise task | zig build step | What it does |
 | --- | --- | --- |
-| `mise run build` | `zig build` | Builds `zgo` and `zgo-front` into `zig-out/bin`. |
+| `mise run build` | `zig build` | Builds `zgo` and `zgo-front` into `zig-out/bin`, and the runtime `libzgort.a` into `zig-out/lib`. |
 | `mise run test` | `zig build test` | Runs all tests. |
 | `mise run test -- <filter>` | `zig build test-run -- <filter>` | Runs only the matching programs of `test/run`. |
 | `mise run fmt` | `zig build fmt` | Formats the Zig and Go sources in place. |
@@ -57,9 +57,15 @@ The mise tasks call steps of `build.zig`, so `mise run ci` and `zig build ci` ar
 
 `zig build test` runs:
 
-- the Zig unit tests of [src/main.zig](../src/main.zig), which include those of the LLVM binding;
+- the Zig unit tests of [src/main.zig](../src/main.zig), which include those of the LLVM binding and
+  of the GSIR reader and of MIR; those of the reader run `zgo-front` on `net/http`. Another compares generated types with stock Go for every
+  target;
+- the unit tests of [runtime/runtime.zig](../runtime/runtime.zig);
 - `go test ./...` in `frontend`;
 - a check that `zgo version` prints the versions of zgo, Zig, LLVM and Go that the build found;
+- checks that the installed `zgo dump gsir` prints a package and `zgo dump mir` a file;
+- the program of [test/entry](../test/entry), which `zgo build` makes: it prints its arguments, and has no symbol of the
+  runtime of stock Go;
 - the unit tests of [test/harness.zig](../test/harness.zig);
 - the programs of [test/run](../test/run) through the harness, against the installed `zgo`; the
   built programs stay in `zig-out/test-run`;
