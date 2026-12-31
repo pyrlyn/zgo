@@ -15,15 +15,25 @@ pub const Options = struct {
     triple: ?[:0]const u8 = null,
     /// From 0 to 3.
     level: u2 = 0,
-    /// Null for no debug information.
-    debug: ?*const debugging.Directories = null,
+    /// Null for no information about lines.
+    directories: ?*const debugging.Directories = null,
+    /// Everything that debuggers can use.
+    debug: bool = false,
+};
+
+pub const Object = struct {
+    bytes: []const u8,
+    /// Those with calls that a stack trace shows.
+    functions: []const debugging.Numbered = &.{},
+    /// The files of the module.
+    paths: []const []const u8 = &.{},
 };
 
 pub const Error = Allocator.Error || error{Failed};
 
-/// The bytes of the object. If there is an error, `problem` is a text in
+/// If there is an error, `problem` is a text in
 /// `arena` that says what is wrong.
-pub fn make(arena: Allocator, gpa: Allocator, m: *const mir.Module, types: ?Types, options: Options, problem: *[]const u8) Error![]const u8 {
+pub fn make(arena: Allocator, gpa: Allocator, m: *const mir.Module, types: ?Types, options: Options, problem: *[]const u8) Error!Object {
     const context: *llvm.Context = try .create(gpa);
     defer context.destroy();
     var bad_type: gsir.Problem = .{};
@@ -50,7 +60,7 @@ fn generate(
     options: Options,
     bad_type: *gsir.Problem,
     bad_function: *mir.Problem,
-) ![]const u8 {
+) !Object {
     var machine: llvm.TargetMachine = try .init(context, .{ .triple = options.triple, .level = if (options.level == 0) .none else .default });
     defer machine.deinit();
     var module: llvm.Module = .init(&machine, "zgo");
@@ -61,9 +71,13 @@ fn generate(
         for (t.descriptors) |used| _ = try descriptors.?.get(used);
         for (t.itabs) |itab| try descriptors.?.addItab(itab);
     }
-    var debug: ?debugging.Debug = if (options.debug) |directories| try .init(arena, module, m, directories, options.level > 0) else null;
+    var debug: ?debugging.Debug = if (options.directories) |directories| try .init(arena, module, m, directories, .{
+        .is_optimized = options.level > 0,
+        .lines_only = !options.debug,
+    }) else null;
+    defer if (debug) |*d| d.deinit();
     try function.generate(module, gpa, m, if (debug) |*d| d else null, bad_function);
-    if (debug) |*d| d.finish();
+    if (debug) |*d| d.b.finish();
     if (descriptors) |*d| try d.finish();
     try module.verify();
     if (options.level > 0) {
@@ -75,7 +89,8 @@ fn generate(
         };
         try module.runPasses(passes);
     }
+    const functions = if (debug) |*d| try d.numberCalls(module) else &.{};
     var object: std.Io.Writer.Allocating = .init(arena);
     try module.writeObject(&object.writer);
-    return object.written();
+    return .{ .bytes = object.written(), .functions = functions, .paths = if (debug) |d| d.paths else &.{} };
 }

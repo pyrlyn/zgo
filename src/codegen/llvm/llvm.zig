@@ -73,12 +73,27 @@ pub const Context = struct {
         return c.LLVMStructTypeInContext(context.handle, elements.ptr, @intCast(elements.len), 0);
     }
 
+    pub fn location(context: *Context, line: u32, column: u32, scope: *Metadata, inlined_at: ?Location) Location {
+        return .{ .handle = c.LLVMDIBuilderCreateDebugLocation(context.handle, line, column, scope, if (inlined_at) |at| at.handle else null) };
+    }
+
     /// Promises something about a function. The caller has to know that it
     /// holds, because LLVM relies on it.
     pub fn promise(context: *Context, function: *Value, what: enum { nounwind, noreturn, cold }) void {
         const name = @tagName(what);
         const kind = c.LLVMGetEnumAttributeKindForName(name.ptr, name.len);
         c.LLVMAddAttributeAtIndex(function, c.attribute_function, c.LLVMCreateEnumAttribute(context.handle, kind, 0));
+    }
+
+    /// Sets an option for the code of a function.
+    pub fn setOption(context: *Context, function: *Value, name: []const u8, value: []const u8) void {
+        c.LLVMAddAttributeAtIndex(function, c.attribute_function, c.LLVMCreateStringAttribute(context.handle, name.ptr, @intCast(name.len), value.ptr, @intCast(value.len)));
+    }
+
+    /// Keeps LLVM from making one call of this one and others like it.
+    pub fn setNoMerge(context: *Context, call: *Value) void {
+        const kind = c.LLVMGetEnumAttributeKindForName("nomerge", "nomerge".len);
+        c.LLVMAddCallSiteAttribute(call, c.attribute_function, c.LLVMCreateEnumAttribute(context.handle, kind, 0));
     }
 
     pub fn pointerType(context: *Context) *Type {
@@ -303,6 +318,20 @@ pub const Module = struct {
             module.addFunction(name, functionType(module.context.voidType(), &.{}));
     }
 
+    pub fn functions(module: Module) Functions {
+        return .{ .following = c.LLVMGetFirstFunction(module.handle) };
+    }
+
+    pub const Functions = struct {
+        following: ?*Value,
+
+        pub fn next(all: *Functions) ?*Value {
+            const function = all.following orelse return null;
+            all.following = c.LLVMGetNextFunction(function);
+            return function;
+        }
+    };
+
     pub fn verify(module: Module) Error!void {
         var message: ?[*:0]u8 = null;
         if (c.LLVMVerifyModule(module.handle, .return_status, &message) != 0) return module.context.fail(message);
@@ -361,25 +390,96 @@ pub const Module = struct {
     }
 };
 
+/// Where code comes from.
+pub const Location = struct {
+    handle: *Metadata,
+
+    pub fn line(l: Location) u32 {
+        return c.LLVMDILocationGetLine(l.handle);
+    }
+
+    pub fn column(l: Location) u32 {
+        return c.LLVMDILocationGetColumn(l.handle);
+    }
+
+    pub fn scope(l: Location) *Metadata {
+        return c.LLVMDILocationGetScope(l.handle);
+    }
+
+    /// The call that has been replaced by the code.
+    pub fn inlinedAt(l: Location) ?Location {
+        return .{ .handle = c.LLVMDILocationGetInlinedAt(l.handle) orelse return null };
+    }
+};
+
+pub fn locationOf(instruction: *Value) ?Location {
+    return .{ .handle = c.LLVMInstructionGetDebugLoc(instruction) orelse return null };
+}
+
+pub fn setLocation(instruction: *Value, location: Location) void {
+    c.LLVMInstructionSetDebugLoc(instruction, location.handle);
+}
+
+/// The name of a function, which LLVM owns.
+pub fn nameOf(function: *Value) []const u8 {
+    var len: usize = undefined;
+    return c.LLVMGetValueName2(function, &len)[0..len];
+}
+
+/// The calls in a function, except those of intrinsic functions.
+pub fn callsIn(function: *Value) Calls {
+    const block = c.LLVMGetFirstBasicBlock(function);
+    return .{ .block = block, .instruction = if (block) |b| c.LLVMGetFirstInstruction(b) else null };
+}
+
+pub const Calls = struct {
+    block: ?*BasicBlock,
+    instruction: ?*Value,
+
+    pub fn next(calls: *Calls) ?*Value {
+        while (calls.block) |block| {
+            const instruction = calls.instruction orelse {
+                calls.block = c.LLVMGetNextBasicBlock(block);
+                calls.instruction = if (calls.block) |b| c.LLVMGetFirstInstruction(b) else null;
+                continue;
+            };
+            calls.instruction = c.LLVMGetNextInstruction(instruction);
+            const call = c.LLVMIsACallInst(instruction) orelse c.LLVMIsAInvokeInst(instruction) orelse continue;
+            const called = c.LLVMIsAFunction(c.LLVMGetCalledValue(call));
+            if (called == null or c.LLVMGetIntrinsicID(called.?) == 0) return call;
+        }
+        return null;
+    }
+};
+
 /// Makes debug information.
 pub const DebugBuilder = struct {
     module: Module,
     handle: *c.DebugBuilder,
-    is_optimized: bool,
+    options: Options,
 
-    pub fn init(module: Module, is_optimized: bool) DebugBuilder {
+    pub const Options = struct {
+        is_optimized: bool,
+        /// Without what only debuggers need.
+        lines_only: bool,
+    };
+
+    pub fn init(module: Module, options: Options) DebugBuilder {
         // The version of LLVM's own format is the one of its headers.
         const flags = [_]struct { []const u8, u32 }{ .{ "Dwarf Version", 4 }, .{ "Debug Info Version", 3 } };
         for (flags) |flag| {
             const value = c.LLVMValueAsMetadata(constInt(module.context.intType(32), flag[1]));
             c.LLVMAddModuleFlag(module.handle, .warning, flag[0].ptr, flag[0].len, value);
         }
-        return .{ .module = module, .handle = c.LLVMCreateDIBuilder(module.handle), .is_optimized = is_optimized };
+        return .{ .module = module, .handle = c.LLVMCreateDIBuilder(module.handle), .options = options };
     }
 
-    /// The module is only valid after this.
-    pub fn deinit(b: *DebugBuilder) void {
+    /// The module is only valid after this, which is for after its last function.
+    pub fn finish(b: DebugBuilder) void {
         c.LLVMDIBuilderFinalize(b.handle);
+    }
+
+    pub fn deinit(b: *DebugBuilder) void {
         c.LLVMDisposeDIBuilder(b.handle);
         b.* = undefined;
     }
@@ -387,11 +487,12 @@ pub const DebugBuilder = struct {
     /// One for each module.
     pub fn compileUnit(b: DebugBuilder, of: *Metadata, producer: []const u8) void {
         const none = "";
+        const kind: c.DebugKind = if (b.options.lines_only) .lines else .full;
         // LLDB does not know Go, and skips the functions of a unit in a language
         // that it does not know. The compiler of Zig does the same.
         const language: c.DebugLanguage = .c99;
         const split_inlining = 1;
-        _ = c.LLVMDIBuilderCreateCompileUnit(b.handle, language, of, producer.ptr, producer.len, @intFromBool(b.is_optimized), none, 0, 0, none, 0, .full, 0, split_inlining, 0, none, 0, none, 0);
+        _ = c.LLVMDIBuilderCreateCompileUnit(b.handle, language, of, producer.ptr, producer.len, @intFromBool(b.options.is_optimized), none, 0, 0, none, 0, kind, 0, split_inlining, 0, none, 0, none, 0);
     }
 
     pub fn file(b: DebugBuilder, name: []const u8, directory: []const u8) *Metadata {
@@ -416,14 +517,14 @@ pub const DebugBuilder = struct {
     /// Describes `value`, which has code. The result is the scope of its code.
     pub fn function(b: DebugBuilder, value: *Value, f: Function) *Metadata {
         const flags: c.DebugFlags = .{ .artificial = f.is_artificial };
-        const result = c.LLVMDIBuilderCreateFunction(b.handle, f.file, f.name.ptr, f.name.len, "", 0, f.file, f.line, f.type, @intFromBool(f.is_local), 1, f.line, flags, @intFromBool(b.is_optimized));
+        const result = c.LLVMDIBuilderCreateFunction(b.handle, f.file, f.name.ptr, f.name.len, "", 0, f.file, f.line, f.type, @intFromBool(f.is_local), 1, f.line, flags, @intFromBool(b.options.is_optimized));
         c.LLVMSetSubprogram(value, result);
         return result;
     }
 
-    /// The code in `scope` that is from another file.
-    pub fn fileScope(b: DebugBuilder, scope: *Metadata, of: *Metadata) *Metadata {
-        return c.LLVMDIBuilderCreateLexicalBlockFile(b.handle, scope, of, 0);
+    /// The code in `scope` that is from this file and has the discriminator.
+    pub fn fileScope(b: DebugBuilder, scope: *Metadata, of: *Metadata, discriminator: u32) *Metadata {
+        return c.LLVMDIBuilderCreateLexicalBlockFile(b.handle, scope, of, discriminator);
     }
 };
 
@@ -441,8 +542,8 @@ pub const Builder = struct {
     }
 
     /// Where the code that is added from now on comes from.
-    pub fn setLocation(builder: Builder, line: u32, column: u32, scope: *Metadata) void {
-        c.LLVMSetCurrentDebugLocation2(builder.handle, c.LLVMDIBuilderCreateDebugLocation(builder.context.handle, line, column, scope, null));
+    pub fn setLocation(builder: Builder, location: Location) void {
+        c.LLVMSetCurrentDebugLocation2(builder.handle, location.handle);
     }
 
     /// Adds a block to `function` and continues building at its end.

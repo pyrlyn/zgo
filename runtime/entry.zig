@@ -1,16 +1,22 @@
 //! The root of libzgort.a, with the entry point of a compiled program.
 
 const std = @import("std");
-const String = @import("runtime.zig").abi.String;
+const abi = @import("runtime.zig").abi;
+const trace = @import("runtime.zig").trace;
+const String = abi.String;
 
 /// Initializes the packages and calls `main.main`. The driver of the compiler
 /// makes it.
 extern fn zgo_main() callconv(.c) void;
+/// It makes this too.
+extern const zgo_functions: abi.FunctionLists;
 
 var arguments: []const [*:0]const u8 = &.{};
 
 export fn main(argc: c_int, argv: [*]const [*:0]const u8) callconv(.c) c_int {
     arguments = argv[0..@intCast(argc)];
+    trace.functions = zgo_functions;
+    trace.last_frame = @frameAddress();
     zgo_main();
     return 0;
 }

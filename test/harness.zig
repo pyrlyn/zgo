@@ -395,7 +395,7 @@ const Harness = struct {
         return .{
             .end = if (flooded) .flood else if (expired.load(.acquire)) .hang else .{ .term = term },
             .stdout = try reader.toOwnedSlice(0),
-            .stderr = try reader.toOwnedSlice(1),
+            .stderr = try withoutValues(h.arena, try reader.toOwnedSlice(1)),
         };
     }
 
@@ -405,6 +405,31 @@ const Harness = struct {
         killGroup(pid);
     }
 };
+
+/// Removes the arguments and code offsets from the stack trace in `stderr`, if
+/// there is one, because they depend on the compiler.
+fn withoutValues(arena: Allocator, stderr: []const u8) Allocator.Error![]const u8 {
+    const start = 1 + (std.mem.find(u8, stderr, "\ngoroutine ") orelse return stderr);
+    var result: std.ArrayList(u8) = .empty;
+    try result.appendSlice(arena, stderr[0..start]);
+    var lines = std.mem.splitScalar(u8, stderr[start..], '\n');
+    while (lines.next()) |line| {
+        if (result.items.len > start) try result.append(arena, '\n');
+        const end = if (std.mem.startsWith(u8, line, "\t")) std.mem.find(u8, line, " +0x") else std.mem.findScalarLast(u8, line, '(');
+        try result.appendSlice(arena, line[0 .. end orelse line.len]);
+    }
+    return result.items;
+}
+
+test withoutValues {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    try std.testing.expectEqualStrings("f(1) +0x1\n", try withoutValues(arena.allocator(), "f(1) +0x1\n"));
+    try std.testing.expectEqualStrings(
+        "panic: f(1)\n\ngoroutine 1 [running]:\nmain.(*T).f\n\t/a b/main.go:7\nmain.main\n\t/a b/main.go:9\n",
+        try withoutValues(arena.allocator(), "panic: f(1)\n\ngoroutine 1 [running]:\nmain.(*T).f(0x1, {0x2?, 0x3})\n\t/a b/main.go:7 +0x14\nmain.main(...)\n\t/a b/main.go:9\n"),
+    );
+}
 
 /// Checks one program.
 const Checker = struct {

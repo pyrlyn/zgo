@@ -79,7 +79,7 @@ b0:
 b1:
   return
 b2:
-  rundefers
+  rundefers  @31:1
   return
 b3:
   panicrange 0
@@ -267,7 +267,7 @@ b0:
   if t9, b3, b4
 b1:
   store t2, 1  @39:2
-  rundefers
+  rundefers  @39:2
   t10 = load t2 : int
   return t10  @39:2
 b2:

@@ -7,6 +7,7 @@ const gsir = @import("gsir/gsir.zig");
 const mir = @import("mir/mir.zig");
 const lowering = @import("lower/lower.zig");
 const object = @import("codegen/llvm/object.zig");
+const table = @import("codegen/llvm/table.zig");
 const Types = @import("lower/symbol.zig").Types;
 const front_end = @import("front.zig");
 const Front = front_end.Front;
@@ -66,12 +67,12 @@ pub fn run(init: std.process.Init, args: []const []const u8, err: *Io.Writer) !u
         try err.writeAll("zgo build: name one package, or the files of one\n");
         return 2;
     }
-    const directories = if (options.debug) try front.directories(arena) else null;
+    const directories = try front.directories(arena);
     var build: Build = .{
         .arena = arena,
         .gpa = init.gpa,
         .front = &front,
-        .options = .{ .level = options.level, .debug = if (directories) |*d| d else null },
+        .options = .{ .level = options.level, .directories = &directories, .debug = options.debug },
     };
     if (!try build.compile(front.names[0])) return 1;
     try build.addEntry();
@@ -103,6 +104,8 @@ const Build = struct {
     /// By import path. The first one is `main`.
     packages: std.StringArrayHashMapUnmanaged(Package) = .empty,
     objects: std.ArrayList([]const u8) = .empty,
+    /// The symbols of the lists of functions, in the order of the objects.
+    lists: std.ArrayList([]const u8) = .empty,
 
     /// Makes an object from each package. False after it has written what is
     /// wrong.
@@ -161,11 +164,19 @@ const Build = struct {
                 return null;
             },
         };
-        if (!try build.addObject(scratch, &lowered.module, lowered.types)) return null;
+        const made = try build.addObject(scratch, &lowered.module, lowered.types, build.options) orelse return null;
+        const list = try std.fmt.allocPrint(build.arena, "{s}$functions", .{file.string(file.packages[0].path)});
+        const functions = table.make(scratch, &lowered.module, &made, list) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            error.BadObject => std.debug.panic("cannot read the object of {s}", .{list}),
+        };
+        std.debug.assert(try build.addObject(scratch, &functions, null, .{}) != null);
+        try build.lists.append(build.arena, list);
         return lowered.has_init;
     }
 
-    fn addObject(build: *Build, scratch: Allocator, m: *const mir.Module, types: ?Types) !bool {
+    /// Null after it has written what is wrong.
+    fn addObject(build: *Build, scratch: Allocator, m: *const mir.Module, types: ?Types, options: object.Options) !?object.Object {
         // A mistake of the compiler must not end in a wrong program.
         var bad: mir.Problem = .{};
         mir.verify(build.gpa, m, &bad) catch |e| switch (e) {
@@ -173,20 +184,20 @@ const Build = struct {
             error.BadMir => std.debug.panic("wrong MIR: {f}", .{bad}),
         };
         var problem: []const u8 = "";
-        const bytes = object.make(scratch, build.gpa, m, types, build.options, &problem) catch |e| switch (e) {
+        const made = object.make(scratch, build.gpa, m, types, options, &problem) catch |e| switch (e) {
             error.OutOfMemory => return e,
             error.Failed => {
                 try build.front.err.print("zgo: {s}\n", .{problem});
-                return false;
+                return null;
             },
         };
         const path = try std.fmt.allocPrint(build.arena, "{s}/{d}.o", .{ build.front.work, build.objects.items.len });
-        try Io.Dir.cwd().writeFile(build.front.io, .{ .sub_path = path, .data = bytes });
+        try Io.Dir.cwd().writeFile(build.front.io, .{ .sub_path = path, .data = made.bytes });
         try build.objects.append(build.arena, path);
-        return true;
+        return made;
     }
 
-    /// Adds the function that runtime/entry.zig calls.
+    /// Adds what runtime/entry.zig needs.
     fn addEntry(build: *Build) !void {
         var m: mir.Module = .{ .arena = build.arena };
         var b: mir.Builder = .{ .module = &m, .function = try m.addFunction("zgo_main", .{ .nounwind = true, .c_abi = true }) };
@@ -194,7 +205,8 @@ const Build = struct {
         for (try initOrder(build.arena, &build.packages)) |path| try build.addCall(&b, path, "init");
         try build.addCall(&b, build.packages.keys()[0], "main");
         try b.end(.{ .ret = .{ .values = &.{} } });
-        std.debug.assert(try build.addObject(build.arena, &m, null));
+        try table.addLists(&m, build.lists.items);
+        std.debug.assert(try build.addObject(build.arena, &m, null, build.options) != null);
     }
 
     fn addCall(build: *Build, b: *mir.Builder, path: []const u8, name: []const u8) !void {
@@ -210,13 +222,14 @@ const Build = struct {
         try argv.appendSlice(build.arena, &.{ "zig", "cc", "-o", output });
         try argv.appendSlice(build.arena, build.objects.items);
         try argv.append(build.arena, try std.fs.path.resolve(build.arena, &.{ bin, "../lib/libzgort.a" }));
+        if (!build.options.debug) try argv.append(build.arena, "-Wl,-S");
         const result = std.process.run(build.arena, build.front.io, .{ .argv = argv.items }) catch |e| {
             try err.print("zgo: cannot run zig cc, which links the program: {t}\n", .{e});
             return false;
         };
         const ok = result.term == .exited and result.term.exited == 0;
         if (!ok) try err.print("zgo: zig cc cannot link the program\n{s}", .{result.stderr});
-        return ok and (builtin.os.tag != .macos or build.options.debug == null or try build.collectDebug(output));
+        return ok and (builtin.os.tag != .macos or !build.options.debug or try build.collectDebug(output));
     }
 
     /// Linkers for macOS leave the debug information in the object files.

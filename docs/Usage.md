@@ -60,6 +60,19 @@ lldb -o 'breakpoint set -f main.go -l 9' -o run hello
 gdb -ex 'break main.go:9' -ex run hello
 ```
 
+A program that a panic ends prints the stack trace that stock Go prints, also without `-g` and after LLVM has inlined calls.
+The arguments of functions are not in it, only `(...)`:
+
+```
+panic: runtime error: index out of range [5] with length 2
+
+goroutine 1 [running]:
+main.(*list).at(...)
+	/home/me/hello/main.go:7
+main.main(...)
+	/home/me/hello/main.go:15 +0x44
+```
+
 `zgo dump gsir` runs the `zgo-front` next to it on the packages, checks the [[gsir|GSIR]] files and
 prints their text form. Without packages it takes the one in the current directory, as the go
 command does. Build tags and an overlay come from `GOFLAGS`.

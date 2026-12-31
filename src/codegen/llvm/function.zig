@@ -15,7 +15,7 @@ pub const Error = Allocator.Error || error{Unsupported};
 /// Adds the functions and data of a verified MIR module to `module`, which has none of
 /// them yet. If something is not supported yet, `problem` says what. Its text
 /// is in the arena of `m`.
-pub fn generate(module: llvm.Module, gpa: Allocator, m: *const mir.Module, debug: ?*const Debug, problem: *mir.Problem) Error!void {
+pub fn generate(module: llvm.Module, gpa: Allocator, m: *const mir.Module, debug: ?*Debug, problem: *mir.Problem) Error!void {
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
     var g: Generator = .{
@@ -59,10 +59,10 @@ pub fn generate(module: llvm.Module, gpa: Allocator, m: *const mir.Module, debug
     const variables = try scratch.allocator().alloc(*llvm.Value, m.data.items.len);
     for (m.data.items, variables) |data, *variable| variable.* = try g.addData(scratch.allocator(), data);
     for (m.data.items, variables) |data, variable| try g.fill(scratch.allocator(), data, variable);
-    for (m.functions.items, g.functions) |*f, function| {
+    for (m.functions.items, g.functions, 0..) |*f, function, i| {
         if (f.blocks.items.len == 0) continue;
         _ = scratch.reset(.retain_capacity);
-        try g.define(scratch.allocator(), f, function);
+        try g.define(scratch.allocator(), @fromBackingInt(@intCast(i)), function);
     }
 }
 
@@ -88,7 +88,7 @@ const Generator = struct {
     module: llvm.Module,
     context: *llvm.Context,
     m: *const mir.Module,
-    debug: ?*const Debug,
+    debug: ?*Debug,
     problem: *mir.Problem,
     /// By the number of the type from `mir.Type.first` on.
     aggregates: []*llvm.Type,
@@ -235,7 +235,8 @@ const Generator = struct {
         };
     }
 
-    fn define(g: *Generator, arena: Allocator, f: *const mir.Function, function: *llvm.Value) Error!void {
+    fn define(g: *Generator, arena: Allocator, index: mir.FunctionIndex, function: *llvm.Value) Error!void {
+        const f = g.m.functionAt(index);
         for (f.blocks.items) |block| for (block.instructions.items) |in| {
             if (!isSupported(in.op)) return g.unsupported(f, "{t}", .{in.op});
         };
@@ -285,11 +286,16 @@ const Generator = struct {
                 else => {},
             };
         }
-        var scope: ?Scope = if (g.debug) |debug| debug.function(f, function) else null;
+        // For stack traces, which follow the frame pointers. A function that
+        // calls nothing is in none.
+        g.context.setOption(function, "frame-pointer", "non-leaf");
+        // A function that ends with a call has to be in them too.
+        if (f.title.len > 0) g.context.setOption(function, "disable-tail-calls", "true");
+        var scope: ?Scope = if (g.debug) |debug| try debug.function(index, function) else null;
         for (graph.order) |i| {
             body.b.moveTo(body.blocks[i]);
             for (f.blocks.items[i].instructions.items) |*in| {
-                if (scope) |*s| s.setLocation(body.b, in.pos);
+                if (scope) |*s| try s.setLocation(body.b, in.pos);
                 if (in.op.isTerminator()) try body.terminator(in) else try body.instruction(in);
             }
         }
@@ -397,6 +403,12 @@ const Body = struct {
         };
     }
 
+    fn setCall(body: *Body, results: []const mir.Value, call: *llvm.Value) void {
+        // A stack trace shows the line of each call.
+        body.g.context.setNoMerge(call);
+        return body.setResults(results, call);
+    }
+
     fn instruction(body: *Body, in: *const mir.Instruction) Error!void {
         const b = body.b;
         switch (in.op) {
@@ -406,13 +418,13 @@ const Body = struct {
             },
             .call => |o| {
                 const args = try body.arguments(in.results, o.args);
-                return body.setResults(in.results, b.call(body.g.functions[@backingInt(o.function)], args));
+                return body.setCall(in.results, b.call(body.g.functions[@backingInt(o.function)], args));
             },
             .call_indirect => |o| {
                 if (o.signature.c_abi) return body.g.unsupported(body.f, "a call of a C function at an address", .{});
                 const args = try body.arguments(in.results, o.args);
                 const function_type = try body.g.functionType(body.arena, o.signature);
-                return body.setResults(in.results, b.callAddress(function_type, body.value(o.callee), args, .fast));
+                return body.setCall(in.results, b.callAddress(function_type, body.value(o.callee), args, .fast));
             },
             .zero, .load, .make, .insert => if (body.isLarge(in.results[0])) return body.largeInstruction(in),
             // Nothing counts references yet, so there is nothing to release.

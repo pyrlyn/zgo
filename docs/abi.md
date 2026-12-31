@@ -208,7 +208,24 @@ struct panics too when the field is far away from address 0.
 - A slice without capacity keeps the address of what it was made from. The address behind the end could be that of
   another object, which the slice would keep alive.
 
-Until T34 a panic prints what stock Go prints in its first line, and the exit code is 2.
+Until T34 a panic prints what stock Go prints in its first line and the stack trace, and the exit code is 2.
+
+## Stack traces
+
+An uncaught panic prints the same functions, files and lines as stock Go, at each level of optimization, and also for
+calls that LLVM has inlined. [runtime/trace.zig](../runtime/trace.zig) needs two things for that:
+
+- **Frame pointers.** Each function that calls another one keeps the frame pointer of its caller, and so does the
+  runtime. A function of the source does not end with a jump to another function (`disable-tail-calls`), and LLVM does not make
+  one call of two that are alike (`nomerge`), because then the trace would not have the function or the right line.
+- **Tables.** For each package the compiler writes an `abi.FunctionList` with the functions that have calls: the address, the
+  size of the code, the places of the calls, and from which offset of the code on which place is the right one. A place has the name of the
+  function, the file, the line, and the place of the call that has been inlined. The driver makes the list of all packages,
+  `zgo_functions`. A function that several packages have is in several lists, and the first one is right, as for
+  the linker.
+
+Functions without a name in the source, such as wrappers, are not shown. Deferred calls are where the
+function returns: at the `return`, or at the end of the body.
 
 ## Attributes
 
@@ -218,6 +235,7 @@ LLVM relies on these, so a function has one only when something checks it.
 | --- | --- |
 | `nounwind` | the signature in MIR says so. The verifier of MIR rejects a `call` of a function without it, and only `invoke` has a way for a panic. All functions have it until panics can be recovered (T34): so far a panic ends the program |
 | `noreturn` | the signature in MIR says so, and the verifier rejects `ret` in such a function |
+| `nomerge` | on all calls. It only keeps LLVM from merging them |
 | `cold` | on the same functions. It only moves the calls out of the way, and changes no result |
 
 Integer operations never have `nsw` or `nuw`, because Go's integers wrap. Functions do not have `mustprogress`, so

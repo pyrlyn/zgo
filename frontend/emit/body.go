@@ -81,7 +81,7 @@ func (e *encoder) body(fn *ssa.Function) {
 		}
 		for j, in := range block.Instrs {
 			if j == at {
-				blocks[i] = append(blocks[i], Instruction{Op: opRunDefers})
+				blocks[i] = append(blocks[i], Instruction{Op: opRunDefers, Pos: b.position(returnPos(block))})
 			}
 			if b.dropped[in] {
 				continue
@@ -382,9 +382,26 @@ func rangeCallPos(in ssa.Instruction) token.Pos {
 	return token.NoPos
 }
 
+// returnPos returns where the block leaves the function, which go/ssa does not
+// say of the deferred calls and of the end of the body.
+func returnPos(block *ssa.BasicBlock) token.Pos {
+	if last := block.Instrs[len(block.Instrs)-1]; last.Pos().IsValid() {
+		return last.Pos()
+	}
+	switch syntax := block.Parent().Syntax().(type) {
+	case *ast.FuncDecl:
+		return syntax.Body.Rbrace
+	case *ast.FuncLit:
+		return syntax.Body.Rbrace
+	}
+	return token.NoPos
+}
+
 func (b *body) instruction(in ssa.Instruction) Instruction {
 	pos := in.Pos()
-	if !pos.IsValid() {
+	if _, ok := in.(*ssa.RunDefers); ok {
+		pos = returnPos(in.Block())
+	} else if !pos.IsValid() {
 		pos = rangeCallPos(in)
 	}
 	i := Instruction{Pos: b.position(pos)}

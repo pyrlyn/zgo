@@ -57,10 +57,11 @@ fn addWrappers(m: *mir.Module, package: []const u8) !void {
 fn compile(arena: Allocator, m: *const mir.Module, package: ?*const Package, options: object.Options) ![]const u8 {
     var problem: []const u8 = "";
     const types: ?Types = if (package) |p| p.lowered.types else null;
-    return object.make(arena, testing.allocator, m, types, options, &problem) catch |err| {
+    const made = object.make(arena, testing.allocator, m, types, options, &problem) catch |err| {
         std.debug.print("{s}\n", .{problem});
         return err;
     };
+    return made.bytes;
 }
 
 /// A program in test/ that calls the functions of packages. main.go does it

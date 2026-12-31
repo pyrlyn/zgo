@@ -602,7 +602,7 @@ b0:
   t5 = quo t0, t1 : int  @30:11
   store t2, t5  @30:2
   store t3, zero(error)  @30:2
-  rundefers
+  rundefers  @30:2
   t6 = load t2 : int
   t7 = load t3 : error
   return t6, t7  @30:2
@@ -734,7 +734,7 @@ b0:
   if t7, b3, b4
 b1:
   store t1, 0  @58:2
-  rundefers
+  rundefers  @58:2
   t8 = load t1 : int
   return t8  @58:2
 b2:
@@ -753,7 +753,7 @@ b6:
   t11 = eql t6, 1 : bool  @56:3
   if t11, b7, b1
 b7:
-  rundefers
+  rundefers  @56:3
   t12 = load t1 : int
   return t12  @56:3
 }
