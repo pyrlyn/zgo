@@ -20,7 +20,7 @@ END
 # Prints the name and the place of each frame that is in the program's source.
 frames() {
     sed -nE \
-        -e 's/^[ *]*frame #[0-9]+: 0x[0-9a-f]+ [^`]*`(main\.[^ (]*).* at (main\.go:[0-9]+).*/\1 \2/p' \
+        -e 's/^[ *]*frame #[0-9]+: 0x[0-9a-f]+ [^`]*`(.* \[inlined\] )?(main\.[^ (]*).* at (main\.go:[0-9]+).*/\2 \3/p' \
         -e 's/^#[0-9]+ +(0x[0-9a-f]+ in )?(main\.[^ (]*) .* at (.*\/)?(main\.go:[0-9]+)$/\2 \4/p' "$1"
 }
 
