@@ -73,6 +73,8 @@ b0(%0: ref borrowed, %1: i64):
 }
 
 func @"references"(ref borrowed, {ref, i64} owned, ptr) -> (ref owned) {
+    variable "a" type 2 value %14 parameter 1 !0:2:6
+    variable "b" type 19 address %14 !0:3:4 from !0:3:2 to !0:9:3
 b0(%0: ref borrowed, %1: {ref, i64} owned, %2: ptr):
     %3: ref owned = zero
     %4: ptr = address @"type.int"

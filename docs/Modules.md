@@ -137,6 +137,8 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
   skips the functions of a language that it does not know, such as Go. Positions have the paths of `-trimpath`; `zgo-front encode`
   writes the real directories to the file `:directories`, which has them for the DWARF. Without `-g`
   the linker for macOS removes it, and a Linux program keeps the lines.
+  With `-g` lowering copies each variable to memory of its own in the frame when it gets a value, because SSA has no variables.
+  LLVM's passes make values of that memory again. [debug_type.zig](../src/codegen/llvm/debug_type.zig) describes the types.
 - **Stack traces:** after LLVM's passes, `Debug.numberCalls` gives each place with a call in a function a number, and
   LLVM writes these numbers into the line table as discriminators. [lines.zig](../src/codegen/llvm/lines.zig) reads them back
   from the object, and [table.zig](../src/codegen/llvm/table.zig) makes a second object with the
@@ -148,7 +150,7 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
   [test/checks](../test/checks) has everything that can panic, and starts a process for each call.
   [test/data](../test/data) works with strings, slices, structs and arrays, and prints about 5,000 results.
   `lines.zig` reads the objects of three targets. `title.zig` compares the names with those that [test/names](../test/names) prints when stock Go builds it, and
-  [test/debug](../test/debug) stops in LLDB and GDB, whichever can start a program, at `-O0` and `-O2`.
+  [test/debug](../test/debug) stops in LLDB and GDB, whichever can start a program, at `-O0` and `-O2`, and reads variables at `-O0`.
 
 ## Runtime
 

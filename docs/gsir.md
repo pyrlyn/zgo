@@ -27,7 +27,8 @@ Three rules explain most choices:
 
 - Modes `ssa.InstantiateGenerics | ssa.BareInits`. Every generic function arrives as instances without type
   parameters, and `init` has no guard and no calls to the `init` of imported packages.
-- `ssa.GlobalDebug` and `ssa.NaiveForm` are off, so local variables that need no address are SSA values.
+- `ssa.NaiveForm` is off, so local variables that need no address are SSA values. `ssa.GlobalDebug` is only on when the
+  names of the variables are wanted, for `zgo build -g`. The other instructions are the same then.
 - An error in the source is reported before SSA is built. A construct that GSIR rejects is an error with its position,
   and then no file is written.
 
@@ -260,9 +261,14 @@ and can happen anywhere.
 | 3 | `load p` | `ssa.UnOp` `*` | the value at `p` | nil |
 | 4 | `store p, x` | `ssa.Store` | | nil |
 | 5 | `phi [b0: x, b2: y] "name"` | `ssa.Phi` | the value of the edge that was taken; all of a block at once | |
+| 6 | `debugref x, "name" @8:2 in @9:11-@13:3` | `ssa.DebugRef` | from here on the variable has the value `x` | |
+| 7 | `debugaddr p, "name" @8:2` | `ssa.DebugRef` with `IsAddr` | the variable is at `p` | |
 
 `local` and `new` differ in meaning only inside loops. That `go/ssa` chose `new` is a hint about escaping, and zgo's
 escape analysis decides again. `load` and `store` have no synchronization.
+
+`debugref` and `debugaddr` are for debuggers and have no effect. After the operand and the name come three positions: where
+the variable is declared, and where its scope starts and ends. Without the last two it can be seen in the whole function.
 
 ### Arithmetic and comparison
 
@@ -441,7 +447,7 @@ The encoder reports each of these as an error with its position. None can occur 
 | What | Reason |
 |---|---|
 | `ssa.MultiConvert`, `ssa.TypeAssert` on a type parameter, generic functions and types | they depend on type parameters, and instances have none |
-| `ssa.DebugRef` | only with `ssa.GlobalDebug`; positions and names do the same job |
+| `ssa.DebugRef` of an expression that is not a variable | positions do the same job |
 | the constant kind `Unknown` | only after a type error |
 
 ## Method sets

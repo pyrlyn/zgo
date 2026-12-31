@@ -9,7 +9,7 @@ const Io = std.Io;
 /// Runs the frontend on the packages and prints their GSIR. Returns the exit
 /// code.
 pub fn gsir(init: std.process.Init, packages: []const []const u8, out: *Io.Writer, err: *Io.Writer) !u8 {
-    const front = try Front.run(init, packages, err) orelse return 1;
+    const front = try Front.run(init, packages, .{}, err) orelse return 1;
     defer front.deinit();
     for (front.names) |name| {
         const file = try front.read(init.arena.allocator(), name) orelse return 1;

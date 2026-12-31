@@ -538,7 +538,7 @@ fn packagePath(file: *const gsir.File, package: gsir.PackageRef) []const u8 {
 
 /// The texts that `reflect.Type.String` returns, which are also in the
 /// messages of run-time panics.
-const Names = struct {
+pub const Names = struct {
     arena: Allocator,
     file: *const gsir.File,
     cache: std.AutoHashMapUnmanaged(struct { TypeIndex, Mode }, []const u8) = .empty,
@@ -549,7 +549,7 @@ const Names = struct {
         package_path,
     };
 
-    fn get(n: *Names, t: TypeIndex, mode: Mode) Allocator.Error![]const u8 {
+    pub fn get(n: *Names, t: TypeIndex, mode: Mode) Allocator.Error![]const u8 {
         if (@backingInt(t) < TypeIndex.first) return if (t == .unsafe_pointer) "unsafe.Pointer" else @tagName(t);
         if (n.cache.get(.{ t, mode })) |text| return text;
         var text: Writer.Allocating = .init(n.arena);

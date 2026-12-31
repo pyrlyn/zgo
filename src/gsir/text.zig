@@ -196,6 +196,16 @@ const Printer = struct {
                 }
                 try w.print("] {f}", .{p.quote(phi.name)});
             },
+            .debugref, .debugaddr => |about| {
+                try w.writeByte(' ');
+                try p.operand(about.value);
+                try w.print(", {f}", .{p.quote(about.name)});
+                for ([_][]const u8{ " ", " in ", "-" }, [_]gsir.Position{ about.pos, about.from, about.to }) |before, pos| {
+                    if (pos.file == .none) continue;
+                    try w.writeAll(before);
+                    try p.place(pos, about.pos.file);
+                }
+            },
             .typeassert, .typeassertok => |assert| {
                 try w.writeByte(' ');
                 try p.operand(assert.x);
@@ -350,7 +360,12 @@ const Printer = struct {
     /// Leaves out the name of the file if it is that of the function.
     fn position(p: *Printer, pos: gsir.Position, file: gsir.FileRef) Error!void {
         if (pos.file == .none) return;
-        try p.w.writeAll("  @");
+        try p.w.writeAll("  ");
+        try p.place(pos, file);
+    }
+
+    fn place(p: *Printer, pos: gsir.Position, file: gsir.FileRef) Error!void {
+        try p.w.writeByte('@');
         if (pos.file != file) {
             const name = p.file.string(p.file.files[@backingInt(pos.file) - 1]);
             try p.w.print("{s}:", .{std.fs.path.basenamePosix(name)});

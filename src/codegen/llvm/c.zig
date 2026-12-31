@@ -15,6 +15,7 @@ pub const DiagnosticInfo = opaque {};
 pub const Error = opaque {};
 pub const MemoryBuffer = opaque {};
 pub const Metadata = opaque {};
+pub const DebugRecord = opaque {};
 pub const Module = opaque {};
 pub const PassBuilderOptions = opaque {};
 pub const Target = opaque {};
@@ -29,6 +30,8 @@ pub const CodeModel = enum(c_int) { default, jit_default, tiny, small, kernel, m
 /// DW_LANG values in the order of DWARF, from 0.
 pub const DebugLanguage = enum(c_int) { c99 = 11, _ };
 pub const DebugKind = enum(c_int) { none, full, lines };
+/// Those of DWARF for basic types.
+pub const DebugEncoding = enum(c_uint) { boolean = 2, complex = 3, float = 4, signed = 5, unsigned = 7 };
 pub const DebugFlags = packed struct(c_uint) { unused1: u6 = 0, artificial: bool = false, unused2: u25 = 0 };
 pub const ModuleFlagBehavior = enum(c_int) { @"error", warning, _ };
 pub const DiagnosticHandler = fn (*DiagnosticInfo, ?*anyopaque) callconv(.c) void;
@@ -219,6 +222,79 @@ pub extern fn LLVMDIBuilderCreateFunction(
     flags: DebugFlags,
     is_optimized: Bool,
 ) *Metadata;
+pub extern fn LLVMDIBuilderCreateLexicalBlock(builder: *DebugBuilder, scope: *Metadata, file: *Metadata, line: c_uint, column: c_uint) *Metadata;
+pub extern fn LLVMDIBuilderCreateBasicType(builder: *DebugBuilder, name: [*]const u8, name_len: usize, bits: u64, encoding: DebugEncoding, flags: DebugFlags) *Metadata;
+pub extern fn LLVMDIBuilderCreatePointerType(builder: *DebugBuilder, elem: ?*Metadata, bits: u64, alignment: u32, address_space: c_uint, name: [*]const u8, name_len: usize) *Metadata;
+pub extern fn LLVMDIBuilderCreateArrayType(builder: *DebugBuilder, bits: u64, alignment: u32, elem: *Metadata, subscripts: [*]const *Metadata, count: c_uint) *Metadata;
+pub extern fn LLVMDIBuilderGetOrCreateSubrange(builder: *DebugBuilder, first: i64, count: i64) *Metadata;
+pub extern fn LLVMDIBuilderCreateTypedef(builder: *DebugBuilder, of: *Metadata, name: [*]const u8, name_len: usize, file: *Metadata, line: c_uint, scope: ?*Metadata, alignment: u32) *Metadata;
+pub extern fn LLVMDIBuilderCreateMemberType(
+    builder: *DebugBuilder,
+    scope: *Metadata,
+    name: [*]const u8,
+    name_len: usize,
+    file: *Metadata,
+    line: c_uint,
+    bits: u64,
+    alignment: u32,
+    bit_offset: u64,
+    flags: DebugFlags,
+    member_type: *Metadata,
+) *Metadata;
+pub extern fn LLVMDIBuilderCreateStructType(
+    builder: *DebugBuilder,
+    scope: *Metadata,
+    name: [*]const u8,
+    name_len: usize,
+    file: *Metadata,
+    line: c_uint,
+    bits: u64,
+    alignment: u32,
+    flags: DebugFlags,
+    derived_from: ?*Metadata,
+    members: [*]const *Metadata,
+    count: c_uint,
+    language: c_uint,
+    vtable_holder: ?*Metadata,
+    id: [*]const u8,
+    id_len: usize,
+) *Metadata;
+pub extern fn LLVMDIBuilderCreateReplaceableCompositeType(
+    builder: *DebugBuilder,
+    tag: c_uint,
+    name: [*]const u8,
+    name_len: usize,
+    scope: *Metadata,
+    file: *Metadata,
+    line: c_uint,
+    language: c_uint,
+    bits: u64,
+    alignment: u32,
+    flags: DebugFlags,
+    id: [*]const u8,
+    id_len: usize,
+) *Metadata;
+pub extern fn LLVMMetadataReplaceAllUsesWith(temporary: *Metadata, by: *Metadata) void;
+pub extern fn LLVMDIBuilderCreateExpression(builder: *DebugBuilder, operations: [*]const u64, count: usize) *Metadata;
+pub extern fn LLVMDIBuilderCreateAutoVariable(builder: *DebugBuilder, scope: *Metadata, name: [*]const u8, name_len: usize, file: *Metadata, line: c_uint, variable_type: *Metadata, always_preserve: Bool, flags: DebugFlags, alignment: u32) *Metadata;
+pub extern fn LLVMDIBuilderCreateParameterVariable(builder: *DebugBuilder, scope: *Metadata, name: [*]const u8, name_len: usize, number: c_uint, file: *Metadata, line: c_uint, variable_type: *Metadata, always_preserve: Bool, flags: DebugFlags) *Metadata;
+pub extern fn LLVMDIBuilderInsertDeclareRecordAtEnd(builder: *DebugBuilder, memory: *Value, variable: *Metadata, expression: *Metadata, location: *Metadata, block: *BasicBlock) *DebugRecord;
+pub extern fn LLVMDIBuilderCreateGlobalVariableExpression(
+    builder: *DebugBuilder,
+    scope: *Metadata,
+    name: [*]const u8,
+    name_len: usize,
+    linkage_name: [*]const u8,
+    linkage_name_len: usize,
+    file: *Metadata,
+    line: c_uint,
+    variable_type: *Metadata,
+    is_local: Bool,
+    expression: *Metadata,
+    declaration: ?*Metadata,
+    alignment: u32,
+) *Metadata;
+pub extern fn LLVMGlobalSetMetadata(global: *Value, kind: c_uint, metadata: *Metadata) void;
 pub extern fn LLVMDIBuilderCreateLexicalBlockFile(builder: *DebugBuilder, scope: *Metadata, file: *Metadata, discriminator: c_uint) *Metadata;
 pub extern fn LLVMDIBuilderCreateDebugLocation(context: *Context, line: c_uint, column: c_uint, scope: *Metadata, inlined_at: ?*Metadata) *Metadata;
 pub extern fn LLVMSetSubprogram(function: *Value, subprogram: *Metadata) void;

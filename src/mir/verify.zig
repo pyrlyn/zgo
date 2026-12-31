@@ -119,6 +119,16 @@ const Verifier = struct {
             if (block.instructions.items.len == 0) return v.fail("the block is empty", .{});
         }
 
+        v.block = null;
+        for (v.f.variables.items) |variable| {
+            const i = @backingInt(variable.memory);
+            const place = (if (i < v.definitions.len) v.definitions[i] else null) orelse return v.fail("%{d} has no definition", .{i});
+            if (place.after == 0 or blocks[place.block].instructions.items[place.after - 1].op != .stack) {
+                return v.fail("a variable is not in the stack", .{});
+            }
+            for ([_]mir.Position{ variable.pos, variable.from, variable.to }) |pos| try v.checkPosition(pos);
+        }
+
         v.block = 0;
         try v.exact(blocks[0].params, v.f.signature.params, "the parameters of the entry are not those of the function");
         try v.edges();

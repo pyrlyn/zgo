@@ -521,3 +521,29 @@ b1:
 unreachable
 b2:
 resume
+=== @"f": %0 has no definition
+func @"f"() {
+variable "x" type 1 value %0 !0:1:1
+b0:
+ret ()
+}
+=== @"f": a variable is not in the stack
+func @"f"(ptr) {
+variable "x" type 1 value %0 !0:1:1
+b0(%0: ptr):
+ret ()
+}
+=== @"f": a variable is not in the stack
+func @"f"() {
+variable "x" type 1 value %0 !0:1:1
+b0:
+%0: ptr = address @"a"
+ret ()
+}
+=== @"f": there is no file 0
+func @"f"() {
+variable "x" type 1 value %0 !0:1:1
+b0:
+%0: ref unmanaged = stack i64
+ret ()
+}

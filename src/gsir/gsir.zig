@@ -318,6 +318,8 @@ pub const Op = union(enum(u8)) {
     load: Operand = 3,
     store: Store = 4,
     phi: Phi = 5,
+    debugref: Variable = 6,
+    debugaddr: Variable = 7,
     add: Binary = 16,
     sub: Binary = 17,
     mul: Binary = 18,
@@ -385,6 +387,16 @@ pub const Op = union(enum(u8)) {
 
         pub const Edge = struct { block: Block, value: Operand };
     };
+    /// The value or the address that a variable of the source has from here on.
+    pub const Variable = struct {
+        value: Operand,
+        name: String,
+        /// Where it is declared.
+        pos: Position,
+        /// Where it can be seen, if not in the whole function.
+        from: Position,
+        to: Position,
+    };
     pub const Binary = struct { x: Operand, y: Operand };
     pub const TypeAssert = struct { x: Operand, type: TypeIndex };
     pub const MakeClosure = struct { function: Operand, free: []const Operand };
@@ -429,7 +441,7 @@ pub const Op = union(enum(u8)) {
     /// Whether a type follows the position. That of a call can be `none`.
     pub fn hasResult(code: Code) bool {
         return switch (code) {
-            .store, .mapupdate, .send, .go, .@"defer", .rundefers => false,
+            .store, .debugref, .debugaddr, .mapupdate, .send, .go, .@"defer", .rundefers => false,
             .jump, .@"if", .@"return", .panic, .panicrange => false,
             else => true,
         };

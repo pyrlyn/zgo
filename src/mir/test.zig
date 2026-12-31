@@ -76,6 +76,7 @@ fn expectSameModule(a: *const mir.Module, b: *const mir.Module) !void {
         try testing.expectEqualStrings(f.title, g.title);
         try testing.expectEqual(f.pos, g.pos);
         try expectSame(a, b, f.values.items, g.values.items);
+        try expectSame(a, b, f.variables.items, g.variables.items);
         try testing.expectEqual(f.blocks.items.len, g.blocks.items.len);
         for (f.blocks.items, g.blocks.items) |x, y| {
             try expectSame(a, b, x.params, y.params);
@@ -163,6 +164,8 @@ test "the text of any operation gives the same operation" {
                     _ = try r.b.add(@unionInit(Op, name, try r.any(@FieldType(Op, name))), results);
                 }
             }
+            const variables = try r.any([]const mir.Variable);
+            try m.functionAt(r.b.function).variables.appendSlice(arena, variables);
         }
         const text = try print(arena, &m);
         const again = try parse(arena, text);

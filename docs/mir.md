@@ -224,6 +224,9 @@ reading it gives the same module.
 - `//` starts a comment, up to the end of the line. Each operation is in one line.
 - `func @"path.f"(...) as "main.f" !FILE:LINE:COLUMN` has a name for debuggers and stack traces, and the position of the
   function. Without a name the compiler has made the function, and debuggers call that artificial.
+- `variable "x" type 2 value %3 parameter 1 !0:8:2 from !0:9:11 to !0:13:3`, before the first block, is a variable of the
+  source for debuggers. `%3` comes from a `stack`. That memory has the value, or with `address` the address of the variable, and
+  only debuggers read it. The type is a number in the table of the [[gsir|GSIR]] file. Behind it are the declaration and the scope.
 - `func shared` is a function that other modules can have too, such as an instance. The linker keeps one.
 - `data shared` is the same for data, which nothing changes then.
 - `data @"main.table" size 24 align 8 [0: i32 -5, 8: @"main.other" + 16, 16: "text"]` has an integer at 0, the address 16

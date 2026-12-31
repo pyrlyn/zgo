@@ -32,7 +32,47 @@ func total(s shape) (sum int) {
 	return sum
 }
 
+type list struct {
+	next  *list
+	value point
+}
+
+type celsius float64
+
+var origin = point{7, 8}
+
+func show(words []string, l *list) (sum int) {
+	warm := celsius(36.5)
+	numbers := [3]int{1, 2, 3}
+	for i, w := range words {
+		x := i + len(w)
+		{
+			x := w + "!"
+			println(x, sum) // The second breakpoint.
+		}
+		sum += x
+	}
+	add := func() { sum += numbers[1] }
+	add()
+	return sum + int(warm)
+}
+
 func main() {
 	defer println("done")
 	println(total(point{2, 3}))
+	l := &list{value: origin}
+	l.next = l
+	println(show([]string{"a", "bcd"}, l))
+	_, p, _ := nothing(l.value)
+	println(p.x)
+}
+
+type empty struct{}
+
+// LLVM crashed because of the variable without a size.
+//
+//go:noinline
+func nothing(p point) (empty, point, empty) {
+	var e empty
+	return e, p, e
 }

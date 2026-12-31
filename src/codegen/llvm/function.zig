@@ -292,6 +292,7 @@ const Generator = struct {
         // A function that ends with a call has to be in them too.
         if (f.title.len > 0) g.context.setOption(function, "disable-tail-calls", "true");
         var scope: ?Scope = if (g.debug) |debug| try debug.function(index, function) else null;
+        if (scope) |*s| try s.addVariables(body.values, body.blocks[0]);
         for (graph.order) |i| {
             body.b.moveTo(body.blocks[i]);
             for (f.blocks.items[i].instructions.items) |*in| {
