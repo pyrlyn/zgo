@@ -114,6 +114,11 @@ pub const Objects = struct {
         }
     }
 
+    /// Does all that is left.
+    pub fn finish(o: *Objects) void {
+        o.drain(std.math.maxInt(u64));
+    }
+
     fn free(o: *Objects, header: *Header) void {
         o.live -= 1;
         o.cache.free(@intFromPtr(header));
@@ -198,7 +203,7 @@ test "one release does not free everything at once" {
     const next = o.allocate(testType("r"), len * 8).?;
     try testing.expectEqual(1, o.live);
     o.release(@intFromPtr(next));
-    o.drain(std.math.maxInt(u64));
+    o.finish();
     try testing.expectEqual(0, o.live);
 }
 
@@ -335,7 +340,7 @@ test "threads count the references to one object" {
     for (stress.shared) |address| stress.all[0].release(address);
     var live: i64 = 0;
     for (&stress.all) |*o| {
-        o.drain(std.math.maxInt(u64));
+        o.finish();
         live += o.live;
     }
     try testing.expectEqual(0, live);

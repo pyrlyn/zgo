@@ -1,3 +1,5 @@
+counted
+
 func @"zgo_test_switch"(i64, i64, i64) -> (i64) nounwind c_abi {
 b0(%0: i64, %1: i64, %2: i64):
     switch %0, [-5 to b1(%1), 3 to b3, 4 to b2, 5 to b1(%1)], default b3
@@ -89,4 +91,15 @@ b0(%0: i64):
     %25: i64 = and %23, %24
     %26: i64 = add %22, %25
     ret (%26)
+}
+
+// Gives the caller one more reference to the object.
+func @"zgo_test_counts"(ref borrowed) -> (ref owned) nounwind c_abi {
+b0(%0: ref borrowed):
+    %1: ref owned = retain %0
+    %2: ref owned, %3: ref owned = retain_n %1
+    release %1
+    keep %2
+    release %2
+    ret (%3)
 }
