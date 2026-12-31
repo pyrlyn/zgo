@@ -91,6 +91,10 @@ func runLoad(command string, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// directoriesFile is where encode writes [emit.Program.Directories]. No import
+// path has a colon.
+const directoriesFile = ":directories"
+
 // encode writes the packages of a program to a directory, or nothing if
 // there are diagnostics. It prints the files of the packages that were asked for.
 func encode(prog *load.Program, dir string, text bool, stdout io.Writer) ([]load.Diagnostic, error) {
@@ -116,6 +120,9 @@ func encode(prog *load.Program, dir string, text bool, stdout io.Writer) ([]load
 		if err := os.WriteFile(name, data, 0o666); err != nil {
 			return nil, err
 		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, directoriesFile), p.Directories(), 0o666); err != nil {
+		return nil, err
 	}
 	for _, pkg := range prog.Packages {
 		fmt.Fprintln(stdout, fileName(pkg.PkgPath)+".gsir")

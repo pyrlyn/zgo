@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const gsir = @import("gsir/gsir.zig");
+const Directories = @import("codegen/llvm/debug.zig").Directories;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
@@ -51,6 +52,21 @@ pub const Front = struct {
 
     pub fn deinit(front: *const Front) void {
         Io.Dir.cwd().deleteTree(front.io, front.work) catch {};
+    }
+
+    /// The real directories of the source files, by the directory in their
+    /// names.
+    pub fn directories(front: *const Front, arena: Allocator) !Directories {
+        // As in frontend/main.go.
+        const path = try std.fs.path.join(arena, &.{ front.work, ":directories" });
+        const text = try Io.Dir.cwd().readFileAlloc(front.io, path, arena, .unlimited);
+        var result: Directories = .empty;
+        var lines = std.mem.tokenizeScalar(u8, text, '\n');
+        while (lines.next()) |line| {
+            const name, const directory = std.mem.cutScalar(u8, line, '\t') orelse continue;
+            try result.put(arena, name, directory);
+        }
+        return result;
     }
 
     /// Reads and checks a file. Null after it has written what is wrong.

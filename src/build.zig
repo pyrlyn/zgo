@@ -17,6 +17,8 @@ const Options = struct {
     /// Null selects the name of the package or file, like stock Go.
     output: ?[]const u8 = null,
     level: u2 = 2,
+    /// Keep what a debugger needs.
+    debug: bool = false,
     packages: []const []const u8 = &.{},
 
     /// Null after it has written what is wrong.
@@ -32,6 +34,8 @@ const Options = struct {
                     return null;
                 }
                 options.output = args[i];
+            } else if (std.mem.eql(u8, arg, "-g")) {
+                options.debug = true;
             } else if (arg.len == 3 and arg[1] == 'O' and arg[2] >= '0' and arg[2] <= '3') {
                 options.level = @intCast(arg[2] - '0');
             } else {
@@ -62,7 +66,13 @@ pub fn run(init: std.process.Init, args: []const []const u8, err: *Io.Writer) !u
         try err.writeAll("zgo build: name one package, or the files of one\n");
         return 2;
     }
-    var build: Build = .{ .arena = arena, .gpa = init.gpa, .front = &front, .level = options.level };
+    const directories = if (options.debug) try front.directories(arena) else null;
+    var build: Build = .{
+        .arena = arena,
+        .gpa = init.gpa,
+        .front = &front,
+        .options = .{ .level = options.level, .debug = if (directories) |*d| d else null },
+    };
     if (!try build.compile(front.names[0])) return 1;
     try build.addEntry();
     const main = build.packages.keys()[0];
@@ -89,7 +99,7 @@ const Build = struct {
     arena: Allocator,
     gpa: Allocator,
     front: *const Front,
-    level: u2,
+    options: object.Options,
     /// By import path. The first one is `main`.
     packages: std.StringArrayHashMapUnmanaged(Package) = .empty,
     objects: std.ArrayList([]const u8) = .empty,
@@ -163,7 +173,7 @@ const Build = struct {
             error.BadMir => std.debug.panic("wrong MIR: {f}", .{bad}),
         };
         var problem: []const u8 = "";
-        const bytes = object.make(scratch, build.gpa, m, types, .{ .level = build.level }, &problem) catch |e| switch (e) {
+        const bytes = object.make(scratch, build.gpa, m, types, build.options, &problem) catch |e| switch (e) {
             error.OutOfMemory => return e,
             error.Failed => {
                 try build.front.err.print("zgo: {s}\n", .{problem});
@@ -206,6 +216,19 @@ const Build = struct {
         };
         const ok = result.term == .exited and result.term.exited == 0;
         if (!ok) try err.print("zgo: zig cc cannot link the program\n{s}", .{result.stderr});
+        return ok and (builtin.os.tag != .macos or build.options.debug == null or try build.collectDebug(output));
+    }
+
+    /// Linkers for macOS leave the debug information in the object files.
+    fn collectDebug(build: *Build, output: []const u8) !bool {
+        const err = build.front.err;
+        const bundle = try std.fmt.allocPrint(build.arena, "{s}.dSYM", .{output});
+        const result = std.process.run(build.arena, build.front.io, .{ .argv = &.{ "dsymutil", "-o", bundle, output } }) catch |e| {
+            try err.print("zgo: cannot run dsymutil, which -g needs on macOS: {t}\n", .{e});
+            return false;
+        };
+        const ok = result.term == .exited and result.term.exited == 0;
+        if (!ok) try err.print("zgo: dsymutil cannot collect the debug information\n{s}", .{result.stderr});
         return ok;
     }
 };

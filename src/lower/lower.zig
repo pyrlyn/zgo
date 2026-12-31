@@ -8,6 +8,7 @@ const abi = @import("abi");
 const Graph = @import("../graph.zig").Graph;
 const layout = @import("layout.zig");
 const symbols = @import("symbol.zig");
+const title = @import("title.zig");
 const Closures = @import("closure.zig").Closures;
 const Allocator = std.mem.Allocator;
 const Code = gsir.Op.Code;
@@ -39,6 +40,7 @@ pub fn lower(arena: Allocator, gpa: Allocator, verified: *const gsir.File, probl
         .symbols = try .init(arena, file),
         .types = try arena.alloc(?mir.Type, file.types.len),
         .functions = try arena.alloc(?mir.FunctionIndex, file.functions.len),
+        .titles = try title.all(arena, file),
         .problem = problem,
     };
     @memset(l.functions, null);
@@ -105,6 +107,11 @@ fn isSupported(code: Code) bool {
         .recv, .recvok, .send, .select, .trysel => false,
         .go, .panic => false,
     };
+}
+
+fn mirPosition(pos: gsir.Position) mir.Position {
+    if (pos.file == .none) return .{};
+    return .{ .file = @backingInt(pos.file) - 1, .line = pos.line, .column = pos.column };
 }
 
 /// Functions of runtime/ that lowering calls, and one of C.
@@ -193,6 +200,8 @@ const Lowering = struct {
     closures: Closures,
     /// By the number in the file. Null for those that nothing has used yet.
     functions: []?mir.FunctionIndex,
+    /// The same for the names that debuggers show.
+    titles: []const []const u8,
     /// The same by name. A program can have two names for one function.
     names: std.StringHashMapUnmanaged(mir.FunctionIndex) = .empty,
     /// The shared data of the module.
@@ -287,7 +296,12 @@ const Lowering = struct {
         const entry = try l.names.getOrPut(l.module.arena, name);
         if (!entry.found_existing) {
             entry.value_ptr.* = try l.module.addFunction(name, signature);
-            l.module.functionAt(entry.value_ptr.*).shared = f.kind == .shared;
+            const added = l.module.functionAt(entry.value_ptr.*);
+            added.shared = f.kind == .shared;
+            if (f.kind.hasBody()) {
+                added.title = l.titles[i];
+                added.pos = mirPosition(f.pos);
+            }
         } else {
             const other = l.module.functionAt(entry.value_ptr.*).signature;
             if (!eqlTypes(other.params, signature.params) or !eqlTypes(other.results, signature.results)) {
@@ -599,11 +613,7 @@ const Body = struct {
         }
         for (block[phiCount(block)..]) |*in| {
             body.moveOn(in.*);
-            body.b.pos = .{
-                .file = if (in.pos.file == .none) 0 else @backingInt(in.pos.file) - 1,
-                .line = if (in.pos.file == .none) 0 else in.pos.line,
-                .column = if (in.pos.file == .none) 0 else in.pos.column,
-            };
+            body.b.pos = mirPosition(in.pos);
             body.next = next;
             const values = try body.instruction(in);
             if (in.type == .none) continue;

@@ -222,6 +222,8 @@ same values.
 reading it gives the same module.
 
 - `//` starts a comment, up to the end of the line. Each operation is in one line.
+- `func @"path.f"(...) as "main.f" !FILE:LINE:COLUMN` has a name for debuggers and stack traces, and the position of the
+  function. Without a name the compiler has made the function, and debuggers call that artificial.
 - `func shared` is a function that other modules can have too, such as an instance. The linker keeps one.
 - `data shared` is the same for data, which nothing changes then.
 - `data @"main.table" size 24 align 8 [0: i32 -5, 8: @"main.other" + 16, 16: "text"]` has an integer at 0, the address 16

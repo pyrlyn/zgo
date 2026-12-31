@@ -728,7 +728,7 @@ b0:
   store t3, t2
   t4 = new int "jump$1" : *int
   t5 = makeclosure @ex.First$1 [t4, t3, t1] : func(int) (bool)
-  call t0(t5)
+  call t0(t5)  @54:11
   t6 = load t4 : int
   t7 = eql t6, -1 : bool
   if t7, b3, b4

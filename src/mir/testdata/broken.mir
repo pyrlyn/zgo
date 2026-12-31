@@ -64,6 +64,11 @@ func @"f"(ref borrowed) {
 b0(%0: ref unmanaged):
 ret ()
 }
+=== @"f": there is no file 0
+func @"f"() !0:1:2 {
+b0:
+ret ()
+}
 === @"f", b0, operation 0 (yield): there is no file 0
 yield !0:1:2
 === @"f", b0, operation 0 (add): %8 has no definition

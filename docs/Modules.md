@@ -127,17 +127,23 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 - **Entry points:** `lower(arena, gpa, file, problem)` returns the MIR module of a verified GSIR file, the types whose
   descriptors and itabs it needs, and whether `path.init` has something to do. For that function it calls `static.evaluate`, which
   moves the values of package-level variables to [[mir#Static data|static data]].
-  `generate(module, gpa, mir_module, problem)` adds the functions and data of a verified MIR module to an LLVM module.
+  `generate(module, gpa, mir_module, debug, problem)` adds the functions and data of a verified MIR module to an LLVM module.
   `object.make` does all that LLVM has to do for a MIR module, and returns the bytes of the object file.
 - **Behaviour worth knowing:** both support numbers, control flow, direct calls, memory, package-level variables, `print`, arrays, structs, strings, slices,
   closures, function values, interfaces and `defer` so far. Anything else is `error.Unsupported`, and `problem` names it, in lowering with the
   position in the source. Nothing counts references yet.
+- **Debug information:** [title.zig](../src/lower/title.zig) gives functions the names of `gc`, as if that inlined nothing.
+  [debug.zig](../src/codegen/llvm/debug.zig) makes DWARF 4 from them and from the positions of MIR. Its language is C99, because LLDB
+  skips the functions of a language that it does not know, such as Go. Positions have the paths of `-trimpath`; `zgo-front encode`
+  writes the real directories to the file `:directories`, and `zgo build -g` puts them into the DWARF.
 - **Depends on:** the GSIR reader, type layouts, MIR and the LLVM binding.
 - **Tests:** in `lower.zig`, and `function_test.zig`, which compiles the packages of three programs, runs them with and
   without LLVM's optimizations, and compares what they print with stock Go. [test/scalars](../test/scalars) has every
   operator for every type of number with values such as the smallest and the largest, which are about 300,000 results.
   [test/checks](../test/checks) has everything that can panic, and starts a process for each call.
   [test/data](../test/data) works with strings, slices, structs and arrays, and prints about 5,000 results.
+  `title.zig` compares the names with those that [test/names](../test/names) prints when stock Go builds it, and
+  [test/debug](../test/debug) stops in LLDB and GDB, whichever can start a program, at `-O0` and `-O2`.
 
 ## Runtime
 

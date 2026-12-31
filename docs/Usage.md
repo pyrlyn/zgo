@@ -21,9 +21,10 @@ programs are then in `zig-out/bin`.
 Usage: zgo <command>
 
 Commands:
-  build [-o file] [-O0|-O1|-O2|-O3] [package or files]
+  build [-o file] [-O0|-O1|-O2|-O3] [-g] [package or files]
            make an executable from a main package and what it imports;
            the default is -O2 and the package in the current directory
+           -g keeps what a debugger needs
   dump gsir [packages]
            print what the frontend makes of the packages, as text;
            GOOS and GOARCH select the target, as for the go command
@@ -47,6 +48,17 @@ example.com/hello/main.go:9:2: makemap is not supported yet
 
 That includes everything that needs `os` or `fmt`, so a program can only write to stderr, with `print` and `println`.
 [[Modules#Lowering and code generation]] lists what works.
+
+With `-g` a debugger can stop on a line of the source and show the backtrace, also through calls that LLVM has inlined.
+On Linux the information is in the executable. On macOS `dsymutil`, which comes with Xcode and its command line tools,
+puts it into `OUTPUT.dSYM` next to it. Functions have the names of `runtime.FuncForPC` (`main.(*T).Method`,
+`main.f.func1`), and `-O0` keeps the code in the order of the source. Variables and types are not in it yet:
+
+```bash
+zgo build -O0 -g -o hello .
+lldb -o 'breakpoint set -f main.go -l 9' -o run hello
+gdb -ex 'break main.go:9' -ex run hello
+```
 
 `zgo dump gsir` runs the `zgo-front` next to it on the packages, checks the [[gsir|GSIR]] files and
 prints their text form. Without packages it takes the one in the current directory, as the go
@@ -79,7 +91,8 @@ Commands:
 
 `zgo-front load` loads and type-checks the packages, prints one line per error to stderr and
 builds the SSA form if there are none. It writes no output file. `zgo-front encode` also writes a
-[[gsir|GSIR]] file for each package and everything it imports. If there is an error, it writes none.
+[[gsir|GSIR]] file for each package and everything it imports. If there is an error, it writes none. The file `:directories`
+has a line for each directory with source files: its name in the positions of GSIR, a tab, and its path.
 
 | Flag | Meaning |
 | --- | --- |

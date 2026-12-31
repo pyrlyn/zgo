@@ -74,6 +74,20 @@ func NewProgram(prog *load.Program) *Program {
 // sorted by path. Package unsafe has no code and is not one of them.
 func (p *Program) Packages() []*packages.Package { return p.all }
 
+// Directories returns, for each package with a directory, a line with the
+// directory in the names of its source files, a tab, and the real directory.
+func (p *Program) Directories() []byte {
+	var lines []string
+	for dir, name := range p.dirs {
+		// A debugger does not need such a directory.
+		if dir != "" && !strings.ContainsAny(dir, "\t\n") {
+			lines = append(lines, name+"\t"+dir+"\n")
+		}
+	}
+	slices.Sort(lines)
+	return []byte(strings.Join(lines, ""))
+}
+
 // info returns what is known about a package of the program.
 func (p *Program) info(pkg *types.Package) *info {
 	i := p.infos[pkg]

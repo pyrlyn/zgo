@@ -13,6 +13,7 @@ const Writer = std.Io.Writer;
 const c = @import("c.zig");
 
 pub const BasicBlock = c.BasicBlock;
+pub const Metadata = c.Metadata;
 pub const Type = c.Type;
 pub const Value = c.Value;
 
@@ -360,6 +361,72 @@ pub const Module = struct {
     }
 };
 
+/// Makes debug information.
+pub const DebugBuilder = struct {
+    module: Module,
+    handle: *c.DebugBuilder,
+    is_optimized: bool,
+
+    pub fn init(module: Module, is_optimized: bool) DebugBuilder {
+        // The version of LLVM's own format is the one of its headers.
+        const flags = [_]struct { []const u8, u32 }{ .{ "Dwarf Version", 4 }, .{ "Debug Info Version", 3 } };
+        for (flags) |flag| {
+            const value = c.LLVMValueAsMetadata(constInt(module.context.intType(32), flag[1]));
+            c.LLVMAddModuleFlag(module.handle, .warning, flag[0].ptr, flag[0].len, value);
+        }
+        return .{ .module = module, .handle = c.LLVMCreateDIBuilder(module.handle), .is_optimized = is_optimized };
+    }
+
+    /// The module is only valid after this.
+    pub fn deinit(b: *DebugBuilder) void {
+        c.LLVMDIBuilderFinalize(b.handle);
+        c.LLVMDisposeDIBuilder(b.handle);
+        b.* = undefined;
+    }
+
+    /// One for each module.
+    pub fn compileUnit(b: DebugBuilder, of: *Metadata, producer: []const u8) void {
+        const none = "";
+        // LLDB does not know Go, and skips the functions of a unit in a language
+        // that it does not know. The compiler of Zig does the same.
+        const language: c.DebugLanguage = .c99;
+        const split_inlining = 1;
+        _ = c.LLVMDIBuilderCreateCompileUnit(b.handle, language, of, producer.ptr, producer.len, @intFromBool(b.is_optimized), none, 0, 0, none, 0, .full, 0, split_inlining, 0, none, 0, none, 0);
+    }
+
+    pub fn file(b: DebugBuilder, name: []const u8, directory: []const u8) *Metadata {
+        return c.LLVMDIBuilderCreateFile(b.handle, name.ptr, name.len, directory.ptr, directory.len);
+    }
+
+    /// Of a function whose parameters are not known.
+    pub fn functionType(b: DebugBuilder, of: *Metadata) *Metadata {
+        return c.LLVMDIBuilderCreateSubroutineType(b.handle, of, &.{null}, 1, .{});
+    }
+
+    pub const Function = struct {
+        name: []const u8,
+        file: *Metadata,
+        line: u32,
+        type: *Metadata,
+        is_local: bool,
+        /// The compiler has added it.
+        is_artificial: bool,
+    };
+
+    /// Describes `value`, which has code. The result is the scope of its code.
+    pub fn function(b: DebugBuilder, value: *Value, f: Function) *Metadata {
+        const flags: c.DebugFlags = .{ .artificial = f.is_artificial };
+        const result = c.LLVMDIBuilderCreateFunction(b.handle, f.file, f.name.ptr, f.name.len, "", 0, f.file, f.line, f.type, @intFromBool(f.is_local), 1, f.line, flags, @intFromBool(b.is_optimized));
+        c.LLVMSetSubprogram(value, result);
+        return result;
+    }
+
+    /// The code in `scope` that is from another file.
+    pub fn fileScope(b: DebugBuilder, scope: *Metadata, of: *Metadata) *Metadata {
+        return c.LLVMDIBuilderCreateLexicalBlockFile(b.handle, scope, of, 0);
+    }
+};
+
 pub const Builder = struct {
     context: *Context,
     handle: *c.Builder,
@@ -371,6 +438,11 @@ pub const Builder = struct {
     pub fn deinit(builder: *Builder) void {
         c.LLVMDisposeBuilder(builder.handle);
         builder.* = undefined;
+    }
+
+    /// Where the code that is added from now on comes from.
+    pub fn setLocation(builder: Builder, line: u32, column: u32, scope: *Metadata) void {
+        c.LLVMSetCurrentDebugLocation2(builder.handle, c.LLVMDIBuilderCreateDebugLocation(builder.context.handle, line, column, scope, null));
     }
 
     /// Adds a block to `function` and continues building at its end.

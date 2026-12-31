@@ -267,7 +267,7 @@ fn expectUnsupported(machine: *const llvm.TargetMachine, m: *const mir.Module, e
     var module: llvm.Module = .init(machine, "test");
     defer module.deinit();
     var problem: mir.Problem = .{};
-    try testing.expectError(error.Unsupported, function.generate(module, testing.allocator, m, &problem));
+    try testing.expectError(error.Unsupported, function.generate(module, testing.allocator, m, null, &problem));
     try testing.expectEqualStrings(expected, problem.text);
 }
 
