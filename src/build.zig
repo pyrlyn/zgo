@@ -94,6 +94,7 @@ const Package = struct {
     imports: []const []const u8,
     /// Whether its function `init` does something.
     has_init: bool,
+    has_clear: bool,
 };
 
 const Build = struct {
@@ -125,14 +126,15 @@ const Build = struct {
                 try imports.append(build.arena, try build.arena.dupe(u8, file.string(package.path)));
             };
             const entry = try build.packages.getOrPut(build.arena, try build.arena.dupe(u8, path));
-            entry.value_ptr.* = .{ .imports = imports.items, .has_init = undefined };
+            entry.value_ptr.* = .{ .imports = imports.items, .has_init = undefined, .has_clear = undefined };
             for (imports.items) |import| {
                 const name = try front_end.fileName(build.arena, import);
                 for (names.items) |known| {
                     if (std.mem.eql(u8, known, name)) break;
                 } else try names.append(build.arena, name);
             }
-            build.packages.getPtr(path).?.has_init = try build.compilePackage(scratch.allocator(), &file) orelse return false;
+            const package = build.packages.getPtr(path).?;
+            package.has_init, package.has_clear = try build.compilePackage(scratch.allocator(), &file) orelse return false;
         }
         return true;
     }
@@ -153,11 +155,11 @@ const Build = struct {
         return true;
     }
 
-    /// Returns whether the package has something to initialize, or null after
-    /// it has written what is wrong.
-    fn compilePackage(build: *Build, scratch: Allocator, file: *const gsir.File) !?bool {
+    /// Returns what `Package` says about the package, or null after it has written
+    /// what is wrong.
+    fn compilePackage(build: *Build, scratch: Allocator, file: *const gsir.File) !?struct { bool, bool } {
         var problem: gsir.Problem = .{};
-        const lowered = lowering.lower(scratch, build.gpa, file, &problem) catch |e| switch (e) {
+        var lowered = lowering.lower(scratch, build.gpa, file, &problem) catch |e| switch (e) {
             error.OutOfMemory => return e,
             error.BadGsir, error.Unsupported => {
                 try build.front.err.print("{f}\n", .{problem});
@@ -166,17 +168,19 @@ const Build = struct {
         };
         const made = try build.addObject(scratch, &lowered.module, lowered.types, build.options) orelse return null;
         const list = try std.fmt.allocPrint(build.arena, "{s}$functions", .{file.string(file.packages[0].path)});
-        const functions = table.make(scratch, &lowered.module, &made, list) catch |e| switch (e) {
+        var functions = table.make(scratch, &lowered.module, &made, list) catch |e| switch (e) {
             error.OutOfMemory => return e,
             error.BadObject => std.debug.panic("cannot read the object of {s}", .{list}),
         };
         std.debug.assert(try build.addObject(scratch, &functions, null, .{}) != null);
         try build.lists.append(build.arena, list);
-        return lowered.has_init;
+        return .{ lowered.has_init, lowered.has_clear };
     }
 
-    /// Null after it has written what is wrong.
-    fn addObject(build: *Build, scratch: Allocator, m: *const mir.Module, types: ?Types, options: object.Options) !?object.Object {
+    /// Places the counts in the module and compiles it. Null after it has written
+    /// what is wrong.
+    fn addObject(build: *Build, scratch: Allocator, m: *mir.Module, types: ?Types, options: object.Options) !?object.Object {
+        try mir.ownership.insert(build.gpa, m);
         // A mistake of the compiler must not end in a wrong program.
         var bad: mir.Problem = .{};
         mir.verify(build.gpa, m, &bad) catch |e| switch (e) {
@@ -204,6 +208,13 @@ const Build = struct {
         _ = try b.startBlock(&.{});
         for (try initOrder(build.arena, &build.packages)) |path| try build.addCall(&b, path, "init");
         try build.addCall(&b, build.packages.keys()[0], "main");
+        try b.end(.{ .ret = .{ .values = &.{} } });
+        b.function = try m.addFunction("zgo_clear_variables", .{ .nounwind = true, .c_abi = true });
+        _ = try b.startBlock(&.{});
+        for (build.packages.keys(), build.packages.values()) |path, package| if (package.has_clear) {
+            const function = try m.addFunction(try lowering.clearFunction(build.arena, path), .{ .nounwind = true });
+            _ = try b.add(.{ .call = .{ .function = function, .args = &.{} } }, &.{});
+        };
         try b.end(.{ .ret = .{ .values = &.{} } });
         try table.addLists(&m, build.lists.items);
         std.debug.assert(try build.addObject(build.arena, &m, null, build.options) != null);

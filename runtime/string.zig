@@ -29,7 +29,10 @@ export fn zgo_concat(parts: [*]const abi.String, count: u64) callconv(.c) abi.St
         if (part.len > 0) last = part;
     }
     // Strings do not change, so there can be one for both.
-    if (len == last.len) return last;
+    if (len == last.len) {
+        memory.retain(@intFromPtr(last.ptr));
+        return last;
+    }
     const all = memory.allocate(&memory.no_references, len);
     var at: u64 = 0;
     for (parts[0..count]) |part| {

@@ -20,7 +20,19 @@ export fn main(argc: c_int, argv: [*]const [*:0]const u8) callconv(.c) c_int {
     trace.last_frame = @frameAddress();
     if (std.c.getenv("ZGODEBUG")) |settings| memory.configure(std.mem.span(settings));
     zgo_main();
-    return 0;
+    return if (memory.finds_leaks) findLeaks() else 0;
+}
+
+/// Releases what the variables of all packages refer to. The driver makes it too.
+extern fn zgo_clear_variables() callconv(.c) void;
+
+/// For tests of programs that do not leave cycles.
+fn findLeaks() c_int {
+    zgo_clear_variables();
+    memory.objects.finish();
+    if (memory.objects.live == 0) return 0;
+    std.debug.print("fatal error: {d} objects are not freed\n", .{memory.objects.live});
+    return 2;
 }
 
 /// The number of arguments, with the name of the program.

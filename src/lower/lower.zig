@@ -24,7 +24,15 @@ pub const Result = struct {
     /// Whether the function `init` of the package has something to do. The
     /// other variables are in static data with their values.
     has_init: bool,
+    /// Whether the package has the function `clearFunction`, which releases what
+    /// its variables refer to.
+    has_clear: bool,
 };
+
+/// The name of that function. No other one in a program ends like that.
+pub fn clearFunction(arena: Allocator, path: []const u8) Allocator.Error![]const u8 {
+    return std.fmt.allocPrint(arena, "{s}$clear", .{path});
+}
 
 /// Lowers the functions with a body in a verified file. The result refers to
 /// the names in the file. If something in it is not supported yet, or a type
@@ -54,6 +62,7 @@ pub fn lower(arena: Allocator, gpa: Allocator, verified: *const gsir.File, probl
     }
 
     try l.wordFunctions();
+    const has_clear = try l.addClearFunction();
 
     const init_name = try std.fmt.allocPrint(arena, "{s}.init", .{file.string(file.packages[0].path)});
     var has_init = false;
@@ -89,6 +98,7 @@ pub fn lower(arena: Allocator, gpa: Allocator, verified: *const gsir.File, probl
         .module = l.module,
         .types = .{ .file = file, .descriptors = l.descriptors.keys(), .itabs = l.itabs.keys() },
         .has_init = has_init,
+        .has_clear = has_clear,
     };
 }
 
@@ -161,8 +171,8 @@ const Runtime = enum {
             .zgo_itab => known(&.{ descriptor, descriptor }, &.{descriptor}),
             .zgo_make_slice => known(&.{ descriptor, size, size }, &.{object}),
             .zgo_grow => known(&.{ descriptor, address, size, size, size }, &.{ object, size }),
-            .zgo_copy => known(&.{ descriptor, address, address, size }, &.{}),
-            .zgo_clear => known(&.{ descriptor, address, size }, &.{}),
+            .zgo_copy => releasing(&.{ descriptor, address, address, size }),
+            .zgo_clear => releasing(&.{ descriptor, address, size }),
             .zgo_check_unsafe => known(&.{ size, size, size, int }, &.{}),
             .memcmp => known(&.{ address, address, size }, &.{int}),
             .zgo_equal => known(&.{ descriptor, address, address }, &.{int}),
@@ -181,11 +191,16 @@ const Runtime = enum {
 
     /// A panic in one ends the program until T34.
     fn known(params: []const mir.Typed, results: []const mir.Typed) mir.Signature {
-        return .{ .params = params, .results = results, .nounwind = true, .c_abi = true };
+        return .{ .params = params, .results = results, .nounwind = true, .c_abi = true, .preserves = true };
+    }
+
+    /// One that changes memory with references.
+    fn releasing(params: []const mir.Typed) mir.Signature {
+        return .{ .params = params, .nounwind = true, .c_abi = true };
     }
 
     fn panic(params: []const mir.Typed) mir.Signature {
-        return .{ .params = params, .nounwind = true, .noreturn = true, .c_abi = true };
+        return .{ .params = params, .nounwind = true, .noreturn = true, .c_abi = true, .preserves = true };
     }
 };
 
@@ -354,6 +369,27 @@ const Lowering = struct {
         return name;
     }
 
+    fn addClearFunction(l: *Lowering) Error!bool {
+        const m = &l.module;
+        var b: mir.Builder = .{ .module = m, .function = undefined };
+        var found = false;
+        for (l.file.globals) |*g| {
+            if (!g.defined) continue;
+            const t = l.types[@backingInt(l.file.typ(g.type).pointer)] orelse continue;
+            if (!m.hasReferences(t)) continue;
+            if (!found) {
+                b.function = try m.addFunction(try clearFunction(m.arena, l.file.string(l.file.packages[0].path)), .{ .nounwind = true });
+                _ = try b.startBlock(&.{});
+                found = true;
+            }
+            const zero = try b.addOne(.zero, l.typed(t, .unmanaged));
+            const place = try b.addOne(.{ .address = .{ .symbol = .{ .name = try l.variable(g) } } }, .{ .type = .ref, .kind = .unmanaged });
+            _ = try b.add(.{ .ref_store = .{ .value = zero, .address = place } }, &.{});
+        }
+        if (found) try b.end(.{ .ret = .{ .values = &.{} } });
+        return found;
+    }
+
     /// Makes the functions that interfaces call for the methods whose receiver
     /// is not the word that an interface has.
     fn wordFunctions(l: *Lowering) Error!void {
@@ -477,6 +513,9 @@ const Body = struct {
     /// The variables with references that `local` makes in a block after the
     /// entry, by the instruction. The entry has set them to zero.
     variables: std.AutoHashMapUnmanaged(*const gsir.Instruction, Value) = .empty,
+    /// The memory in the stack whose references count. It has to be empty when the
+    /// function returns.
+    counted: std.ArrayList(struct { address: Value, type: mir.Type }) = .empty,
     /// The concatenations of strings that only another one in the same block
     /// uses, which can then make one string of all parts.
     concatenated: std.DynamicBitSetUnmanaged = .{},
@@ -615,7 +654,7 @@ const Body = struct {
         if (i == 0) {
             try body.addVariables();
             try body.addDescribed();
-            if (body.l.closures.hasRecords(body.f)) body.records = try body.zeroed(.ref);
+            if (body.l.closures.hasRecords(body.f)) body.records = try body.counting(.ref);
         }
         for (block[phiCount(block)..]) |*in| {
             body.moveOn(in.*);
@@ -644,7 +683,7 @@ const Body = struct {
         for (body.f.blocks[1..]) |block| for (block) |*in| {
             if (in.op != .local) continue;
             const t = try body.l.typeOf(body.l.file.typ(in.type).pointer);
-            if (body.l.module.hasReferences(t)) try body.variables.put(body.scratch, in, try body.zeroed(t));
+            if (body.l.module.hasReferences(t)) try body.variables.put(body.scratch, in, try body.counting(t));
         };
         // The operands of a deferred call are needed in blocks that other ways
         // lead to as well.
@@ -652,7 +691,7 @@ const Body = struct {
             if (in.op != .@"defer" or body.l.closures.records.contains(in)) continue;
             const captures = try Closures.capturesOf(body.scratch, in);
             const operands = try body.scratch.alloc(Value, captures.len);
-            for (operands, captures) |*address, operand| address.* = try body.zeroed(try body.l.typeOf(body.typeOf(operand)));
+            for (operands, captures) |*address, operand| address.* = try body.counting(try body.l.typeOf(body.typeOf(operand)));
             try body.slots.put(body.scratch, in, .{ .in = in, .is_set = try body.zeroed(.i1), .operands = operands });
         };
     }
@@ -717,6 +756,13 @@ const Body = struct {
     fn zeroed(body: *Body, t: mir.Type) Error!Value {
         const address = try body.stack(t);
         try body.effect(.{ .store = .{ .value = try body.add(.zero, t), .address = address } });
+        return address;
+    }
+
+    /// The same for a value whose references count, if it has any.
+    fn counting(body: *Body, t: mir.Type) Error!Value {
+        const address = try body.zeroed(t);
+        if (body.l.module.hasReferences(t)) try body.counted.append(body.scratch, .{ .address = address, .type = t });
         return address;
     }
 
@@ -811,7 +857,13 @@ const Body = struct {
                 .then = try body.edge(branch.then),
                 .@"else" = try body.edge(branch.@"else"),
             } }),
-            .@"return" => |operands| try body.end(.{ .ret = .{ .values = try body.valuesOf(operands) } }),
+            .@"return" => |operands| {
+                const values = try body.valuesOf(operands);
+                for (body.counted.items) |memory| {
+                    try body.effect(.{ .ref_store = .{ .value = try body.add(.zero, memory.type), .address = memory.address } });
+                }
+                try body.end(.{ .ret = .{ .values = values } });
+            },
             .panicrange => |state| {
                 _ = try body.callRuntime(.zgo_panic_range, &.{try body.value(state)});
                 try body.end(.@"unreachable");
@@ -919,8 +971,10 @@ const Body = struct {
     fn print(body: *Body, args: []const Operand, line: bool) Error!void {
         const item = try body.l.module.aggregateType(.{ .array = .{ .len = @divExact(@sizeOf(abi.PrintItem), 8), .elem = .i64 } });
         const items = try body.stack(try body.l.module.aggregateType(.{ .array = .{ .len = args.len, .elem = item } }));
-        for (args, 0..) |arg, i| {
-            const what, const words = try body.printed(arg);
+        const values = try body.scratch.alloc(Value, args.len);
+        for (args, values, 0..) |arg, *v, i| {
+            v.* = try body.value(arg);
+            const what, const words = try body.printed(arg, v.*);
             const address = try body.offset(items, i * @sizeOf(abi.PrintItem));
             try body.effect(.{ .store = .{ .value = try body.int(.i64, @intCast(@backingInt(what))), .address = address } });
             for (words, 0..) |word, k| {
@@ -928,13 +982,13 @@ const Body = struct {
             }
         }
         _ = try body.callRuntime(.zgo_print, &.{ items, try body.int(.i64, @intCast(args.len)), try body.int(.i32, @intFromBool(line)) });
+        for (values) |v| try body.keep(v);
     }
 
     /// A value for `print`, each part of which fits into a word.
-    fn printed(body: *Body, arg: Operand) Error!struct { abi.PrintItem.What, []const Value } {
+    fn printed(body: *Body, arg: Operand, v: Value) Error!struct { abi.PrintItem.What, []const Value } {
         const file = body.l.file;
         const t = file.underlying(body.typeOf(arg));
-        const v = try body.value(arg);
         const m = body.typed(v).type;
         if (t == .bool) return .{ .bool, try body.one(try body.add(.{ .zext = .{ .a = v } }, .i64)) };
         if (t.isInteger()) return .{ if (t.isSigned()) .int else .uint, try body.one(try body.resized(v, m, .i64, t.isSigned())) };
@@ -1026,14 +1080,11 @@ const Body = struct {
 
     fn makeLocal(body: *Body, in: *const gsir.Instruction) Error!Value {
         const t = try body.l.typeOf(body.l.file.typ(in.type).pointer);
-        const zero = try body.add(.zero, t);
         if (body.variables.get(in)) |variable| {
-            try body.effect(.{ .ref_store = .{ .value = zero, .address = variable } });
+            try body.effect(.{ .ref_store = .{ .value = try body.add(.zero, t), .address = variable } });
             return variable;
         }
-        const variable = try body.stack(t);
-        try body.effect(.{ .store = .{ .value = zero, .address = variable } });
-        return variable;
+        return body.counting(t);
     }
 
     /// The address of a new object.
@@ -1044,11 +1095,20 @@ const Body = struct {
         return body.b.addOne(.{ .alloc = .{ .descriptor = descriptor_symbol, .count = try body.int(.i64, 1), .site = site } }, .{ .type = .ref, .kind = .owned });
     }
 
-    /// The address of memory with this value.
+    /// The address of memory with this value. It does not count the references, so
+    /// `keep` has to follow the last use of the memory.
     fn spill(body: *Body, v: Value) Allocator.Error!Value {
         const address = try body.stack(body.typed(v).type);
         try body.effect(.{ .store = .{ .value = v, .address = address } });
         return address;
+    }
+
+    /// Keeps the objects of a value alive until here.
+    fn keep(body: *Body, v: Value) Allocator.Error!void {
+        switch (body.typed(v).kind) {
+            .none, .unmanaged => {},
+            .owned, .borrowed => try body.effect(.{ .keep = .{ .a = v } }),
+        }
     }
 
     fn load(body: *Body, t: mir.Type, address: Value) Allocator.Error!Value {
@@ -1172,7 +1232,9 @@ const Body = struct {
         const array = file.typ(t).array;
         try body.check(i, try body.knownIndex(array.len), .index);
         // Only memory has parts with a number that is not known here.
-        return body.load(try body.l.typeOf(array.elem), try body.at(try body.spill(x), i, array.elem));
+        const result = try body.load(try body.l.typeOf(array.elem), try body.at(try body.spill(x), i, array.elem));
+        try body.keep(x);
+        return result;
     }
 
     fn slice(body: *Body, result: TypeIndex, o: gsir.Op.Slice) Error!Value {
@@ -1313,6 +1375,7 @@ const Body = struct {
             try body.effect(.{ .store = .{ .value = part, .address = try body.offset(all, i * @sizeOf(abi.String)) } });
         }
         const result = try body.callRuntime(.zgo_concat, &.{ all, try body.int(.i64, @intCast(parts.items.len)) });
+        for (parts.items) |part| try body.keep(part);
         return body.one(try body.make(string, result));
     }
 
@@ -1764,8 +1827,9 @@ const Body = struct {
 
     /// Whether structs, arrays or interfaces are equal, or are not.
     fn equality(body: *Body, code: Code, t: TypeIndex, o: gsir.Op.Binary) Error!Value {
-        const x = try body.spill(try body.value(o.x));
-        const y = try body.spill(try body.value(o.y));
+        const values = [_]Value{ try body.value(o.x), try body.value(o.y) };
+        const x = try body.spill(values[0]);
+        const y = try body.spill(values[1]);
         const of = body.l.layouts.of(t);
         const zero = try body.int(.i32, 0);
         // Not 0 if they are what `code` asks for, or not 0 if they are not.
@@ -1774,6 +1838,7 @@ const Body = struct {
             .value => (try body.callRuntime(.zgo_equal, &.{ try body.descriptor(t, .memory), x, y }))[0],
             .never => return body.l.unsupported("a comparison of values of type {s}", .{body.l.symbols.text(t)}),
         };
+        for (values) |v| try body.keep(v);
         const wants_zero = (of.equality == .bytes) == (code == .eql);
         const both: mir.Op.Binary = .{ .a = result, .b = zero };
         return body.add(if (wants_zero) .{ .eq = both } else .{ .ne = both }, .i1);

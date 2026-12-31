@@ -34,7 +34,10 @@ export fn zgo_grow(elem: *const Type, old: ?[*]const u8, len: u64, cap: u64, cou
     const wanted = bytesOf(elem, newCapacity(new_len, @intCast(cap))) orelse tooLong();
     const new_cap = roundUp(wanted, elem.pointer_bytes > 0) / elem.size;
     const new = memory.allocate(elem, new_cap * elem.size);
-    if (len > 0) @memcpy(new, old.?[0 .. len * elem.size]);
+    if (len > 0) {
+        @memcpy(new, old.?[0 .. len * elem.size]);
+        memory.retainAll(elem, new, len * elem.size);
+    }
     return .{ .ptr = new, .cap = new_cap };
 }
 
@@ -71,17 +74,31 @@ const size_classes = [_]u16{
     8192, 9472, 9728, 10240, 10880, 12288, 13568, 14336, 16384, 18432, 19072, 20480, 21760, 24576, 27264, 28672, 32768,
 };
 
-/// For elements with references, which T22 counts here. Both can be in one
-/// array and overlap.
-export fn zgo_copy(elem: *const Type, to: ?[*]u8, from: ?[*]const u8, count: u64) callconv(.c) void {
-    if (count == 0) return;
-    const len = count * elem.size;
-    @memmove(to.?[0..len], from.?[0..len]);
+/// For elements with references. Both can be in one array and overlap.
+export fn zgo_copy(elem: *const Type, to: ?[*]usize, from: ?[*]const usize, count: u64) callconv(.c) void {
+    if (count == 0 or to.? == from.?) return;
+    const words = count * elem.size / abi.word;
+    const is_backward = @intFromPtr(to.?) > @intFromPtr(from.?);
+    // No reference is in memory without its count, not even for a moment.
+    for (0..words) |n| {
+        const i = if (is_backward) words - 1 - n else n;
+        const new = from.?[i];
+        if (elem.isReference(i)) {
+            memory.retain(new);
+            const old = to.?[i];
+            to.?[i] = new;
+            memory.objects.release(old);
+        } else to.?[i] = new;
+    }
 }
 
 /// The same for elements that get the zero value.
-export fn zgo_clear(elem: *const Type, elements: ?[*]u8, count: u64) callconv(.c) void {
-    if (count > 0) @memset(elements.?[0 .. count * elem.size], 0);
+export fn zgo_clear(elem: *const Type, elements: ?[*]usize, count: u64) callconv(.c) void {
+    for (0..count * elem.size / abi.word) |i| {
+        const old = elements.?[i];
+        elements.?[i] = 0;
+        if (elem.isReference(i)) memory.objects.release(old);
+    }
 }
 
 /// Panics if `len` values of this size cannot be at the address.
