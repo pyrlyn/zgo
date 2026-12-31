@@ -27,6 +27,7 @@ pub fn verify(gpa: Allocator, m: *const Module, problem: *mir.Problem) Error!voi
         var v: Verifier = .{ .m = m, .f = f, .arena = scratch.allocator(), .problem = problem };
         if ((try names.getOrPut(gpa, f.name)).found_existing) return v.fail("something else has the name", .{});
         try v.signature(f.signature);
+        try v.checkPosition(f.pos);
         if (f.blocks.items.len > 0) try v.body();
     }
 }
@@ -127,13 +128,17 @@ const Verifier = struct {
             v.block = i;
             for (block.instructions.items, 0..) |in, j| {
                 v.instruction = j;
-                if (in.pos.line != 0 and in.pos.file >= v.m.files.items.len) return v.fail("there is no file {d}", .{in.pos.file});
+                try v.checkPosition(in.pos);
                 uses.clearRetainingCapacity();
                 try in.op.uses(v.arena, &uses);
                 for (uses.items) |value| try v.use(value);
                 try v.operation(&in);
             }
         }
+    }
+
+    fn checkPosition(v: *Verifier, pos: mir.Position) Error!void {
+        if (pos.line != 0 and pos.file >= v.m.files.items.len) return v.fail("there is no file {d}", .{pos.file});
     }
 
     fn define(v: *Verifier, values: []const Value, after: usize) Error!void {

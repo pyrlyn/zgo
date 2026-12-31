@@ -3,6 +3,7 @@
 const std = @import("std");
 const gsir = @import("../../gsir/gsir.zig");
 const mir = @import("../../mir/mir.zig");
+const debugging = @import("debug.zig");
 const Descriptors = @import("descriptor.zig").Descriptors;
 const Types = @import("../../lower/symbol.zig").Types;
 const function = @import("function.zig");
@@ -14,6 +15,8 @@ pub const Options = struct {
     triple: ?[:0]const u8 = null,
     /// From 0 to 3.
     level: u2 = 0,
+    /// Null for no debug information.
+    debug: ?*const debugging.Directories = null,
 };
 
 pub const Error = Allocator.Error || error{Failed};
@@ -58,7 +61,9 @@ fn generate(
         for (t.descriptors) |used| _ = try descriptors.?.get(used);
         for (t.itabs) |itab| try descriptors.?.addItab(itab);
     }
-    try function.generate(module, gpa, m, bad_function);
+    var debug: ?debugging.Debug = if (options.debug) |directories| try .init(arena, module, m, directories, options.level > 0) else null;
+    try function.generate(module, gpa, m, if (debug) |*d| d else null, bad_function);
+    if (debug) |*d| d.finish();
     if (descriptors) |*d| try d.finish();
     try module.verify();
     if (options.level > 0) {

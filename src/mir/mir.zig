@@ -282,6 +282,10 @@ pub const Block = struct {
 pub const Function = struct {
     name: []const u8,
     signature: Signature,
+    /// The name for debuggers and stack traces. Empty for a function that is
+    /// not in the source.
+    title: []const u8 = "",
+    pos: Position = .{},
     /// Other modules can have the function too, and the linker keeps one.
     shared: bool = false,
     /// Empty if the function is somewhere else.

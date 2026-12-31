@@ -10,9 +10,11 @@ pub const BasicBlock = opaque {};
 pub const Builder = opaque {};
 pub const Comdat = opaque {};
 pub const Context = opaque {};
+pub const DebugBuilder = opaque {};
 pub const DiagnosticInfo = opaque {};
 pub const Error = opaque {};
 pub const MemoryBuffer = opaque {};
+pub const Metadata = opaque {};
 pub const Module = opaque {};
 pub const PassBuilderOptions = opaque {};
 pub const Target = opaque {};
@@ -24,6 +26,11 @@ pub const Value = opaque {};
 pub const CodeGenFileType = enum(c_int) { assembly, object };
 pub const CodeGenOptLevel = enum(c_int) { none, less, default, aggressive };
 pub const CodeModel = enum(c_int) { default, jit_default, tiny, small, kernel, medium, large };
+/// DW_LANG values in the order of DWARF, from 0.
+pub const DebugLanguage = enum(c_int) { c99 = 11, _ };
+pub const DebugKind = enum(c_int) { none, full, lines };
+pub const DebugFlags = packed struct(c_uint) { unused1: u6 = 0, artificial: bool = false, unused2: u25 = 0 };
+pub const ModuleFlagBehavior = enum(c_int) { @"error", warning, _ };
 pub const DiagnosticHandler = fn (*DiagnosticInfo, ?*anyopaque) callconv(.c) void;
 pub const DiagnosticSeverity = enum(c_int) { @"error", warning, remark, note, _ };
 pub const CallConv = enum(c_uint) { c = 0, fast = 8 };
@@ -147,9 +154,60 @@ pub extern fn LLVMGetBufferStart(buffer: *MemoryBuffer) [*]const u8;
 pub extern fn LLVMGetBufferSize(buffer: *MemoryBuffer) usize;
 pub extern fn LLVMDisposeMemoryBuffer(buffer: *MemoryBuffer) void;
 
+pub extern fn LLVMSetCurrentDebugLocation2(builder: *Builder, location: ?*Metadata) void;
+pub extern fn LLVMValueAsMetadata(value: *Value) *Metadata;
+pub extern fn LLVMAddModuleFlag(module: *Module, behavior: ModuleFlagBehavior, key: [*]const u8, key_len: usize, value: *Metadata) void;
+
 // Comdat.h
 pub extern fn LLVMGetOrInsertComdat(module: *Module, name: [*:0]const u8) *Comdat;
 pub extern fn LLVMSetComdat(value: *Value, comdat: *Comdat) void;
+
+// DebugInfo.h
+pub extern fn LLVMCreateDIBuilder(module: *Module) *DebugBuilder;
+pub extern fn LLVMDisposeDIBuilder(builder: *DebugBuilder) void;
+pub extern fn LLVMDIBuilderFinalize(builder: *DebugBuilder) void;
+pub extern fn LLVMDIBuilderCreateCompileUnit(
+    builder: *DebugBuilder,
+    language: DebugLanguage,
+    file: *Metadata,
+    producer: [*]const u8,
+    producer_len: usize,
+    is_optimized: Bool,
+    flags: [*]const u8,
+    flags_len: usize,
+    runtime_version: c_uint,
+    split_name: [*]const u8,
+    split_name_len: usize,
+    kind: DebugKind,
+    dwo_id: c_uint,
+    split_inlining: Bool,
+    for_profiling: Bool,
+    sysroot: [*]const u8,
+    sysroot_len: usize,
+    sdk: [*]const u8,
+    sdk_len: usize,
+) *Metadata;
+pub extern fn LLVMDIBuilderCreateFile(builder: *DebugBuilder, name: [*]const u8, name_len: usize, directory: [*]const u8, directory_len: usize) *Metadata;
+pub extern fn LLVMDIBuilderCreateSubroutineType(builder: *DebugBuilder, file: *Metadata, types: [*]const ?*Metadata, count: c_uint, flags: DebugFlags) *Metadata;
+pub extern fn LLVMDIBuilderCreateFunction(
+    builder: *DebugBuilder,
+    scope: *Metadata,
+    name: [*]const u8,
+    name_len: usize,
+    linkage_name: [*]const u8,
+    linkage_name_len: usize,
+    file: *Metadata,
+    line: c_uint,
+    function_type: *Metadata,
+    is_local: Bool,
+    is_definition: Bool,
+    scope_line: c_uint,
+    flags: DebugFlags,
+    is_optimized: Bool,
+) *Metadata;
+pub extern fn LLVMDIBuilderCreateLexicalBlockFile(builder: *DebugBuilder, scope: *Metadata, file: *Metadata, discriminator: c_uint) *Metadata;
+pub extern fn LLVMDIBuilderCreateDebugLocation(context: *Context, line: c_uint, column: c_uint, scope: *Metadata, inlined_at: ?*Metadata) *Metadata;
+pub extern fn LLVMSetSubprogram(function: *Value, subprogram: *Metadata) void;
 
 // Error.h
 /// Consumes `err`.

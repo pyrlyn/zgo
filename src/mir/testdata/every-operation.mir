@@ -8,7 +8,7 @@ func @"other"(ref borrowed, i64) -> (ref owned, i64)
 func @"quiet"(ref borrowed) -> (i64) nounwind
 func @"panic"({ref, ref} owned) noreturn
 
-func @"numbers"(i64, f64) -> (i1) nounwind {
+func @"numbers"(i64, f64) -> (i1) nounwind as "main.numbers" !0:2:6 {
 b0(%0: i64, %1: f64):
     %2: i64 = int -9223372036854775808 !0:3:7
     %3: i1 = int 1

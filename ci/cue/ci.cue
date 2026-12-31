@@ -51,6 +51,9 @@ workflows: ci: {
 				uses: shared.#Actions.mise.ref
 				with: version: "2026.12.1"
 			}, {
+				// For test/debug. macOS has LLDB.
+				run: "sudo apt-get update && sudo apt-get install -y gdb"
+			}, {
 				run: "mise run ci"
 			}]
 		}

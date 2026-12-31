@@ -4,6 +4,8 @@
 const std = @import("std");
 const c = @import("c.zig");
 const llvm = @import("llvm.zig");
+const Debug = @import("debug.zig").Debug;
+const Scope = @import("debug.zig").Scope;
 const mir = @import("../../mir/mir.zig");
 const Graph = @import("../../graph.zig").Graph;
 const Allocator = std.mem.Allocator;
@@ -13,13 +15,14 @@ pub const Error = Allocator.Error || error{Unsupported};
 /// Adds the functions and data of a verified MIR module to `module`, which has none of
 /// them yet. If something is not supported yet, `problem` says what. Its text
 /// is in the arena of `m`.
-pub fn generate(module: llvm.Module, gpa: Allocator, m: *const mir.Module, problem: *mir.Problem) Error!void {
+pub fn generate(module: llvm.Module, gpa: Allocator, m: *const mir.Module, debug: ?*const Debug, problem: *mir.Problem) Error!void {
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
     var g: Generator = .{
         .module = module,
         .context = module.context,
         .m = m,
+        .debug = debug,
         .problem = problem,
         .aggregates = try gpa.alloc(*llvm.Type, m.aggregates.items.len),
         .sizes = &.{},
@@ -85,6 +88,7 @@ const Generator = struct {
     module: llvm.Module,
     context: *llvm.Context,
     m: *const mir.Module,
+    debug: ?*const Debug,
     problem: *mir.Problem,
     /// By the number of the type from `mir.Type.first` on.
     aggregates: []*llvm.Type,
@@ -281,9 +285,11 @@ const Generator = struct {
                 else => {},
             };
         }
+        var scope: ?Scope = if (g.debug) |debug| debug.function(f, function) else null;
         for (graph.order) |i| {
             body.b.moveTo(body.blocks[i]);
             for (f.blocks.items[i].instructions.items) |*in| {
+                if (scope) |*s| s.setLocation(body.b, in.pos);
                 if (in.op.isTerminator()) try body.terminator(in) else try body.instruction(in);
             }
         }

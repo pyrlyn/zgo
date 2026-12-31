@@ -26,6 +26,10 @@ pub fn write(m: *const Module, w: *Writer) Writer.Error!void {
     }
 }
 
+fn writePosition(pos: mir.Position, w: *Writer) Writer.Error!void {
+    if (!std.meta.eql(pos, .{})) try w.print(" !{d}:{d}:{d}", .{ pos.file, pos.line, pos.column });
+}
+
 fn writeData(m: *const Module, data: mir.Data, w: *Writer) Writer.Error!void {
     try w.print("data {s}@\"{f}\" size {d} align {d}", .{ if (data.shared) "shared " else "", std.zig.fmtString(data.name), data.size, data.alignment });
     for (data.parts, 0..) |part, i| {
@@ -46,6 +50,8 @@ fn writeData(m: *const Module, data: mir.Data, w: *Writer) Writer.Error!void {
 fn writeFunction(m: *const Module, f: *const mir.Function, w: *Writer) Writer.Error!void {
     try w.print("func {s}@\"{f}\"", .{ if (f.shared) "shared " else "", std.zig.fmtString(f.name) });
     try writeField(m, f.signature, w);
+    if (f.title.len > 0) try w.print(" as \"{f}\"", .{std.zig.fmtString(f.title)});
+    try writePosition(f.pos, w);
     if (f.blocks.items.len == 0) return w.writeByte('\n');
     try w.writeAll(" {\n");
     for (f.blocks.items, 0..) |block, i| {
@@ -69,7 +75,7 @@ fn writeFunction(m: *const Module, f: *const mir.Function, w: *Writer) Writer.Er
                     try writeFields(m, payload, w);
                 },
             }
-            if (!std.meta.eql(in.pos, .{})) try w.print(" !{d}:{d}:{d}", .{ in.pos.file, in.pos.line, in.pos.column });
+            try writePosition(in.pos, w);
             try w.writeByte('\n');
         }
     }
@@ -207,6 +213,8 @@ pub fn parse(arena: Allocator, source: []const u8, problem: *mir.Problem) mir.Er
             _ = p.eat("shared ");
             _ = try p.symbol();
             _ = try p.field(mir.Signature);
+            if (p.eat("as ")) f.title = try p.string();
+            f.pos = try p.position();
             if (p.eat("{")) {
                 try p.end();
                 try p.body(f, &lines);
@@ -371,14 +379,19 @@ const Parser = struct {
         switch (tag) {
             inline else => |t| in.op = @unionInit(Op, @tagName(t), try p.fields(@FieldType(Op, @tagName(t)))),
         }
-        if (p.eat("!")) {
-            in.pos.file = try p.number(u32);
-            try p.expect(":");
-            in.pos.line = try p.number(u32);
-            try p.expect(":");
-            in.pos.column = try p.number(u32);
-        }
+        in.pos = try p.position();
         return in;
+    }
+
+    fn position(p: *Parser) mir.Error!mir.Position {
+        var pos: mir.Position = .{};
+        if (!p.eat("!")) return pos;
+        pos.file = try p.number(u32);
+        try p.expect(":");
+        pos.line = try p.number(u32);
+        try p.expect(":");
+        pos.column = try p.number(u32);
+        return pos;
     }
 
     fn definitions(p: *Parser, f: *mir.Function) mir.Error![]const Value {

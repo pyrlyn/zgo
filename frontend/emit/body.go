@@ -134,7 +134,7 @@ func lostRunDefers(block *ssa.BasicBlock) int {
 // be a named type, and go/ssa passes the body without a conversion.
 func loopParam(in ssa.Instruction) types.Type {
 	body, ok := in.(*ssa.MakeClosure)
-	if !ok || body.Fn.(*ssa.Function).Synthetic != "range-over-func yield" {
+	if !ok || body.Fn.(*ssa.Function).Synthetic != rangeYield {
 		return nil
 	}
 	for _, user := range *body.Referrers() {
@@ -168,6 +168,9 @@ type body struct {
 	// panic, the variable with the state of the loop.
 	loopStates map[*ssa.BasicBlock]ssa.Value
 }
+
+// rangeYield is what go/ssa says about the body of a range-over-func loop.
+const rangeYield = "range-over-func yield"
 
 // loopExited is the state of a range-over-func loop after the call of the
 // iterator, for go/ssa too, but only if the loop has no early exit.
@@ -359,8 +362,31 @@ func (b *body) operand(v ssa.Value, pos token.Pos) Operand {
 	return o
 }
 
+// rangeCallPos returns the position of the loop if in is the call of the
+// function that a range-over-func loop goes over, which go/ssa gives none.
+func rangeCallPos(in ssa.Instruction) token.Pos {
+	call, ok := in.(*ssa.Call)
+	if !ok || len(call.Call.Args) != 1 {
+		return token.NoPos
+	}
+	yield := call.Call.Args[0]
+	if convert, ok := yield.(*ssa.ChangeType); ok {
+		yield = convert.X
+	}
+	if closure, ok := yield.(*ssa.MakeClosure); ok {
+		yield = closure.Fn
+	}
+	if fn, ok := yield.(*ssa.Function); ok && fn.Synthetic == rangeYield {
+		return fn.Pos()
+	}
+	return token.NoPos
+}
+
 func (b *body) instruction(in ssa.Instruction) Instruction {
 	pos := in.Pos()
+	if !pos.IsValid() {
+		pos = rangeCallPos(in)
+	}
 	i := Instruction{Pos: b.position(pos)}
 	if v, ok := in.(ssa.Value); ok && b.values[v] != 0 {
 		i.Type = b.typ(v.Type())
