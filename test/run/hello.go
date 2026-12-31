@@ -1,4 +1,4 @@
-// unsupported: zgo has no interface values yet
+// unsupported: zgo has no panic yet, which fmt needs
 
 package main
 

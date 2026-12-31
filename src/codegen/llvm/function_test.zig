@@ -187,10 +187,18 @@ test "compiled programs do the same as those of stock Go" {
     operationsOf(&.{&checks.packages[0].lowered.module}, &tested);
     const results = try programs.run(arena, checks.dir, &.{checks.stock}, null);
 
-    const pointers = for (checks.packages[0].lowered.module.functions.items) |f| {
-        if (std.mem.endsWith(u8, f.name, "cases.pointers")) break f;
-    } else unreachable;
-    for (pointers.blocks.items) |block| for (block.instructions.items) |in| try testing.expect(in.op != .alloc and in.op != .call);
+    // Neither values that are pointers nor deferred calls outside of loops
+    // need objects.
+    for ([_][]const u8{ "cases.pointers", "cases.bounded" }) |name| {
+        const f = for (checks.packages[0].lowered.module.functions.items) |f| {
+            if (std.mem.endsWith(u8, f.name, name)) break f;
+        } else unreachable;
+        const has_calls = std.mem.eql(u8, name, "cases.bounded");
+        for (f.blocks.items) |block| for (block.instructions.items) |in| {
+            try testing.expect(in.op != .alloc);
+            if (!has_calls) try testing.expect(in.op != .call);
+        };
+    }
 
     // The itab of *Square needs a method that a wrong file does not have.
     var wrong = checks.packages[0].lowered.types;
@@ -215,7 +223,7 @@ test "compiled programs do the same as those of stock Go" {
 
         const checks_exe = try checks.build(level, null);
         try expectSameLines(results, try programs.run(arena, checks.dir, &.{checks_exe}, null));
-        for ([_][]const u8{ "Index", "Slice", "Pointer", "Assert", "Call", "Dynamic", "Range" }) |name| try checks.expectSamePanic(checks_exe, name);
+        for ([_][]const u8{ "Index", "Slice", "Pointer", "Assert", "Call", "Dynamic", "Defer", "Range" }) |name| try checks.expectSamePanic(checks_exe, name);
 
         const data_exe = try data.build(level, null);
         try expectSameLines(texts, try programs.run(arena, data.dir, &.{data_exe}, null));

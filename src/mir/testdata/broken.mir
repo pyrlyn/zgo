@@ -386,8 +386,6 @@ release %4
 call_indirect %0, () () nounwind
 === @"f", b0, operation 0 (call_indirect): a type with references has no kind
 call_indirect %6, () (ref) nounwind
-=== @"f", b0, operation 0 (defer_push): a value has the type ptr instead of ref
-defer_push %6
 === @"f", b0, operation 0 (cond_br): a value has the type i64 instead of i1
 cond_br %0, then b1, else b1
 b1:
@@ -514,18 +512,6 @@ b2:
 resume
 === @"f", b0, operation 0 (bounds_check): the values are not those that the block expects
 bounds_check %0, %0, to b1, unwind b2(%0)
-b1:
-unreachable
-b2:
-resume
-=== @"f", b0, operation 0 (defer_run): the values are not those that the block expects
-defer_run to b1(%0), unwind b2
-b1:
-unreachable
-b2:
-resume
-=== @"f", b0, operation 0 (defer_run): the values are not those that the block expects
-defer_run to b1, unwind b2(%0)
 b1:
 unreachable
 b2:

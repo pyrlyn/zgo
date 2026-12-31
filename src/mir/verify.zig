@@ -266,7 +266,7 @@ const Verifier = struct {
     fn operation(v: *Verifier, in: *const mir.Instruction) Error!void {
         const single = switch (in.op) {
             .unpack, .retain_n, .call, .call_indirect => null,
-            .store, .ref_store, .move, .clear, .release, .defer_push, .yield => false,
+            .store, .ref_store, .move, .clear, .release, .yield => false,
             else => |op| !op.isTerminator(),
         };
         if (single) |one| if (in.results.len != @intFromBool(one)) {
@@ -423,7 +423,6 @@ const Verifier = struct {
                 try v.signature(o.signature);
                 try v.call(o.signature, o.args, in.results, null);
             },
-            .defer_push => |o| try v.haveType(&.{v.of(o.closure)}, .ref),
             .yield => {},
 
             .br => |o| try v.checkEdge(o.to),
@@ -466,10 +465,6 @@ const Verifier = struct {
             },
             .bounds_check => |o| {
                 try v.haveType(&.{ v.of(o.index), v.of(o.len) }, .i64);
-                try v.checkEdge(o.to);
-                try v.checkEdge(o.unwind);
-            },
-            .defer_run => |o| {
                 try v.checkEdge(o.to);
                 try v.checkEdge(o.unwind);
             },

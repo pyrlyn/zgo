@@ -62,6 +62,38 @@ object has their addresses.
   functions. So a caller does not have to know which of the two it calls, and `path.F$code` ignores the object.
 - A call checks the value for nil, loads the code from the object and calls it.
 
+## Deferred calls
+
+`defer` evaluates the function and the arguments, and `rundefers`, which is in front of every `return`, makes the calls,
+the last one first. A nil interface panics at the `defer`, and a nil function when it is called.
+
+**Without records.** If no `defer` of a function is in a loop, each happens at most once. Then it has a flag and room for
+its operands in the frame, and every `rundefers` has the calls, each behind a check of its flag. This needs no object,
+and the calls are direct ones that LLVM can inline. A call clears its flag before it starts.
+
+**With records.** Otherwise the function has a list, in the order in which the calls have to happen. The frame has the
+address of the first record, or null. That is so for a function
+
+- with a `defer` in a loop, also one that `goto` makes. Its other `defer`s have records too, as there is one order;
+- with a `defer` in the body of a range-over-func loop. The body is a function of its own, and `deferstack` gives it the
+  address of this list as an integer. The frame is there as long as the body can run.
+
+A record is a [[#Function values|closure object]] on the heap whose first captured value is the next record:
+
+| Offset | Contents |
+| --- | --- |
+| 0 | the address of the code, `path.F$deferN` |
+| 8 | the next record, or null. It is a counted reference |
+| 16 | the operands of the call that are not the same everywhere, such as the arguments, with the alignment of their types |
+
+The code gets the address of the record, as a borrowed `ref`, and returns nothing. It reads the operands and makes the
+call. So whoever runs a list needs to know nothing about the calls. `rundefers` takes the first record off the list
+before it calls it. Then the call can end in a panic, and what is still to be done is on the list.
+
+The list belongs to the function and not to the goroutine: while an iterator runs, its own deferred calls and those of
+the loop around it come in turns, and end at different times. T34 has a landing pad in each function with deferred calls,
+which does what `rundefers` does. Until then a panic ends the program, and **no deferred call runs**.
+
 ## Methods in interfaces
 
 A call of `x.M` checks the first word of `x` for nil, loads the address of the function from the

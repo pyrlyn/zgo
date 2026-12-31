@@ -1,6 +1,6 @@
 // exit: 3
 // stderr
-// unsupported: zgo has no defer yet
+// unsupported: zgo cannot compile os yet
 
 // os.Exit must not run deferred calls, and output written before it must
 // not be lost.

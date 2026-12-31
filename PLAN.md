@@ -248,7 +248,7 @@ MIR is where Go semantics become explicit and where ARC lives.
 - Explicit operations: `alloc(type, site)`, `retain`, `release`,
   `retain_n`, `load`/`store` (with `ref_store` that releases the old
   value), `nil_check`, `bounds_check`, `call` / `invoke` (with an unwind
-  edge), `defer_push`, `defer_run` and `yield` (scheduler safepoint).
+  edge) and `yield` (scheduler safepoint).
   Maps, channels, interfaces and strings are calls of runtime functions,
   whose signatures have the reference kinds.
 - Every block that can be left by a panic has an explicit cleanup edge, so
@@ -663,11 +663,13 @@ overlays that call into it (§11.3).
 
 ### 9.5 Defer, panic, recover
 
-- **Open-coded defers** (as in `gc` since 1.14) for functions with a
-  bounded number of defers not in loops: a bitmask in the frame, deferred
+- **Open-coded defers** (as in `gc` since 1.14) for functions whose
+  defers are not in loops: a flag for each in the frame, deferred
   calls emitted inline at each return and in the landing pad.
-- Other defers push a record on the goroutine's defer chain (allocated on
-  the stack when the defer is not in a loop, heap otherwise).
+- Functions with other defers have a list of records on the heap, which
+  starts in their frame. It cannot be one chain for the goroutine: the
+  body of a range-over-func loop adds to the list of the function around
+  the loop while the iterator has deferred calls of its own.
 - **Panic** allocates a panic record, raises a zgo exception through the
   unwinder; each frame's landing pad runs ARC cleanups and deferred calls.
   **Recover** is only effective when called directly by a deferred
@@ -913,7 +915,7 @@ zgo/
 │   └── link/
 ├── runtime/                # Zig runtime
 │   ├── alloc/  rc/  cycle/  sched/  chan/  select/  map/  str/
-│   ├── iface/  panic/  defer/  reflect/  netpoll/  timer/  os/
+│   ├── iface/  panic/  reflect/  netpoll/  timer/  os/
 ├── overlay/                # Go sources replacing GOROOT packages
 ├── third_party/goroot/     # pinned GOROOT/src snapshot (or fetched)
 ├── test/
@@ -1127,7 +1129,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 - [x] [T14](#t14-program-entry-package-initialization-and-the-minimal-runtime) Program entry, package initialization and the minimal runtime ([#14](https://github.com/pyrlyn/zgo/issues/14)). Depends on: T11
 - [x] [T15](#t15-closures-function-values-and-method-values) Closures, function values and method values ([#15](https://github.com/pyrlyn/zgo/issues/15)). Depends on: T13, T14
 - [x] [T16](#t16-interfaces-type-assertions-and-dynamic-dispatch) Interfaces, type assertions and dynamic dispatch ([#16](https://github.com/pyrlyn/zgo/issues/16)). Depends on: T10, T15
-- [ ] [T17](#t17-defer-on-normal-return) Defer on normal return ([#17](https://github.com/pyrlyn/zgo/issues/17)). Depends on: T15
+- [x] [T17](#t17-defer-on-normal-return) Defer on normal return ([#17](https://github.com/pyrlyn/zgo/issues/17)). Depends on: T15
 - [ ] [T18](#t18-debug-information-and-symbolized-stack-traces) Debug information and symbolized stack traces ([#18](https://github.com/pyrlyn/zgo/issues/18)). Depends on: T11, T14
 
 **Phase 3: ARC memory model**

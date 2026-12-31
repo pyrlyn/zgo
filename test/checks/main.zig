@@ -47,6 +47,7 @@ extern fn zgo_test_Pointer(*const Input, i64, i64) i64;
 extern fn zgo_test_Assert(*const Input, i64, i64) i64;
 extern fn zgo_test_Call(*const Input, i64, i64) i64;
 extern fn zgo_test_Dynamic(*const Input, i64, i64) i64;
+extern fn zgo_test_Defer(*const Input, i64, i64) i64;
 extern fn zgo_test_Range(*const Input, i64, i64) i64;
 
 fn descriptor(comptime name: []const u8) *const abi.Type {
@@ -100,13 +101,14 @@ pub fn main(init: std.process.Init) !void {
 
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len > 1) {
-        _ = switch (std.meta.stringToEnum(enum { Index, Slice, Pointer, Assert, Call, Dynamic, Range }, args[1]).?) {
+        _ = switch (std.meta.stringToEnum(enum { Index, Slice, Pointer, Assert, Call, Dynamic, Defer, Range }, args[1]).?) {
             .Index => zgo_test_Index(&input, 0, 4),
             .Slice => zgo_test_Slice(&input, 0, 2, 1, 4),
             .Pointer => zgo_test_Pointer(&input, 0, 0),
             .Assert => zgo_test_Assert(&input, 0, 2),
             .Call => zgo_test_Call(&input, 3, 1),
             .Dynamic => zgo_test_Dynamic(&input, 3, 7),
+            .Defer => zgo_test_Defer(&input, 1, 1),
             .Range => zgo_test_Range(&input, 0, 1),
         };
         return;
@@ -126,6 +128,7 @@ pub fn main(init: std.process.Init) !void {
     for (0..17) |n| for (0..6) |i| try attempt("Pointer", zgo_test_Pointer, &input, n, .{@as(i64, @intCast(i))});
     for (0..20) |n| for (0..9) |i| try attempt("Assert", zgo_test_Assert, &input, n, .{@as(i64, @intCast(i))});
     for (0..9) |n| for (0..2) |i| try attempt("Range", zgo_test_Range, &input, n, .{@as(i64, @intCast(i))});
+    for (0..6) |n| for (0..3) |i| try attempt("Defer", zgo_test_Defer, &input, n, .{@as(i64, @intCast(i))});
     for (0..12) |n| for (0..2) |i| try attempt("Call", zgo_test_Call, &input, n, .{@as(i64, @intCast(i))});
     for (0..19) |n| for (0..9) |i| try attempt("Dynamic", zgo_test_Dynamic, &input, n, .{@as(i64, @intCast(i))});
 }

@@ -1,4 +1,4 @@
-// unsupported: zgo has no defer yet
+// unsupported: zgo has no recover yet
 
 // Iterators that break the rules of range-over-func loops. go/ssa panics with
 // strings of its own, and gc with runtime errors (docs/go-ssa-audit.md).

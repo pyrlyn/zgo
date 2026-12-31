@@ -130,7 +130,7 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
   `generate(module, gpa, mir_module, problem)` adds the functions and data of a verified MIR module to an LLVM module.
   `object.make` does all that LLVM has to do for a MIR module, and returns the bytes of the object file.
 - **Behaviour worth knowing:** both support numbers, control flow, direct calls, memory, package-level variables, `print`, arrays, structs, strings, slices,
-  closures, function values and interfaces so far. Anything else is `error.Unsupported`, and `problem` names it, in lowering with the
+  closures, function values, interfaces and `defer` so far. Anything else is `error.Unsupported`, and `problem` names it, in lowering with the
   position in the source. Nothing counts references yet.
 - **Depends on:** the GSIR reader, type layouts, MIR and the LLVM binding.
 - **Tests:** in `lower.zig`, and `function_test.zig`, which compiles the packages of three programs, runs them with and
@@ -205,7 +205,7 @@ These directories hold only a `.gitkeep` file. Their intended contents are in
 | `src/analysis` | Call graph, escape analysis, cycle types, summaries |
 | `src/arc` | Retain and release insertion, optimizer, balance checker |
 | `src/link` | Linking, which `src/build.zig` leaves to `zig cc` so far |
-| `runtime/{alloc,rc,cycle,sched,chan,select,map,iface,defer,reflect,netpoll,timer,os}` | The Zig runtime |
+| `runtime/{alloc,rc,cycle,sched,chan,select,map,iface,reflect,netpoll,timer,os}` | The Zig runtime |
 | `overlay` | Go sources that replace `GOROOT` packages |
 | `third_party/goroot` | A pinned `GOROOT/src` snapshot, or a fetched one |
 | `test/{golden,diff,gotest,fuzz}` | Further test suites |

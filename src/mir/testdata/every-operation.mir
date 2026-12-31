@@ -96,7 +96,7 @@ b0(%0: ref borrowed, %1: {ref, i64} owned, %2: ptr):
     release %3
     %21: i64 = call @"quiet", (%18)
     %22: i64 = call_indirect %6, (%18) (ref borrowed) -> (i64) nounwind
-    defer_push %20
+    release %20
     yield
     nil_check %18, to b1, unwind b9(%18)
 b1:
@@ -116,7 +116,7 @@ b6:
     %29: {ref, ref} owned = make (%25, %28)
     invoke @"panic", (%29), to b8, unwind b10
 b7(%30: ref owned):
-    defer_run to b11, unwind b9(%30)
+    nil_check %30, to b11, unwind b9(%30)
 b8:
     unreachable
 b9(%31: ref owned):

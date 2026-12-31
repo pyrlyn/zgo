@@ -190,13 +190,13 @@ An address is a `ptr` or a `ref`. The operations borrow it, and it must not be n
 | --- | --- | --- |
 | `call @"f", (%a, ...)` | calls a function that is `nounwind` | as in the signature |
 | `call_indirect %f, (%a, ...) SIGNATURE` | calls the code at a `ptr` | as in the signature |
-| `defer_push %f` | the function has to call the closure `%f` when it ends | consumes `%f` |
 | `yield` | lets the scheduler run other goroutines | no references |
 
 A signature is `(T, ...) -> (T, ...)`. `nounwind` behind it means that no panic leaves the function, and `noreturn` that
 it does not return. `c_abi` stands for the calling convention of C, which the functions of the runtime have; the others
 have [[abi|the one of zgo]]. Maps, channels and strings need no operations: they are calls of runtime functions,
-whose signatures say what they consume.
+whose signatures say what they consume. Deferred calls need none either: lowering writes them as other calls, where the
+function ends ([[abi#Deferred calls]]).
 
 ### The end of a block
 
@@ -212,7 +212,6 @@ whose signatures say what they consume.
 | `invoke_indirect %f, (%a, ...) SIGNATURE, to B, unwind B` | calls the code at a `ptr` | as in the signature, and as the parameters of the blocks |
 | `nil_check %a, to B, unwind B` | panics if the address is null | borrows `%a`, otherwise as the parameters of the blocks |
 | `bounds_check %i, %n, to B, unwind B` | panics unless 0 <= `%i` < `%n`. Both are `i64` | as the parameters of the blocks |
-| `defer_run to B, unwind B` | runs the deferred calls. Behind `unwind` nothing recovered the panic | as the parameters of the blocks |
 
 An `invoke` consumes its owned arguments with a panic too. If an operation has two ways to one block, both give it the
 same values.

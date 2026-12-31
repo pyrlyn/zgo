@@ -368,6 +368,8 @@ A callee is a byte and its content, then the count of arguments and the argument
 
 - Arguments have the types of the function type. A variadic call has built its slice before.
 - Without a result an instruction has type 0 and no number.
+- `go` and `defer` can have the builtins that Go allows as a statement: `clear`, `close`, `copy`, `delete`, `panic`,
+  `print`, `println` and `recover`.
 - **A function that has `defer` without `on`, or calls `deferstack`, has `rundefers` on every way to `return`**, before
   it loads its results. `go/ssa` v0.54.0 breaks this: it removes `RunDefers` if all the `Defer`s are in the bodies of
   range-over-func loops, and then the calls never run. The encoder has to put them back

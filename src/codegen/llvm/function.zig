@@ -76,8 +76,8 @@ pub fn isSupported(op: std.meta.Tag(mir.Op)) bool {
         .call, .call_indirect, .br, .cond_br, .@"switch", .ret, .@"unreachable" => true,
         .address, .bytes, .function, .stack, .alloc, .offset, .load, .store, .ref_store, .move, .clear => true,
         .retain, .retain_n, .release => false,
-        .defer_push, .yield => false,
-        .@"resume", .invoke, .invoke_indirect, .nil_check, .bounds_check, .defer_run => false,
+        .yield => false,
+        .@"resume", .invoke, .invoke_indirect, .nil_check, .bounds_check => false,
     };
 }
 

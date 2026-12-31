@@ -46,6 +46,8 @@ func main() {
 			cases.Call(input(), 3, 1)
 		case "Dynamic":
 			cases.Dynamic(input(), 3, 7)
+		case "Defer":
+			cases.Defer(input(), 1, 1)
 		case "Range":
 			cases.Range(input(), 0, 1)
 		}
@@ -97,6 +99,11 @@ func main() {
 	for n := range int64(9) {
 		for i := range int64(2) {
 			try("Range", func(in *cases.Input, n int64) int64 { return cases.Range(in, n, i) }, n, i)
+		}
+	}
+	for n := range int64(6) {
+		for i := range int64(3) {
+			try("Defer", func(in *cases.Input, n int64) int64 { return cases.Defer(in, n, i) }, n, i)
 		}
 	}
 	for n := range int64(12) {

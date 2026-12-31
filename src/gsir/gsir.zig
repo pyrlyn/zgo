@@ -269,6 +269,15 @@ pub const Function = struct {
         return result;
     }
 
+    /// The types of the local values, by number.
+    pub fn localTypes(f: *const Function, arena: std.mem.Allocator, file: *const File) std.mem.Allocator.Error![]const TypeIndex {
+        var types: std.ArrayList(TypeIndex) = .empty;
+        try types.appendSlice(arena, file.typ(f.type).func.params);
+        for (f.free) |variable| try types.append(arena, variable.type);
+        for (f.blocks) |block| for (block) |in| if (in.type != .none) try types.append(arena, in.type);
+        return types.items;
+    }
+
     pub const Kind = enum(u8) {
         imported,
         defined,
