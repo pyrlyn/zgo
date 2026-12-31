@@ -48,6 +48,7 @@ func (e *encoder) body(fn *ssa.Function) {
 	for _, v := range fn.FreeVars {
 		number(v)
 	}
+	b.findVariables()
 	b.findSizes()
 	b.findRangePanics()
 	b.dropNilChecks()
@@ -79,9 +80,16 @@ func (e *encoder) body(fn *ssa.Function) {
 		if stack && !runs && block != fn.Recover {
 			at = lostRunDefers(block)
 		}
+		b.variables.last = make(map[*types.Var]ssa.Value)
+		if i == 0 && b.load.Debug && fn.Syntax() != nil {
+			blocks[i] = b.debugStart()
+		}
 		for j, in := range block.Instrs {
 			if j == at {
 				blocks[i] = append(blocks[i], Instruction{Op: opRunDefers, Pos: b.position(returnPos(block))})
+			}
+			if block != fn.Recover {
+				blocks[i] = append(blocks[i], b.debugBefore(in)...)
 			}
 			if b.dropped[in] {
 				continue
@@ -93,6 +101,9 @@ func (e *encoder) body(fn *ssa.Function) {
 				})
 			}
 			blocks[i] = append(blocks[i], b.instruction(in))
+			if alloc, ok := in.(*ssa.Alloc); ok {
+				blocks[i] = b.debugAddress(blocks[i], alloc)
+			}
 			if t := loopParam(in); t != nil {
 				_, changed := b.values[in.(ssa.Value)].split()
 				blocks[i] = append(blocks[i], Instruction{
@@ -167,6 +178,7 @@ type body struct {
 	// By the block after a range-over-func loop that runs if the body did not
 	// panic, the variable with the state of the loop.
 	loopStates map[*ssa.BasicBlock]ssa.Value
+	variables  variables
 }
 
 // rangeYield is what go/ssa says about the body of a range-over-func loop.

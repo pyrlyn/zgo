@@ -54,6 +54,19 @@ fn writeFunction(m: *const Module, f: *const mir.Function, w: *Writer) Writer.Er
     try writePosition(f.pos, w);
     if (f.blocks.items.len == 0) return w.writeByte('\n');
     try w.writeAll(" {\n");
+    for (f.variables.items) |variable| {
+        try w.print("    variable \"{f}\" type {d} ", .{ std.zig.fmtString(variable.name), variable.type });
+        try w.print("{s} %{d}", .{ if (variable.is_address) "address" else "value", @backingInt(variable.memory) });
+        if (variable.parameter > 0) try w.print(" parameter {d}", .{variable.parameter});
+        try writePosition(variable.pos, w);
+        if (!std.meta.eql(variable.from, .{}) or !std.meta.eql(variable.to, .{})) {
+            try w.writeAll(" from");
+            try writePosition(variable.from, w);
+            try w.writeAll(" to");
+            try writePosition(variable.to, w);
+        }
+        try w.writeByte('\n');
+    }
     for (f.blocks.items, 0..) |block, i| {
         try w.print("b{d}", .{i});
         if (block.params.len > 0) {
@@ -357,6 +370,8 @@ const Parser = struct {
                 }
                 try p.expect(":");
                 try f.blocks.append(p.module.arena, .{ .params = params });
+            } else if (f.blocks.items.len == 0 and p.eat("variable ")) {
+                try f.variables.append(p.module.arena, try p.variable());
             } else {
                 if (f.blocks.items.len == 0) return p.fail("expected a block", .{});
                 const in = try p.instruction(f);
@@ -365,6 +380,23 @@ const Parser = struct {
             try p.end();
         }
         return p.fail("expected \"}}\"", .{});
+    }
+
+    fn variable(p: *Parser) mir.Error!mir.Variable {
+        const name = try p.string();
+        try p.expect("type ");
+        var result: mir.Variable = .{ .name = name, .pos = .{}, .type = try p.number(u32), .memory = undefined };
+        result.is_address = p.eat("address ");
+        if (!result.is_address) try p.expect("value ");
+        result.memory = try p.field(Value);
+        if (p.eat("parameter ")) result.parameter = try p.number(u32);
+        result.pos = try p.position();
+        if (p.eat("from")) {
+            result.from = try p.position();
+            try p.expect("to");
+            result.to = try p.position();
+        }
+        return result;
     }
 
     fn instruction(p: *Parser, f: *mir.Function) mir.Error!mir.Instruction {

@@ -5,6 +5,7 @@
 const std = @import("std");
 const llvm = @import("llvm.zig");
 const mir = @import("../../mir/mir.zig");
+const Types = @import("debug_type.zig").Types;
 const Allocator = std.mem.Allocator;
 
 /// The real directories of source files, by the directory in their names.
@@ -20,6 +21,8 @@ pub const Debug = struct {
     paths: []const []const u8,
     /// The type of all functions so far.
     function_type: *llvm.Metadata,
+    /// For the variables, if a debugger needs them.
+    types: ?Types = null,
     /// What code is in each scope.
     scopes: std.AutoHashMapUnmanaged(*llvm.Metadata, Source) = .empty,
 
@@ -63,7 +66,39 @@ pub const Debug = struct {
             .is_artificial = !is_in_source,
         });
         try d.scopes.put(d.arena, scope, .{ .function = index, .file = f.pos.file });
-        return .{ .d = d, .index = index, .file = file, .function = scope };
+        return .{ .d = d, .index = index, .file = file, .function = scope, .blocks = try d.blocks(index, scope) };
+    }
+
+    /// Makes the scopes of the variables that cannot be seen everywhere, each
+    /// after those around it.
+    fn blocks(d: *Debug, index: mir.FunctionIndex, function_scope: *llvm.Metadata) Allocator.Error![]const Scope.Block {
+        const f = d.m.functionAt(index);
+        var result: std.ArrayList(Scope.Block) = .empty;
+        if (d.types == null) return result.items;
+        for (f.variables.items) |variable| {
+            if (variable.from.line > 0) try result.append(d.arena, .{ .from = variable.from, .to = variable.to, .scope = undefined });
+        }
+        std.mem.sort(Scope.Block, result.items, {}, Scope.Block.isBefore);
+        var count: usize = 0;
+        for (result.items) |*block| {
+            const known = result.items[0..count];
+            if (count > 0 and known[count - 1].isAt(block.from, block.to)) continue;
+            const around = innermost(known, block.from) orelse function_scope;
+            const scope = d.b.block(around, d.files[block.from.file], block.from.line, block.from.column);
+            try d.scopes.put(d.arena, scope, .{ .function = index, .file = block.from.file });
+            result.items[count] = .{ .from = block.from, .to = block.to, .scope = scope };
+            count += 1;
+        }
+        return result.items[0..count];
+    }
+
+    fn innermost(list: []const Scope.Block, pos: mir.Position) ?*llvm.Metadata {
+        var i = list.len;
+        while (i > 0) {
+            i -= 1;
+            if (list[i].contains(pos)) return list[i].scope;
+        }
+        return null;
     }
 
     /// Numbers the places of the calls in each function. The line table then has
@@ -127,12 +162,58 @@ pub const Scope = struct {
     index: mir.FunctionIndex,
     file: *llvm.Metadata,
     function: *llvm.Metadata,
+    /// The parts of the function that have variables of their own.
+    blocks: []const Block,
     /// The last file with code that is not `file`, and what is in it.
     other: ?struct { file: *llvm.Metadata, scope: *llvm.Metadata } = null,
 
+    pub const Block = struct {
+        from: mir.Position,
+        to: mir.Position,
+        scope: *llvm.Metadata,
+
+        fn isBefore(_: void, a: Block, b: Block) bool {
+            if (a.from.file != b.from.file) return a.from.file < b.from.file;
+            // The one around the other.
+            if (std.meta.eql(a.from, b.from)) return isEarlier(b.to, a.to);
+            return isEarlier(a.from, b.from);
+        }
+
+        fn isAt(b: Block, from: mir.Position, to: mir.Position) bool {
+            return std.meta.eql(b.from, from) and std.meta.eql(b.to, to);
+        }
+
+        fn contains(b: Block, pos: mir.Position) bool {
+            return pos.file == b.from.file and !isEarlier(pos, b.from) and isEarlier(pos, b.to);
+        }
+    };
+
+    /// Whether it is, in one file.
+    fn isEarlier(a: mir.Position, b: mir.Position) bool {
+        return if (a.line == b.line) a.column < b.column else a.line < b.line;
+    }
+
+    /// Says where the variables are. `values` are those of the function, which
+    /// has nothing but memory yet.
+    pub fn addVariables(s: *const Scope, values: []const *llvm.Value, entry: *llvm.BasicBlock) Allocator.Error!void {
+        const types = if (s.d.types) |*types| types else return;
+        for (s.d.m.functionAt(s.index).variables.items) |v| {
+            const scope = for (s.blocks) |block| {
+                if (block.isAt(v.from, v.to)) break block.scope;
+            } else s.function;
+            s.d.b.local(scope, .{
+                .name = v.name,
+                .file = s.d.files[v.pos.file],
+                .line = v.pos.line,
+                .type = try types.get(@fromBackingInt(v.type)),
+            }, v.parameter, values[@backingInt(v.memory)], v.is_address, entry);
+        }
+    }
+
     /// Line 0 is code that the compiler has added.
     pub fn setLocation(s: *Scope, b: llvm.Builder, pos: mir.Position) Allocator.Error!void {
-        const scope = if (pos.line == 0 or s.d.files[pos.file] == s.file) s.function else other: {
+        const block = if (pos.line > 0) Debug.innermost(s.blocks, pos) else null;
+        const scope = if (block) |scope| scope else if (pos.line == 0 or s.d.files[pos.file] == s.file) s.function else other: {
             const file = s.d.files[pos.file];
             if (s.other == null or s.other.?.file != file) {
                 s.other = .{ .file = file, .scope = s.d.b.fileScope(s.function, file, 0) };

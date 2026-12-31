@@ -522,6 +522,80 @@ pub const DebugBuilder = struct {
         return result;
     }
 
+    /// The code in a part of `scope`.
+    pub fn block(b: DebugBuilder, scope: *Metadata, of: *Metadata, line: u32, column: u32) *Metadata {
+        return c.LLVMDIBuilderCreateLexicalBlock(b.handle, scope, of, line, column);
+    }
+
+    pub const Variable = struct {
+        name: []const u8,
+        file: *Metadata,
+        line: u32,
+        type: *Metadata,
+    };
+
+    /// Says that `memory` has the variable, or its address, in the function
+    /// whose first block is `entry`. `parameter` starts at 1 and is 0 for others.
+    pub fn local(b: DebugBuilder, scope: *Metadata, v: Variable, parameter: u32, memory: *Value, is_address: bool, entry: *BasicBlock) void {
+        const variable = if (parameter > 0)
+            c.LLVMDIBuilderCreateParameterVariable(b.handle, scope, v.name.ptr, v.name.len, parameter, v.file, v.line, v.type, 0, .{})
+        else
+            c.LLVMDIBuilderCreateAutoVariable(b.handle, scope, v.name.ptr, v.name.len, v.file, v.line, v.type, 0, .{}, 0);
+        const dereference = [_]u64{0x06}; // DW_OP_deref
+        const expression = c.LLVMDIBuilderCreateExpression(b.handle, &dereference, @intFromBool(is_address));
+        const location = b.module.context.location(v.line, 0, scope, null);
+        _ = c.LLVMDIBuilderInsertDeclareRecordAtEnd(b.handle, memory, variable, expression, location.handle, entry);
+    }
+
+    /// Describes `value`, a global variable of the module.
+    pub fn global(b: DebugBuilder, value: *Value, v: Variable, symbol: []const u8) void {
+        const expression = c.LLVMDIBuilderCreateExpression(b.handle, &[0]u64{}, 0);
+        const description = c.LLVMDIBuilderCreateGlobalVariableExpression(b.handle, v.file, v.name.ptr, v.name.len, symbol.ptr, symbol.len, v.file, v.line, v.type, 0, expression, null, 0);
+        c.LLVMGlobalSetMetadata(value, 0, description); // "dbg"
+    }
+
+    pub const Encoding = c.DebugEncoding;
+
+    pub fn basicType(b: DebugBuilder, name: []const u8, size: u64, encoding: Encoding) *Metadata {
+        return c.LLVMDIBuilderCreateBasicType(b.handle, name.ptr, name.len, size * 8, encoding, .{});
+    }
+
+    /// Null is for a pointer to anything.
+    pub fn pointerTo(b: DebugBuilder, elem: ?*Metadata) *Metadata {
+        return c.LLVMDIBuilderCreatePointerType(b.handle, elem, 64, 0, 0, "", 0);
+    }
+
+    pub fn arrayOf(b: DebugBuilder, elem: *Metadata, len: u64, size: u64) *Metadata {
+        const range = c.LLVMDIBuilderGetOrCreateSubrange(b.handle, 0, @intCast(len));
+        return c.LLVMDIBuilderCreateArrayType(b.handle, size * 8, 0, elem, &.{range}, 1);
+    }
+
+    /// Another name for a type.
+    pub fn nameFor(b: DebugBuilder, of: *Metadata, name: []const u8, place: Place) *Metadata {
+        return c.LLVMDIBuilderCreateTypedef(b.handle, of, name.ptr, name.len, place.file, place.line, place.file, 0);
+    }
+
+    pub const Place = struct { file: *Metadata, line: u32 = 0 };
+    pub const Field = struct { name: []const u8, type: *Metadata, size: u64, offset: u64 };
+
+    pub fn structType(b: DebugBuilder, arena: Allocator, name: []const u8, place: Place, size: u64, fields: []const Field) Allocator.Error!*Metadata {
+        const members = try arena.alloc(*Metadata, fields.len);
+        for (fields, members) |f, *member| {
+            member.* = c.LLVMDIBuilderCreateMemberType(b.handle, place.file, f.name.ptr, f.name.len, place.file, place.line, f.size * 8, 0, f.offset * 8, .{}, f.type);
+        }
+        return c.LLVMDIBuilderCreateStructType(b.handle, place.file, name.ptr, name.len, place.file, place.line, size * 8, 0, .{}, null, members.ptr, @intCast(members.len), 0, null, "", 0);
+    }
+
+    /// Stands for a type that is not finished. It has to be replaced.
+    pub fn unfinishedType(b: DebugBuilder, name: []const u8, place: Place) *Metadata {
+        const structure = 0x13; // DW_TAG_structure_type
+        return c.LLVMDIBuilderCreateReplaceableCompositeType(b.handle, structure, name.ptr, name.len, place.file, place.file, place.line, 0, 0, 0, .{}, "", 0);
+    }
+
+    pub fn replace(unfinished: *Metadata, by: *Metadata) void {
+        c.LLVMMetadataReplaceAllUsesWith(unfinished, by);
+    }
+
     /// The code in `scope` that is from this file and has the discriminator.
     pub fn fileScope(b: DebugBuilder, scope: *Metadata, of: *Metadata, discriminator: u32) *Metadata {
         return c.LLVMDIBuilderCreateLexicalBlockFile(b.handle, scope, of, discriminator);

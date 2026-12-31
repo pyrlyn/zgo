@@ -95,6 +95,7 @@ pub fn lower(arena: Allocator, gpa: Allocator, verified: *const gsir.File, probl
 /// Whether there is code for an instruction, for some types at least.
 fn isSupported(code: Code) bool {
     return switch (code) {
+        .debugref, .debugaddr => true,
         .phi, .add, .sub, .mul, .quo, .rem, .@"and", .@"or", .xor, .andnot, .shl, .shr => true,
         .eql, .neq, .lss, .leq, .gtr, .geq, .not, .neg, .com, .changetype, .convert => true,
         .local, .load, .store, .slicetoarray, .slice, .fieldaddr, .field, .indexaddr, .index => true,
@@ -489,12 +490,16 @@ const Body = struct {
     records: ?Value = null,
     /// How many functions make calls for records.
     record_functions: u32 = 0,
+    /// Where debuggers find the variables of the source.
+    described: std.AutoHashMapUnmanaged(Described, Value) = .empty,
     /// The number of the first value that each block defines.
     firsts: []u32 = &.{},
     /// The block that is lowered now.
     block: u32 = 0,
     /// The number that the value of the instruction gets.
     next: u32 = 0,
+
+    const Described = struct { name: gsir.String, pos: gsir.Position, from: gsir.Position, type: TypeIndex, is_address: bool };
 
     const Deferred = struct {
         in: *const gsir.Instruction,
@@ -609,6 +614,7 @@ const Body = struct {
         }
         if (i == 0) {
             try body.addVariables();
+            try body.addDescribed();
             if (body.l.closures.hasRecords(body.f)) body.records = try body.zeroed(.ref);
         }
         for (block[phiCount(block)..]) |*in| {
@@ -651,6 +657,61 @@ const Body = struct {
         };
     }
 
+    /// Makes room for what debuggers show, which is not where the program has it:
+    /// a variable can be several values, or none.
+    fn addDescribed(body: *Body) Error!void {
+        const f = body.f;
+        const file = body.l.file;
+        for (f.blocks) |block| for (block) |in| {
+            const variable = switch (in.op) {
+                .debugref, .debugaddr => |variable| variable,
+                else => continue,
+            };
+            const key = body.describedBy(in.op);
+            const entry = try body.described.getOrPut(body.scratch, key);
+            if (entry.found_existing) continue;
+            const t: mir.Type = if (key.is_address) .ref else try body.l.typeOf(key.type);
+            entry.value_ptr.* = if (body.isEmpty(key)) try body.stack(t) else try body.zeroed(t);
+            const is_everywhere = variable.from.file == .none;
+            const parameter = for (f.params, 1..) |name, number| {
+                // The function's own variables have other names.
+                if (is_everywhere and name == variable.name) break number;
+            } else 0;
+            const function = body.l.module.functionAt(body.b.function);
+            try function.variables.append(body.l.module.arena, .{
+                .name = file.string(variable.name),
+                .pos = mirPosition(variable.pos),
+                .from = mirPosition(variable.from),
+                .to = mirPosition(variable.to),
+                .type = @backingInt(key.type),
+                .parameter = @intCast(parameter),
+                .memory = entry.value_ptr.*,
+                .is_address = key.is_address,
+            });
+        };
+    }
+
+    /// LLVM 22 crashes if a variable is a constant without a size, so none gets one.
+    fn isEmpty(body: *Body, key: Described) bool {
+        return !key.is_address and body.l.layouts.of(key.type).size == 0;
+    }
+
+    fn describedBy(body: *Body, op: gsir.Op) Described {
+        switch (op) {
+            inline .debugref, .debugaddr => |variable, tag| {
+                const t = body.typeOf(variable.value);
+                return .{
+                    .name = variable.name,
+                    .pos = variable.pos,
+                    .from = variable.from,
+                    .type = if (tag == .debugaddr) body.l.file.typ(t).pointer else t,
+                    .is_address = tag == .debugaddr,
+                };
+            },
+            else => unreachable,
+        }
+    }
+
     /// The address of memory in the stack that has the zero value when the
     /// function begins. Only for the entry.
     fn zeroed(body: *Body, t: mir.Type) Error!Value {
@@ -679,6 +740,13 @@ const Body = struct {
             },
             .convert => |x| return body.one(try body.conversion(body.typeOf(x), in.type, try body.value(x))),
 
+            .debugref, .debugaddr => |variable| {
+                const by = body.describedBy(in.op);
+                if (body.isEmpty(by)) return &.{};
+                const memory = body.described.get(by).?;
+                // It is a copy that does not count as a reference.
+                try body.effect(.{ .store = .{ .value = try body.value(variable.value), .address = memory } });
+            },
             .local => return body.one(try body.makeLocal(in)),
             .makeclosure => |o| return body.one(try body.makeClosure(o)),
             .new => {

@@ -197,6 +197,8 @@ const (
 	opLoad            Op = 3
 	opStore           Op = 4
 	opPhi             Op = 5
+	opDebugRef        Op = 6
+	opDebugAddr       Op = 7
 	opAdd             Op = 16
 	opSub             Op = 17
 	opMul             Op = 18
@@ -257,6 +259,7 @@ const (
 
 var opNames = [256]string{
 	opLocal: "local", opNew: "new", opLoad: "load", opStore: "store", opPhi: "phi",
+	opDebugRef: "debugref", opDebugAddr: "debugaddr",
 	opAdd: "add", opSub: "sub", opMul: "mul", opQuo: "quo", opRem: "rem",
 	opAnd: "and", opOr: "or", opXor: "xor", opAndNot: "andnot", opShl: "shl", opShr: "shr",
 	opEql: "eql", opNeq: "neq", opLss: "lss", opLeq: "leq", opGtr: "gtr", opGeq: "geq",
@@ -294,7 +297,7 @@ type Instruction struct {
 	// Args holds the operands in the order of the specification. Those of a
 	// select are pairs of channel and value, those of a phi belong to Blocks.
 	Args   []Operand
-	Name   string // of local, new and phi
+	Name   string // of local, new, phi and those for debuggers
 	Blocks []int  // of phi and the terminators
 	Index  int    // of a field or a part of a tuple
 	Assert int    // the type of a typeassert
@@ -303,6 +306,10 @@ type Instruction struct {
 	Target int // the method or builtin of a call
 	Value  Operand
 	Stack  Operand // of a defer
+
+	// Of the variable that debugref and debugaddr are about: where its name is
+	// in the declaration, and where it can be seen if not in the whole function.
+	Decl, From, To Position
 }
 
 // Encode returns the bytes of the file.
@@ -591,6 +598,12 @@ func (w *writer) instruction(in *Instruction) {
 			w.uint(in.Blocks[i])
 			w.op(arg)
 		}
+	case opDebugRef, opDebugAddr:
+		w.op(in.Args[0])
+		w.string(in.Name)
+		w.pos(in.Decl)
+		w.pos(in.From)
+		w.pos(in.To)
 	case opSelect, opTrySelect:
 		w.uint(len(in.Args) / 2)
 		for i := 0; i < len(in.Args); i += 2 {
@@ -636,7 +649,7 @@ func (w *writer) instruction(in *Instruction) {
 // call is 0 if there is no result.
 func (op Op) hasResult() bool {
 	switch op {
-	case opStore, opMapUpdate, opSend, opGo, opDefer, opRunDefers, opJump, opIf, opReturn, opPanic, opPanicRange:
+	case opStore, opDebugRef, opDebugAddr, opMapUpdate, opSend, opGo, opDefer, opRunDefers, opJump, opIf, opReturn, opPanic, opPanicRange:
 		return false
 	}
 	return true

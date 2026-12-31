@@ -52,12 +52,16 @@ That includes everything that needs `os` or `fmt`, so a program can only write t
 With `-g` a debugger can stop on a line of the source and show the backtrace, also through calls that LLVM has inlined.
 On Linux the information is in the executable. On macOS `dsymutil`, which comes with Xcode and its command line tools,
 puts it into `OUTPUT.dSYM` next to it. Functions have the names of `runtime.FuncForPC` (`main.(*T).Method`,
-`main.f.func1`), and `-O0` keeps the code in the order of the source. Variables and types are not in it yet:
+`main.f.func1`), and `-O0` keeps the code in the order of the source.
+
+Variables are in it too: parameters, those of a function and of the functions around it, and those of packages, by their names
+alone. Debuggers show them as in C. A string is a struct with `str` and `len`, a slice one with `array`, `len` and `cap`, an
+interface a pair of pointers, and a map, channel or function one pointer. After `-O1` and above many have no value:
 
 ```bash
 zgo build -O0 -g -o hello .
-lldb -o 'breakpoint set -f main.go -l 9' -o run hello
-gdb -ex 'break main.go:9' -ex run hello
+lldb -o 'breakpoint set -f main.go -l 9' -o run -o 'frame variable' hello
+gdb -ex 'break main.go:9' -ex run -ex 'info locals' hello
 ```
 
 A program that a panic ends prints the stack trace that stock Go prints, also without `-g` and after LLVM has inlined calls.

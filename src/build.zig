@@ -61,7 +61,7 @@ const Options = struct {
 pub fn run(init: std.process.Init, args: []const []const u8, err: *Io.Writer) !u8 {
     const arena = init.arena.allocator();
     const options = try Options.parse(arena, args, err) orelse return 2;
-    const front = try Front.run(init, options.packages, err) orelse return 1;
+    const front = try Front.run(init, options.packages, .{ .variables = options.debug }, err) orelse return 1;
     defer front.deinit();
     if (front.names.len != 1) {
         try err.writeAll("zgo build: name one package, or the files of one\n");

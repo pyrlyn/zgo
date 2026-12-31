@@ -40,6 +40,7 @@ type Config struct {
 	Dir     string   // where to run the go command; "" is the current directory
 	Env     []string // its environment, such as GOOS and GOARCH; nil is os.Environ()
 	Tags    []string // build tags; nil takes them from GOFLAGS
+	Debug   bool     // keep the names of local variables
 	Tests   bool     // also load the test variants of the packages
 	Overlay string   // a file in the format of go build -overlay; "" takes it from GOFLAGS
 }
@@ -60,6 +61,7 @@ func (d Diagnostic) String() string {
 // A Program is the result of loading.
 type Program struct {
 	GOOS, GOARCH string
+	Debug        bool
 	Packages     []*packages.Package // those that match the patterns
 	overlay      map[string][]byte
 }
@@ -155,14 +157,18 @@ func Load(cfg Config, patterns ...string) (*Program, []Diagnostic, error) {
 			cmp.Compare(a.Pos.Column, b.Pos.Column),
 		)
 	})
-	return &Program{goenv.GOOS, goenv.GOARCH, pkgs, overlay}, diags, nil
+	return &Program{goenv.GOOS, goenv.GOARCH, cfg.Debug, pkgs, overlay}, diags, nil
 }
 
 // SSA builds the SSA form of a program that loaded without diagnostics. Every
 // generic function in use is instantiated. The function init of a package only
 // initializes that package, once.
 func (p *Program) SSA() *ssa.Program {
-	prog, _ := ssautil.AllPackages(p.Packages, ssa.InstantiateGenerics|ssa.BareInits)
+	mode := ssa.InstantiateGenerics | ssa.BareInits
+	if p.Debug {
+		mode |= ssa.GlobalDebug
+	}
+	prog, _ := ssautil.AllPackages(p.Packages, mode)
 	prog.Build()
 	return prog
 }

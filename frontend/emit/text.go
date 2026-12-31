@@ -367,6 +367,13 @@ func (p *printer) instruction(in *Instruction) {
 			edges[i] = fmt.Sprintf("b%d: %s", in.Blocks[i], arg(i))
 		}
 		fmt.Fprintf(p, " [%s] %s", strings.Join(edges, ", "), quote(in.Name))
+	case opDebugRef, opDebugAddr:
+		fmt.Fprintf(p, " %s, %s", arg(0), quote(in.Name))
+		for i, at := range []Position{in.Decl, in.From, in.To} {
+			if at.Line > 0 {
+				p.WriteString([]string{" ", " in ", "-"}[i] + strings.TrimSpace(p.pos(at, in.Decl.File)))
+			}
+		}
 	case opTypeAssert, opTypeAssertOk:
 		fmt.Fprintf(p, " %s, %s", arg(0), p.typ(in.Assert))
 	case opMakeClosure:

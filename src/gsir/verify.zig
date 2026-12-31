@@ -540,7 +540,7 @@ const Body = struct {
         return switch (op) {
             .load => |p| !isVariable(values, p),
             .store => |store| !isVariable(values, store.address),
-            .local, .new, .phi, .add, .sub, .mul, .@"and", .@"or", .xor, .andnot => false,
+            .local, .new, .phi, .debugref, .debugaddr, .add, .sub, .mul, .@"and", .@"or", .xor, .andnot => false,
             .lss, .leq, .gtr, .geq, .not, .neg, .com => false,
             .changetype, .convert, .changeinterface, .makeinterface, .typeassertok => false,
             .makeclosure, .makemap, .field, .extract, .range, .next => false,
@@ -754,6 +754,13 @@ const Body = struct {
                     const from: Use = .{ .b = b, .block = @backingInt(edge.block), .recover = false };
                     try from.is(edge.value, in.type);
                 }
+            },
+            .debugref, .debugaddr => |variable| {
+                try b.v.value(if (in.op == .debugaddr) try use.pointer(variable.value) else try use.typ(variable.value));
+                const file = variable.pos.file;
+                if (variable.name == .empty or file == .none) return b.fail("a variable has no name or no position", .{});
+                if (variable.from.file == .none and variable.to.file == .none) return;
+                if (variable.from.file != file or variable.to.file != file) return b.fail("the scope of a variable is in another file", .{});
             },
             .add, .sub, .mul, .quo, .rem, .@"and", .@"or", .xor, .andnot => |binary| {
                 try use.is(binary.x, in.type);

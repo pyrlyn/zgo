@@ -29,6 +29,7 @@ type Program struct {
 	infos map[*types.Package]*info
 	dirs  map[string]string // of packages, and what the names of their files start with
 	names map[string]string // of files
+	refs  map[*ssa.Function]map[ssa.Instruction][]*ssa.DebugRef
 }
 
 // info is what the encoder needs to know about the source of a package.
@@ -53,6 +54,7 @@ func NewProgram(prog *load.Program) *Program {
 		infos: make(map[*types.Package]*info),
 		dirs:  make(map[string]string),
 		names: make(map[string]string),
+		refs:  make(map[*ssa.Function]map[ssa.Instruction][]*ssa.DebugRef),
 	}
 	for pkg := range packages.Postorder(prog.Packages) {
 		if pkg.Types == types.Unsafe {
@@ -473,6 +475,12 @@ func (e *encoder) function(fn *ssa.Function) int {
 	}
 	for v := range fn.Signature.Params().Variables() {
 		entry.Params = append(entry.Params, v.Name())
+	}
+	if fn.Syntax() != nil {
+		// Equal signatures of generic functions have the names of any of them.
+		for i, v := range fn.Params {
+			entry.Params[i] = v.Object().Name()
+		}
 	}
 	for _, v := range fn.FreeVars {
 		entry.Free = append(entry.Free, Variable{v.Name(), e.typ(v.Type())})

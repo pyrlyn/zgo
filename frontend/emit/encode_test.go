@@ -28,7 +28,7 @@ func testEnv(extra ...string) []string {
 }
 
 // loadFiles loads the package at the root of a module.
-func loadFiles(t *testing.T, files []txtar.File) *load.Program {
+func loadFiles(t *testing.T, files []txtar.File, debug bool) *load.Program {
 	t.Helper()
 	dir := t.TempDir()
 	for _, f := range files {
@@ -40,7 +40,7 @@ func loadFiles(t *testing.T, files []txtar.File) *load.Program {
 			t.Fatal(err)
 		}
 	}
-	return mustLoad(t, load.Config{Dir: dir, Env: testEnv()}, ".")
+	return mustLoad(t, load.Config{Dir: dir, Env: testEnv(), Debug: debug}, ".")
 }
 
 func mustLoad(t *testing.T, cfg load.Config, patterns ...string) *load.Program {
@@ -65,7 +65,8 @@ func mustEncode(t *testing.T, p *Program, pkg *packages.Package) *File {
 }
 
 // TestGolden compares the text of small programs with the file want.txt that
-// each has at the end. go test ./emit -update writes it.
+// each has at the end. go test ./emit -update writes it. A program that starts
+// with -g also has the names of local variables.
 func TestGolden(t *testing.T) {
 	programs, err := filepath.Glob("testdata/*.txtar")
 	if err != nil || len(programs) == 0 {
@@ -82,7 +83,8 @@ func TestGolden(t *testing.T) {
 			if last := files[len(files)-1]; last.Name == "want.txt" {
 				files, want = files[:len(files)-1], string(last.Data)
 			}
-			prog := loadFiles(t, files)
+			debug := bytes.HasPrefix(archive.Comment, []byte("-g\n"))
+			prog := loadFiles(t, files, debug)
 			file := mustEncode(t, NewProgram(prog), prog.Packages[0])
 			got := file.Text()
 			if *update {
@@ -95,12 +97,28 @@ func TestGolden(t *testing.T) {
 			}
 
 			// Neither the directory nor another run changes the file.
-			again := loadFiles(t, files)
+			again := loadFiles(t, files, debug)
 			if !bytes.Equal(file.Encode(), mustEncode(t, NewProgram(again), again.Packages[0]).Encode()) {
 				t.Error("the same source in another directory gives other bytes")
 			}
+
+			// The code is the same with the names of variables and without.
+			other := loadFiles(t, files, !debug)
+			if text := mustEncode(t, NewProgram(other), other.Packages[0]).Text(); withoutVariables(text) != withoutVariables(got) {
+				t.Errorf("the names of variables change the code\n%s", diff(t, withoutVariables(got), withoutVariables(text)))
+			}
 		})
 	}
+}
+
+func withoutVariables(text string) string {
+	var code strings.Builder
+	for line := range strings.Lines(text) {
+		if !strings.HasPrefix(line, "  debug") {
+			code.WriteString(line)
+		}
+	}
+	return code.String()
 }
 
 func diff(t *testing.T, want, got string) string {
@@ -140,7 +158,7 @@ func TestExamples(t *testing.T) {
 	prog := loadFiles(t, []txtar.File{
 		{Name: "go.mod", Data: []byte("module ex\n\ngo 1.27\n")},
 		{Name: "ex.go", Data: []byte(strings.Join(source, "\n"))},
-	})
+	}, false)
 	all := mustEncode(t, NewProgram(prog), prog.Packages[0]).Text()
 	for _, text := range texts {
 		if !strings.Contains(all, text+"\n") {
@@ -276,7 +294,7 @@ func TestBytes(t *testing.T) {
 	prog := loadFiles(t, []txtar.File{
 		{Name: "go.mod", Data: []byte("module m\n\ngo 1.27\n")},
 		{Name: "m.go", Data: []byte("package m\n\nvar V int8\n\nfunc F(x int8) { V = x + -100 }\n")},
-	})
+	}, false)
 	got := mustEncode(t, NewProgram(prog), prog.Packages[0]).Encode()
 	want := slices.Concat(
 		[]byte("GSIR"), []byte{1},

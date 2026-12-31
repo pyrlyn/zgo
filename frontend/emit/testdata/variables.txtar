@@ -1,0 +1,342 @@
+-g
+
+-- go.mod --
+module ex
+
+go 1.27
+-- ex.go --
+package ex
+
+import "unsafe"
+
+type T struct{ a, b int }
+
+func (t *T) values(x, _ int, s string) (sum int) {
+	y := x + t.a
+	if y > 3 {
+		x := s + "!"
+		println(x)
+		y = 7
+	}
+	for i := range y {
+		sum += i
+	}
+	return sum + y
+}
+
+func memory(x int, t T) func() int {
+	p := &t
+	var local [4]int
+	local[x] = p.a
+	return func() int {
+		x++
+		n := local[1]
+		return x + n
+	}
+}
+
+func shadows(v any) int {
+	err := 1
+	switch v := v.(type) {
+	case int:
+		err := v
+		return err
+	case string:
+		return len(v)
+	}
+	for i := 0; i < 3; i++ {
+		defer func() { println(i) }()
+	}
+	return err + int(unsafe.Sizeof(err))
+}
+
+func generic[E any](list []E, yield func(E) bool) {
+	for _, e := range list {
+		if !yield(e) {
+			return
+		}
+	}
+}
+
+func over() (last string) {
+	for s := range func(yield func(string) bool) { generic([]string{"a"}, yield) } {
+		last = s
+	}
+	return
+}
+
+func received(c chan int) (n int) {
+	select {
+	case n = <-c:
+		return 1
+	case <-c:
+		return 2
+	case _ = <-c:
+		n = 3
+	}
+	select {
+	case <-c:
+	}
+	return n
+}
+-- want.txt --
+gsir 1 linux/amd64
+package ex ex
+
+type ex.T = struct{ex.a int; ex.b int}  @ex.go:5:6
+
+methods *ex.T:
+  ex.values = @(*ex.T).values
+
+func @(*ex.T).values(t0 *ex.T "t", t1 int "x", t2 int "_", t3 string "s") (int) {  @ex.go:7:13
+b0:
+  debugref t0, "t" @7:7
+  debugref t1, "x" @7:20
+  debugref t3, "s" @7:30
+  t4 = fieldaddr t0, #0 : *int  @8:13
+  t5 = load t4 : int  @8:13
+  t6 = add t1, t5 : int  @8:9
+  debugref t6, "y" @8:2  @8:2
+  t7 = gtr t6, 3 : bool  @9:7
+  if t7, b1, b2
+b1:
+  debugref t3, "s" @7:30  @10:8
+  t8 = add t3, "!" : string  @10:10
+  debugref t8, "x" @10:3 in @9:11-@13:3  @10:3
+  call builtin println(t8)  @11:10
+  debugref 7, "y" @8:2  @12:3
+  jump b2
+b2:
+  t9 = phi [b0: t6, b1: 7] "y" : int  @8:2
+  debugref t9, "y" @8:2  @14:17
+  t10 = lss 0, t9 : bool
+  if t10, b3, b4
+b3:
+  t11 = phi [b2: 0, b3: t13] "sum" : int  @7:41
+  t12 = phi [b2: 0, b3: t14] "rangeint.iter" : int
+  debugref t12, "i" @14:6 in @14:2-@16:3  @14:6
+  t13 = add t11, t12 : int  @15:3
+  debugref t13, "sum" @7:41  @15:3
+  t14 = add t12, 1 : int
+  t15 = lss t14, t9 : bool
+  if t15, b3, b4
+b4:
+  t16 = phi [b2: 0, b3: t13] "sum" : int  @7:41
+  debugref t16, "sum" @7:41  @17:9
+  debugref t9, "y" @8:2  @17:15
+  t17 = add t16, t9 : int  @17:13
+  return t17  @17:2
+}
+
+func @ex.generic[string](t0 []string "list", t1 func(string) (bool) "yield") shared {  @ex.go:46:6
+b0:
+  debugref t0, "list" @46:21
+  debugref t1, "yield" @46:31
+  t2 = call builtin len(t0) : int
+  jump b1
+b1:
+  t3 = phi [b0: -1, b2: t4] "rangeindex" : int
+  t4 = add t3, 1 : int
+  t5 = lss t4, t2 : bool
+  if t5, b2, b3
+b2:
+  t6 = indexaddr t0, t4 : *string  @47:20
+  t7 = load t6 : string
+  debugref t7, "e" @47:9 in @47:2-@51:3  @47:9
+  debugref t1, "yield" @46:31  @48:7
+  t8 = call t1(t7) : bool  @48:12
+  if t8, b1, b4
+b3:
+  return
+b4:
+  return  @49:4
+}
+
+func @ex.init() {
+b0:
+  return
+}
+
+func @ex.memory(t0 int "x", t1 ex.T "t") (func() (int)) {  @ex.go:20:6
+b0:
+  t2 = new int "x" : *int  @20:13
+  debugaddr t2, "x" @20:13
+  store t2, t0
+  t3 = new ex.T "t" : *ex.T  @20:20
+  debugaddr t3, "t" @20:20
+  store t3, t1
+  debugref t3, "p" @21:2  @21:2
+  t4 = new [4]int "local" : *[4]int  @22:6
+  debugaddr t4, "local" @22:6
+  t5 = load t2 : int  @23:8
+  t6 = fieldaddr t3, #0 : *int  @23:15
+  t7 = load t6 : int  @23:15
+  t8 = indexaddr t4, t5 : *int  @23:7
+  store t8, t7  @23:7
+  t9 = makeclosure @ex.memory$1 [t2, t4] : func() (int)
+  return t9  @24:2
+}
+
+func @ex.memory$1() (int) free [t0 *int "x", t1 *[4]int "local"] {  @ex.go:24:9
+b0:
+  debugaddr t0, "x" @20:13
+  debugaddr t1, "local" @22:6
+  t2 = load t0 : int  @25:3
+  t3 = add t2, 1 : int  @25:3
+  store t0, t3  @25:3
+  t4 = indexaddr t1, 1 : *int  @26:13
+  t5 = load t4 : int  @26:13
+  debugref t5, "n" @26:3  @26:3
+  t6 = load t0 : int  @27:10
+  t7 = add t6, t5 : int  @27:12
+  return t7  @27:3
+}
+
+func @ex.over() (string) {  @ex.go:54:6
+b0:
+  t0 = new string "last" : *string  @54:14
+  t1 = new int "jump$2" : *int
+  t2 = makeclosure @ex.over$2 [t1, t0] : func(string) (bool)
+  call @ex.over$1(t2)  @55:11
+  t3 = load t1 : int
+  t4 = eql t3, -1 : bool
+  if t4, b2, b3
+b1:
+  t5 = load t0 : string
+  return t5  @58:2
+b2:
+  panicrange 0
+b3:
+  store t1, -2
+  t6 = eql t3, 0 : bool
+  if t6, b4, b1
+b4:
+  store t1, -2
+  jump b1
+}
+
+func @ex.over$1(t0 func(string) (bool) "yield") {  @ex.go:55:17
+b0:
+  debugref t0, "yield" @55:22
+  t1 = new [1]string "slicelit" : *[1]string  @55:65
+  t2 = indexaddr t1, 0 : *string
+  store t2, "a"  @55:66
+  t3 = slice t1 [_:_:_] : []string  @55:65
+  call @ex.generic[string](t3, t0)  @55:56
+  return
+}
+
+func @ex.over$2(t0 string "") (bool) free [t1 *int "jump$2", t2 *string "last"] loopbody of @ex.over {  @ex.go:55:11
+b0:
+  debugaddr t2, "last" @54:14
+  t3 = load t1 : int
+  t4 = eql t3, 0 : bool
+  if t4, b1, b2
+b1:
+  store t1, -1  @57:2
+  debugref t0, "s" @55:6  @55:6
+  store t2, t0  @56:3
+  store t1, 0  @57:2
+  return true
+b2:
+  panicrange t3
+}
+
+func @ex.received(t0 chan (int) "c") (int) {  @ex.go:61:6
+b0:
+  debugref t0, "c" @61:15
+  t1 = select [recv t0; recv t0; recv t0] : (int, bool, int, int, int)  @62:2
+  t2 = extract t1, #0 : int
+  t3 = eql t2, 0 : bool
+  if t3, b1, b2
+b1:
+  t4 = extract t1, #2 : int
+  debugref t4, "n" @61:28  @63:7
+  return 1  @64:3
+b2:
+  t5 = eql t2, 1 : bool
+  if t5, b3, b4
+b3:
+  return 2  @66:3
+b4:
+  t6 = eql t2, 2 : bool
+  if t6, b5, b6
+b5:
+  t7 = extract t1, #4 : int
+  debugref 3, "n" @61:28  @68:3
+  debugref t0, "c" @61:15  @71:9
+  t8 = recv t0 : int  @71:7
+  return 3  @73:2
+b6:
+  t9 = makeinterface "blocking select matched no case" : interface{}
+  panic t9
+}
+
+func @ex.shadows(t0 interface{} "v") (int) recover b8 {  @ex.go:31:6
+b0:
+  debugref t0, "v" @31:14
+  t1 = local int "" : *int  @31:21
+  debugref 1, "err" @32:2  @32:2
+  t2 = typeassertok t0, int : (int, bool)  @34:2
+  t3 = extract t2, #0 : int
+  t4 = extract t2, #1 : bool
+  if t4, b1, b2
+b1:
+  debugref t3, "v" @33:9 in @34:2-@36:13  @35:10
+  debugref t3, "err" @35:3 in @34:2-@36:13  @35:3
+  store t1, t3  @36:3
+  rundefers  @36:3
+  t5 = load t1 : int
+  return t5  @36:3
+b2:
+  t6 = typeassertok t0, string : (string, bool)  @37:2
+  t7 = extract t6, #0 : string
+  t8 = extract t6, #1 : bool
+  if t8, b3, b4
+b3:
+  debugref t7, "v" @33:9 in @37:2-@38:16  @38:14
+  t9 = call builtin len(t7) : int  @38:13
+  store t1, t9  @38:3
+  rundefers  @38:3
+  t10 = load t1 : int
+  return t10  @38:3
+b4:
+  t11 = new int "i" : *int  @40:6
+  debugaddr t11, "i" @40:6 in @40:2-@42:3
+  store t11, 0  @40:6
+  jump b5
+b5:
+  t12 = phi [b4: t11, b6: t17] "i" : *int  @40:6
+  t13 = load t12 : int  @40:14
+  t14 = lss t13, 3 : bool  @40:16
+  if t14, b6, b7
+b6:
+  t15 = makeclosure @ex.shadows$1 [t12] : func()
+  defer t15()  @41:3
+  t16 = load t12 : int
+  t17 = new int "i" : *int  @40:6
+  debugaddr t17, "i" @40:6 in @40:2-@42:3
+  store t17, t16
+  t18 = load t17 : int  @40:21
+  t19 = add t18, 1 : int  @40:21
+  store t17, t19  @40:21
+  jump b5
+b7:
+  debugref 1, "err" @32:2  @43:9
+  t20 = add 1, 8 : int  @43:13
+  store t1, t20  @43:2
+  rundefers  @43:2
+  t21 = load t1 : int
+  return t21  @43:2
+b8:
+  t22 = load t1 : int
+  return t22
+}
+
+func @ex.shadows$1() free [t0 *int "i"] {  @ex.go:41:9
+b0:
+  debugaddr t0, "i" @40:6
+  t1 = load t0 : int  @41:26
+  call builtin println(t1)  @41:25
+  return
+}

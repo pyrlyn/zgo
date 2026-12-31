@@ -287,7 +287,7 @@ test "malformed files are errors at a byte" {
     // A function whose body has the bytes.
     const function = "\x01\x01\x01\x01\x00\x13\x00\x00\x00\x00"; // to byte 42
     try expectMalformed(globals ++ "\x0e" ++ function ++ "\x03\x01\x01\x00", 43, "recover block 1 of 1");
-    try expectMalformed(globals ++ "\x0f" ++ function ++ "\x04\x00\x01\x01\x06", 46, "unknown instruction 6");
+    try expectMalformed(globals ++ "\x0f" ++ function ++ "\x04\x00\x01\x01\x08", 46, "unknown instruction 8");
     try expectMalformed(globals ++ "\x11" ++ function ++ "\x06\x00\x01\x01\x80\x00\x01", 48, "block 1 of 1");
     try expectMalformed(globals ++ "\x10" ++ function ++ "\x05\x00\x01\x01\x82\x00", 48, "the data ends too early");
     try expectMalformed(globals ++ "\x11" ++ function ++ "\x06\x00\x01\x01\x83\x00\x02", 48, "constant 0 of 0");
@@ -1048,6 +1048,22 @@ test "the rules of composite values" {
     try accept(give(T.chan, .{ .makechan = v(.int) }));
     try reject(give(T.chan, .{ .makechan = .none }), "an operand is missing");
     try reject(give(T.map, .{ .makechan = v(.int) }), "the result is not a channel");
+
+    const variable = struct {
+        fn variable(x: Operand, name: gsir.String, files: [3]u32) gsir.Op.Variable {
+            var places: [3]gsir.Position = undefined;
+            for (&places, files) |*place, file| place.* = if (file == 0) .{} else .{ .file = @fromBackingInt(file), .line = 1, .column = 1 };
+            return .{ .value = x, .name = name, .pos = places[0], .from = places[1], .to = places[2] };
+        }
+    }.variable;
+    try accept(.{ .op = .{ .debugref = variable(v(.int), str("A"), .{ 1, 0, 0 }) } });
+    try accept(.{ .op = .{ .debugaddr = variable(v(T.ptr_int), str("A"), .{ 1, 1, 1 }) } });
+    try reject(.{ .op = .{ .debugref = variable(.none, str("A"), .{ 1, 0, 0 }) } }, "an operand is missing");
+    try reject(.{ .op = .{ .debugaddr = variable(v(.int), str("A"), .{ 1, 0, 0 }) } }, "type 2 is not a pointer");
+    try reject(.{ .op = .{ .debugref = variable(v(.int), .empty, .{ 1, 0, 0 }) } }, "a variable has no name or no position");
+    try reject(.{ .op = .{ .debugref = variable(v(.int), str("A"), .{ 0, 0, 0 }) } }, "a variable has no name or no position");
+    try reject(.{ .op = .{ .debugref = variable(v(.int), str("A"), .{ 1, 1, 0 }) } }, "the scope of a variable is in another file");
+    try reject(.{ .op = .{ .debugref = variable(v(.int), str("A"), .{ 1, 2, 1 }) } }, "the scope of a variable is in another file");
 
     const slice = struct {
         fn slice(t: TypeIndex, x: TypeIndex, low: Operand, high: Operand, max: Operand) Instruction {

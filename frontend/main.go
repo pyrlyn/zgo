@@ -20,10 +20,11 @@ Commands:
   load [-tags list] [-test] [-overlay file] [packages]
            load packages and everything they import, and report errors;
            GOOS and GOARCH select the target, as for the go command
-  encode [-tags list] [-overlay file] [-text] -o directory [packages]
+  encode [-tags list] [-overlay file] [-g] [-text] -o directory [packages]
            load them like that, write each as path.gsir to the directory, and
            print the names of the files of the packages on the command line;
            an upper-case letter in a path becomes ! and the lower-case one;
+           -g also writes the names of local variables, for debuggers;
            -text also writes the text form as path.txt
   version  print the version of Go that built zgo-front
 `
@@ -58,6 +59,7 @@ func runLoad(command string, args []string, stdout, stderr io.Writer) int {
 	if command == "encode" {
 		flags.StringVar(&out, "o", "", "")
 		flags.BoolVar(&text, "text", false, "")
+		flags.BoolVar(&cfg.Debug, "g", false, "")
 	} else {
 		flags.BoolVar(&cfg.Tests, "test", false, "")
 	}

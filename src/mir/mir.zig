@@ -286,6 +286,8 @@ pub const Function = struct {
     /// not in the source.
     title: []const u8 = "",
     pos: Position = .{},
+    /// Those of the source that debuggers show.
+    variables: std.ArrayList(Variable) = .empty,
     /// Other modules can have the function too, and the linker keeps one.
     shared: bool = false,
     /// Empty if the function is somewhere else.
@@ -310,6 +312,23 @@ pub const Function = struct {
         }
         return result;
     }
+};
+
+/// A variable for debuggers. No code reads its memory.
+pub const Variable = struct {
+    name: []const u8,
+    /// Where it is declared.
+    pos: Position,
+    /// Where it can be seen, if not in the whole function.
+    from: Position = .{},
+    to: Position = .{},
+    /// The number that the type has in the source's table.
+    type: u32,
+    /// The number of the parameter that it is, from 1 on, or 0.
+    parameter: u32 = 0,
+    /// The result of a `stack` that has the value, or the address of it.
+    memory: Value,
+    is_address: bool = false,
 };
 
 /// Static data, such as a package-level variable.

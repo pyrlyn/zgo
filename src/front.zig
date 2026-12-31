@@ -15,8 +15,13 @@ pub const Front = struct {
     /// The files of the packages on the command line.
     names: []const []const u8,
 
+    pub const Options = struct {
+        /// Also the names of local variables.
+        variables: bool = false,
+    };
+
     /// Null after it has written what is wrong.
-    pub fn run(init: std.process.Init, packages: []const []const u8, err: *Io.Writer) !?Front {
+    pub fn run(init: std.process.Init, packages: []const []const u8, options: Options, err: *Io.Writer) !?Front {
         const io = init.io;
         const arena = init.arena.allocator();
 
@@ -33,7 +38,9 @@ pub const Front = struct {
 
         const bin = try std.process.executableDirPathAlloc(io, arena);
         var argv: std.ArrayList([]const u8) = .empty;
-        try argv.appendSlice(arena, &.{ try std.fs.path.join(arena, &.{ bin, "zgo-front" }), "encode", "-o", work, "--" });
+        try argv.appendSlice(arena, &.{ try std.fs.path.join(arena, &.{ bin, "zgo-front" }), "encode", "-o", work });
+        if (options.variables) try argv.append(arena, "-g");
+        try argv.append(arena, "--");
         try argv.appendSlice(arena, packages);
         const result = std.process.run(arena, io, .{ .argv = argv.items }) catch |e| {
             try err.print("zgo: cannot run {s}: {t}\n", .{ argv.items[0], e });
