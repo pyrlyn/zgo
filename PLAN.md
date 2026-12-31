@@ -1139,7 +1139,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 
 - [x] [T19](#t19-heap-allocator-with-interior-pointer-lookup) Heap allocator with interior-pointer lookup ([#19](https://github.com/pyrlyn/zgo/issues/19)). Depends on: T04, T14
 - [x] [T20](#t20-retain-release-and-typed-destruction) Retain, release and typed destruction ([#20](https://github.com/pyrlyn/zgo/issues/20)). Depends on: T10, T19
-- [ ] [T21](#t21-ownership-pass-insert-retains-and-releases-in-mir) Ownership pass: insert retains and releases in MIR ([#21](https://github.com/pyrlyn/zgo/issues/21)). Depends on: T20, T58
+- [x] [T21](#t21-ownership-pass-insert-retains-and-releases-in-mir) Ownership pass: insert retains and releases in MIR ([#21](https://github.com/pyrlyn/zgo/issues/21)). Depends on: T20, T58
 - [ ] [T22](#t22-counted-memory-operations-for-aggregates-and-globals) Counted memory operations for aggregates and globals ([#22](https://github.com/pyrlyn/zgo/issues/22)). Depends on: T21
 - [ ] [T23](#t23-rc-debug-mode-leaks-double-frees-and-use-after-free) RC debug mode: leaks, double frees and use-after-free ([#23](https://github.com/pyrlyn/zgo/issues/23)). Depends on: T20
 - [ ] [T24](#t24-remove-redundant-reference-count-operations) Remove redundant reference-count operations ([#24](https://github.com/pyrlyn/zgo/issues/24)). Depends on: T21, T22, T23

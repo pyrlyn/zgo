@@ -10,8 +10,8 @@ tags:
 
 The compiler and the runtime have to agree on how values and types look in memory.
 [runtime/abi.zig](../runtime/abi.zig) is the only definition: the runtime uses its types, and the compiler asks Zig for
-the offsets of their fields. This note says what they mean, and how the runtime counts references. Programs do not use the
-counts yet: the compiler does not place them until T21 ([PLAN.md, section 6](../PLAN.md#6-arc-memory-model)).
+the offsets of their fields. This note says what they mean, and how the runtime counts references. [[mir#Counting]]
+says where the compiler places the counts ([PLAN.md, section 6](../PLAN.md#6-arc-memory-model)).
 
 Every target has 64-bit little-endian words, and so does the computer on which zgo runs.
 
@@ -120,6 +120,11 @@ a large object, and keeps the rest:
 - The scheduler will do it for a P that is idle (T31).
 
 `ZGODEBUG=releasebudget=N` in the environment of a program sets another budget, and 0 means no limit.
+
+**Leaks.** With `ZGODEBUG=leakcheck=1` a program that comes to its end releases what the variables of its packages refer to,
+frees everything without a budget, and exits with code 2 if objects are left. Only objects in reference cycles may be, until
+there is a collector for those. The variables are cleared by a function that the driver makes, `zgo_clear_variables`. All
+programs in `test/run` run like that, unless they say that they are `cyclic`.
 
 **Threads.** `Objects` has the cache of the heap, the list and a counter of the objects that exist. Only one thread can use it at
 a time, and the scheduler will give one to each P. Objects can be released by any of them. A pointer that two threads read and write
