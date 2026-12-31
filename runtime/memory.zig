@@ -1,11 +1,15 @@
-//! Objects on the heap. Nothing is freed until T19 and T20.
+//! Objects on the heap. Nothing is freed until T20.
 
 const std = @import("std");
 const abi = @import("abi.zig");
+const heap = @import("alloc/heap.zig");
 const Type = abi.Type;
 
 /// What a program can address. No object is larger.
 pub const max_size = 1 << 48;
+
+/// The scheduler (T31) will give each P one. Until then a program has one thread.
+var cache: heap.Cache = .{};
 
 /// Every object without a size has this address.
 var nothing: u8 = 0;
@@ -34,11 +38,12 @@ pub fn allocate(t: *const Type, size: u64) [*]u8 {
     if (size == 0) return @ptrCast(&nothing);
     if (size > max_size) outOfMemory();
     const len = @sizeOf(abi.Header) + size;
-    const memory = std.heap.smp_allocator.rawAlloc(len, .of(abi.Header), @returnAddress()) orelse outOfMemory();
-    @memset(memory[0..len], 0);
-    const header: *abi.Header = @ptrCast(@alignCast(memory));
+    const memory = cache.allocate(len) orelse outOfMemory();
+    const bytes: [*]u8 = @ptrFromInt(memory.address);
+    if (!memory.is_zero) @memset(bytes[0..len], 0);
+    const header: *abi.Header = @ptrCast(@alignCast(bytes));
     header.* = .{ .count = 1, .type = t };
-    return memory + @sizeOf(abi.Header);
+    return bytes + @sizeOf(abi.Header);
 }
 
 pub fn outOfMemory() noreturn {

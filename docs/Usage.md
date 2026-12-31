@@ -146,14 +146,15 @@ The benchmark of [[arc-cost|the T04 spike]]. Run it through the build:
 
 ```
 zig build bench-arc-cost
+zig build bench-heap
 zig build arc-cost -- report samples.tsv
 ```
 
 `bench-arc-cost` runs the full benchmark with 10 samples and prints them as tab-separated
-values. `arc-cost -- <arguments>` passes the arguments to the program:
+values. `bench-heap` does the same for the workloads that compare the [[heap]] with other allocators. `arc-cost -- <arguments>` passes the arguments to the program:
 
 ```
-usage: arc-cost bench <go program> <samples> <small|full>
+usage: arc-cost bench <go program> <samples> <small|full|heap>
        arc-cost report <samples.tsv>
        arc-cost one <workload> <variant> <a> <b>
        arc-cost counts

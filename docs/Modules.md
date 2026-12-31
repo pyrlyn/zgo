@@ -155,13 +155,13 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 ## Runtime
 
 - **Path:** [runtime](../runtime)
-- **Purpose:** the part of a compiled program that is not Go. It has no scheduler yet, and never frees memory.
+- **Purpose:** the part of a compiled program that is not Go. It has no scheduler yet, and never frees an object.
 - **Files:** `entry.zig` is the root of the static library `libzgort.a`, with the function `main` and the arguments of the
   program. `runtime.zig` has everything else, and is the root of the tests. `abi.zig` declares what the compiler and the runtime share, and is also a module
   of the compiler. `compare.zig` has the comparisons and hashes to which type descriptors refer, `interface.zig` finds and keeps itabs, `arithmetic.zig` has the
-  division of complex numbers, `memory.zig` new objects, `slice.zig` and `string.zig` what Go does with slices and
-  strings, `print.zig` the builtins `print` and `println`, `panic.zig` the end of a program after a panic, and
-  `trace.zig` its stack trace.
+  division of complex numbers, `memory.zig` new objects, `alloc/heap.zig` the memory for them, which [[heap]] describes,
+  `slice.zig` and `string.zig` what Go does with slices and strings, `print.zig` the builtins `print` and `println`,
+  `panic.zig` the end of a program after a panic, and `trace.zig` its stack trace.
 - **Depends on:** the Zig standard library, and libc for the start of the program.
 - **Tests:** in the files, and the programs of [test/run](../test/run) and [test/entry](../test/entry).
 
@@ -201,10 +201,10 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 ## ARC cost benchmark
 
 - **Path:** [test/bench/arc-cost](../test/bench/arc-cost)
-- **Purpose:** the measurements of task T04. It is not the runtime's allocator.
+- **Purpose:** the measurements of task T04, and those of the runtime's [[heap]].
 - **Files:** `heap.zig` holds the run-time part (size-class slabs, three ways to find an object
   from an interior pointer, the object header, counts and an iterative drop). `workloads.zig`
-  holds the workloads, `main.go` the same algorithms on the stock Go runtime, and `main.zig` the
+  holds the workloads, `objects.zig` those that compare allocators, `main.go` the same algorithms on the stock Go runtime, and `main.zig` the
   driver with the commands `bench`, `report`, `one` and `counts`.
 - **Depends on:** the Zig standard library and libc; `main.go` on the Go standard library.
 - [[arc-cost]] explains the method and the results. [[Usage#arc-cost]] shows how to run it.
@@ -219,7 +219,7 @@ These directories hold only a `.gitkeep` file. Their intended contents are in
 | `src/analysis` | Call graph, escape analysis, cycle types, summaries |
 | `src/arc` | Retain and release insertion, optimizer, balance checker |
 | `src/link` | Linking, which `src/build.zig` leaves to `zig cc` so far |
-| `runtime/{alloc,rc,cycle,sched,chan,select,map,iface,reflect,netpoll,timer,os}` | The Zig runtime |
+| `runtime/{rc,cycle,sched,chan,select,map,iface,reflect,netpoll,timer,os}` | The Zig runtime |
 | `overlay` | Go sources that replace `GOROOT` packages |
 | `third_party/goroot` | A pinned `GOROOT/src` snapshot, or a fetched one |
 | `test/{golden,diff,gotest,fuzz}` | Further test suites |

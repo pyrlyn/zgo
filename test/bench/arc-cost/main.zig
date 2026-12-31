@@ -1,7 +1,8 @@
 //! Measures the cost of ARC for T04. docs/spikes/arc-cost.md explains the
-//! method and the results.
+//! method and the results. The workloads `objects`, `large` and `pass` compare the
+//! runtime's heap with others, which docs/heap.md describes.
 //!
-//!   arc-cost bench <go program> <samples> <small|full>
+//!   arc-cost bench <go program> <samples> <small|full|heap>
 //!       Runs every workload in every variant, each in its own process, and
 //!       prints the raw samples as tab-separated values.
 //!   arc-cost report <samples.tsv>
@@ -16,6 +17,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const heap_zig = @import("heap.zig");
 const workloads = @import("workloads.zig");
+const objects = @import("objects.zig");
 const Heap = heap_zig.Heap;
 const Rc = heap_zig.Rc;
 const Writer = std.Io.Writer;
@@ -50,6 +52,9 @@ const Kind = enum {
     pairs,
     lookup,
     @"lookup-chain",
+    objects,
+    large,
+    pass,
 
     /// What one unit of work is, for the tables.
     fn unit(kind: Kind) []const u8 {
@@ -61,6 +66,8 @@ const Kind = enum {
             .shared, .@"shared-block" => "operation of one thread",
             .pairs => "retain and release",
             .lookup, .@"lookup-chain" => "lookup",
+            .objects, .large => "object",
+            .pass => "object of one pair of threads",
         };
     }
 };
@@ -76,7 +83,7 @@ const Workload = struct {
         return switch (workload.kind) {
             .trees => @floatFromInt(treeNodes(workload.a)),
             .list, .sort => a * b,
-            .map, .shared, .@"shared-block", .pairs => b,
+            .map, .shared, .@"shared-block", .pairs, .objects, .large, .pass => b,
             .lookup, .@"lookup-chain" => b * lookup_pointers,
         };
     }
@@ -120,6 +127,14 @@ const full = [_]Workload{
     .{ .kind = .@"lookup-chain", .a = 65536, .b = 25 },
 };
 
+const for_heap = [_]Workload{
+    .{ .kind = .objects, .a = 1000, .b = 50_000_000 },
+    .{ .kind = .objects, .a = 1_000_000, .b = 20_000_000 },
+    .{ .kind = .large, .a = 100, .b = 20_000 },
+    .{ .kind = .pass, .a = 1, .b = 10_000_000 },
+    .{ .kind = .pass, .a = 4, .b = 10_000_000 },
+};
+
 const small = [_]Workload{
     .{ .kind = .trees, .a = 8, .b = 0 },
     .{ .kind = .list, .a = 1000, .b = 10 },
@@ -130,6 +145,9 @@ const small = [_]Workload{
     .{ .kind = .pairs, .a = 0, .b = 64_000 },
     .{ .kind = .lookup, .a = 16, .b = 1 },
     .{ .kind = .@"lookup-chain", .a = 16, .b = 1 },
+    .{ .kind = .objects, .a = 100, .b = 50_000 },
+    .{ .kind = .large, .a = 10, .b = 100 },
+    .{ .kind = .pass, .a = 2, .b = 10_000 },
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -141,8 +159,12 @@ pub fn main(init: std.process.Init) !void {
 
     if (args.len == 5 and std.mem.eql(u8, args[1], "bench")) {
         const samples = try std.fmt.parseInt(usize, args[3], 10);
-        const scale = std.meta.stringToEnum(enum { small, full }, args[4]) orelse usage();
-        try bench(init, args[0], args[2], samples, if (scale == .full) &full else &small, out);
+        const scale = std.meta.stringToEnum(enum { small, full, heap }, args[4]) orelse usage();
+        try bench(init, args[0], args[2], samples, switch (scale) {
+            .small => &small,
+            .full => &full,
+            .heap => &for_heap,
+        }, out);
     } else if (args.len == 3 and std.mem.eql(u8, args[1], "report")) {
         const text = try std.Io.Dir.cwd().readFileAlloc(init.io, args[2], arena, .unlimited);
         try report(arena, text, out);
@@ -161,7 +183,7 @@ pub fn main(init: std.process.Init) !void {
 
 fn usage() noreturn {
     std.debug.print(
-        \\usage: arc-cost bench <go program> <samples> <small|full>
+        \\usage: arc-cost bench <go program> <samples> <small|full|heap>
         \\       arc-cost report <samples.tsv>
         \\       arc-cost one <workload> <variant> <a> <b>
         \\       arc-cost counts
@@ -179,6 +201,8 @@ fn variantsOf(kind: Kind) []const []const u8 {
         .shared, .@"shared-block" => &(sharing_names ++ .{"go"}),
         .pairs => &(names[first_naive..].* ++ .{ "biased-owner", "biased-other" }),
         .lookup, .@"lookup-chain" => &.{ "pagemap", "flat", "slab" },
+        .objects, .large => &.{ "heap", "none", "smp", "go", "go-1p" },
+        .pass => &.{ "heap", "none", "smp", "go" },
     };
 }
 
@@ -240,7 +264,7 @@ fn one(
 ) !void {
     // The number of keys and the number of slabs are divisors.
     switch (workload.kind) {
-        .map, .lookup, .@"lookup-chain" => if (workload.a == 0) usage(),
+        .map, .lookup, .@"lookup-chain", .objects, .large => if (workload.a == 0) usage(),
         else => {},
     }
     heap_zig.init();
@@ -301,6 +325,18 @@ fn one(
                 }
             }
             usage();
+        },
+        .objects, .large, .pass => switch (std.meta.stringToEnum(objects.Allocator, variant) orelse usage()) {
+            inline else => |allocator| {
+                clock.start();
+                const checksum = try switch (workload.kind) {
+                    .objects => objects.replace(allocator, workload.a, 64, workload.b),
+                    .large => objects.replace(allocator, workload.a, 1 << 17, workload.b),
+                    else => objects.pass(allocator, workload.a, workload.b),
+                };
+                clock.stop();
+                return clock.print(checksum, out);
+            },
         },
     }
 }

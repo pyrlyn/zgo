@@ -432,8 +432,9 @@ panic?) feed the interprocedural parts and are cached per package.
   by the scheduler in slices, so a single `release` never causes an
   unbounded pause on a latency-sensitive goroutine. Configurable
   (`ZGODEBUG=releasebudget=N`, `0` = always synchronous).
-- Allocator: per-P (processor) caches of size-class pages, mimalloc-style
-  free lists, returning pages to the OS with `madvise` after idle time.
+- Allocator: per-P (processor) caches of size-class pages with free lists.
+  An object freed on another P goes to a list of the page's owner. Pages go
+  back to the OS with `madvise` after idle time ([docs/heap.md](docs/heap.md)).
 
 ### 6.7 Concurrency and races
 
@@ -1134,7 +1135,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 
 **Phase 3: ARC memory model**
 
-- [ ] [T19](#t19-heap-allocator-with-interior-pointer-lookup) Heap allocator with interior-pointer lookup ([#19](https://github.com/pyrlyn/zgo/issues/19)). Depends on: T04, T14
+- [x] [T19](#t19-heap-allocator-with-interior-pointer-lookup) Heap allocator with interior-pointer lookup ([#19](https://github.com/pyrlyn/zgo/issues/19)). Depends on: T04, T14
 - [ ] [T20](#t20-retain-release-and-typed-destruction) Retain, release and typed destruction ([#20](https://github.com/pyrlyn/zgo/issues/20)). Depends on: T10, T19
 - [ ] [T21](#t21-ownership-pass-insert-retains-and-releases-in-mir) Ownership pass: insert retains and releases in MIR ([#21](https://github.com/pyrlyn/zgo/issues/21)). Depends on: T20, T58
 - [ ] [T22](#t22-counted-memory-operations-for-aggregates-and-globals) Counted memory operations for aggregates and globals ([#22](https://github.com/pyrlyn/zgo/issues/22)). Depends on: T21

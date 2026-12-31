@@ -18,6 +18,7 @@ repository as it is today; the design and the task list live in the plan.
 
 - [[gsir|GSIR version 1]]: the file between the frontend and the backend. `zgo-front` writes it, `zgo dump gsir` reads it.
 - [[arc|Memory layout and type descriptors]]: what the compiler and the runtime have to agree on.
+- [[heap|The heap]]: how the runtime gets memory for objects and finds the object of any address inside it.
 - [[mir|MIR]]: the form of a program in which references are counted, with every operation.
 - [[abi|Calls]]: how compiled functions pass values to each other and to the runtime.
 

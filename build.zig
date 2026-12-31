@@ -149,7 +149,17 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("runtime/runtime.zig"),
         .target = target,
         .optimize = optimize,
+        .link_libc = true,
     }) })).step);
+    // The same tests of the heap, with ThreadSanitizer.
+    const heap_tsan_test = b.addTest(.{ .name = "heap-tsan", .root_module = b.createModule(.{
+        .root_source_file = b.path("runtime/alloc/heap.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .sanitize_thread = true,
+    }) });
+    test_step.dependOn(&b.addRunArtifact(heap_tsan_test).step);
 
     const harness_module = b.createModule(.{
         .root_source_file = b.path("test/harness.zig"),
@@ -179,6 +189,7 @@ pub fn build(b: *std.Build) void {
             .target = target,
             .optimize = .ReleaseFast,
             .link_libc = true,
+            .imports = &.{.{ .name = "runtime_heap", .module = b.createModule(.{ .root_source_file = b.path("runtime/alloc/heap.zig") }) }},
         }),
     });
     const arc_cost_go_build = b.addSystemCommand(&.{ "go", "build", "-o" });
@@ -193,6 +204,14 @@ pub fn build(b: *std.Build) void {
     arc_cost_run.has_side_effects = true;
     b.step("bench-arc-cost", "Measure the cost of ARC and print the samples (about 15 minutes)")
         .dependOn(&arc_cost_run.step);
+
+    const heap_run = b.addRunArtifact(arc_cost);
+    heap_run.addArg("bench");
+    heap_run.addFileArg(arc_cost_go);
+    heap_run.addArgs(&.{ "10", "heap" });
+    heap_run.has_side_effects = true;
+    b.step("bench-heap", "Compare the runtime's heap with others and print the samples (about 5 minutes)")
+        .dependOn(&heap_run.step);
 
     const arc_cost_other = b.addRunArtifact(arc_cost);
     arc_cost_other.addPassthruArgs();
