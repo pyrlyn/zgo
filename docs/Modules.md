@@ -135,7 +135,8 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 - **Debug information:** [title.zig](../src/lower/title.zig) gives functions the names of `gc`, as if that inlined nothing.
   [debug.zig](../src/codegen/llvm/debug.zig) makes DWARF 4 from them and from the positions of MIR. Its language is C99, because LLDB
   skips the functions of a language that it does not know, such as Go. Positions have the paths of `-trimpath`; `zgo-front encode`
-  writes the real directories to the file `:directories`, which has them for the DWARF. Without `-g` the linker removes it.
+  writes the real directories to the file `:directories`, which has them for the DWARF. Without `-g`
+  the linker for macOS removes it, and a Linux program keeps the lines.
 - **Stack traces:** after LLVM's passes, `Debug.numberCalls` gives each place with a call in a function a number, and
   LLVM writes these numbers into the line table as discriminators. [lines.zig](../src/codegen/llvm/lines.zig) reads them back
   from the object, and [table.zig](../src/codegen/llvm/table.zig) makes a second object with the
