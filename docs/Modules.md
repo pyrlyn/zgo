@@ -226,6 +226,6 @@ These directories hold only a `.gitkeep` file. Their intended contents are in
 | `src/analysis` | Cycle types, devirtualization |
 | `src/arc` | Retain and release insertion, optimizer, balance checker |
 | `src/link` | Linking, which `src/build.zig` leaves to `zig cc` so far |
-| `runtime/{cycle,select,map,iface,reflect,netpoll,timer,os}` | The Zig runtime |
+| `runtime/{cycle,map,iface,reflect,netpoll,timer,os}` | The Zig runtime |
 | `third_party/goroot` | A pinned `GOROOT/src` snapshot, or a fetched one |
 | `test/{golden,diff,gotest,fuzz}` | Further test suites |

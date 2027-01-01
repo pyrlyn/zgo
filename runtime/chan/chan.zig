@@ -13,7 +13,7 @@ const Goroutine = goroutine.Goroutine;
 const Type = abi.Type;
 
 /// The object of a channel.
-const Chan = extern struct {
+pub const Chan = extern struct {
     /// Room for `cap` elements, or null without any. Those that are not in use are zero, so
     /// the last reference to the channel releases what nobody has received.
     buffer: ?[*]u8 = null,
@@ -27,7 +27,7 @@ const Chan = extern struct {
     /// of the system is for. Nobody has it for long.
     mutex: std.atomic.Mutex = .unlocked,
     is_closed: bool = false,
-    /// Only one of these has goroutines.
+    /// Only one of these has goroutines, apart from those of a `select`.
     senders: List = .{},
     receivers: List = .{},
 
@@ -54,7 +54,7 @@ const Chan = extern struct {
         std.debug.assert(@offsetOf(Chan, "buffer") == 0);
     }
 
-    fn lock(c: *Chan) void {
+    pub fn lock(c: *Chan) void {
         rc.check(@intFromPtr(c), @sizeOf(Chan));
         var tries: u32 = 0;
         while (!c.mutex.tryLock()) : (tries +%= 1) {
@@ -63,7 +63,7 @@ const Chan = extern struct {
         }
     }
 
-    fn unlock(c: *Chan) void {
+    pub fn unlock(c: *Chan) void {
         c.mutex.unlock();
     }
 
@@ -82,7 +82,7 @@ const Chan = extern struct {
 
     /// The address of the element behind `i` others.
     fn at(c: *const Chan, i: u64) [*]u8 {
-        // Both are smaller than `cap`, or equal to it.
+        // Neither is larger than `cap`.
         const place = c.first + i;
         return c.buffer.? + (if (place < c.cap) place else place - c.cap) * c.elem.size;
     }
@@ -108,32 +108,102 @@ const Chan = extern struct {
     fn copy(c: *const Chan, to: [*]u8, from: [*]const u8) void {
         @memcpy(to[0..c.elem.size], from);
     }
+
+    fn takeFrom(c: *const Chan, to: [*]u8, sender: *Waiter) void {
+        c.copy(to, sender.value);
+        if (sender.selection != null) memory.retainAll(c.elem, to, c.elem.size);
+        sender.is_done = true;
+    }
+
+    // These need the lock, and return null if the goroutine has to wait.
+
+    /// Sends the value, with its references. The channel must not be closed.
+    pub fn trySend(c: *Chan, value: [*]const u8) ?Partner {
+        if (c.receivers.pop()) |receiver| {
+            c.copy(receiver.value, value);
+            receiver.is_done = true;
+            return .{ .waiter = receiver };
+        }
+        if (c.len.load(.monotonic) == c.cap) return null;
+        c.put(value);
+        return .{};
+    }
+
+    /// Receives a value, with its references. A closed channel has to wait if it is empty.
+    pub fn tryReceive(c: *Chan, to: [*]u8) ?Partner {
+        if (c.len.load(.monotonic) > 0) {
+            c.take(to);
+            const sender = c.senders.pop() orelse return .{};
+            // All the room was in use until now.
+            const len = c.len.load(.monotonic);
+            c.takeFrom(c.at(len), sender);
+            c.len.store(len + 1, .monotonic);
+            return .{ .waiter = sender };
+        }
+        const sender = c.senders.pop() orelse return null;
+        c.takeFrom(to, sender);
+        return .{ .waiter = sender };
+    }
+};
+
+/// What an operation that is done has to let go on, if there is something.
+pub const Partner = struct {
+    waiter: ?*Waiter = null,
+
+    /// Without the lock of any channel.
+    pub fn goOn(partner: Partner) void {
+        // The note is gone as soon as the goroutine runs.
+        if (partner.waiter) |waiter| scheduler.makeReady(waiter.goroutine);
+    }
 };
 
 /// A goroutine that waits. It is in its stack.
-const Waiter = struct {
+pub const Waiter = extern struct {
     goroutine: *Goroutine,
     /// The value to send, or room for the one to receive.
     value: [*]u8,
-    is_done: bool = false,
+    /// Of a `select`, which keeps the references of a value to send.
+    selection: ?*Selection = null,
     next: ?*Waiter = null,
+    previous: ?*Waiter = null,
+    is_done: bool = false,
+};
+
+/// A `select` that waits in several lists.
+pub const Selection = extern struct {
+    /// The first one that somebody has found.
+    chosen: std.atomic.Value(?*Waiter) = .init(null),
 };
 
 /// The first one waits for the longest time.
-const List = extern struct {
+pub const List = extern struct {
     first: ?*Waiter = null,
     last: ?*Waiter = null,
 
-    fn push(list: *List, waiter: *Waiter) void {
+    pub fn push(list: *List, waiter: *Waiter) void {
+        waiter.next = null;
+        waiter.previous = list.last;
         if (list.last) |last| last.next = waiter else list.first = waiter;
         list.last = waiter;
     }
 
+    /// Nobody else gets the same goroutine from another channel.
     fn pop(list: *List) ?*Waiter {
-        const waiter = list.first orelse return null;
-        list.first = waiter.next;
-        if (waiter.next == null) list.last = null;
-        return waiter;
+        while (list.first) |waiter| {
+            list.remove(waiter);
+            const selection = waiter.selection orelse return waiter;
+            if (selection.chosen.cmpxchgStrong(null, waiter, .acq_rel, .monotonic) == null) return waiter;
+        }
+        return null;
+    }
+
+    /// Does nothing if the list does not have it any more.
+    pub fn remove(list: *List, waiter: *Waiter) void {
+        if (waiter.previous == null and list.first != waiter) return;
+        if (waiter.previous) |previous| previous.next = waiter.next else list.first = waiter.next;
+        if (waiter.next) |next| next.previous = waiter.previous else list.last = waiter.previous;
+        waiter.next = null;
+        waiter.previous = null;
     }
 };
 
@@ -150,20 +220,18 @@ export fn zgo_make_chan(elem: *const Type, cap: i64) callconv(.c) *Chan {
 export fn zgo_send(channel: ?*Chan, value: [*]u8) callconv(.c) void {
     const c = channel orelse scheduler.block(.send_to_nil);
     c.lock();
-    if (c.is_closed) failClosed(c);
-    if (c.receivers.pop()) |receiver| {
-        c.copy(receiver.value, value);
-        return finish(c, receiver);
+    if (c.is_closed) {
+        c.unlock();
+        failClosed();
     }
-    if (c.len.load(.monotonic) < c.cap) {
-        c.put(value);
-        return c.unlock();
+    if (c.trySend(value)) |partner| {
+        c.unlock();
+        return partner.goOn();
     }
-    if (!c.wait(&c.senders, .send, value)) fail("send on closed channel", .{});
+    if (!c.wait(&c.senders, .send, value)) failClosed();
 }
 
-fn failClosed(c: *Chan) noreturn {
-    c.unlock();
+pub fn failClosed() noreturn {
     fail("send on closed channel", .{});
 }
 
@@ -172,34 +240,15 @@ fn failClosed(c: *Chan) noreturn {
 export fn zgo_receive(channel: ?*Chan, value: [*]u8) callconv(.c) u32 {
     const c = channel orelse scheduler.block(.receive_from_nil);
     c.lock();
-    if (c.len.load(.monotonic) > 0) {
-        c.take(value);
-        const sender = c.senders.pop() orelse {
-            c.unlock();
-            return 1;
-        };
-        // All the room was in use until now.
-        c.put(sender.value);
-        finish(c, sender);
-        return 1;
-    }
-    if (c.senders.pop()) |sender| {
-        c.copy(value, sender.value);
-        finish(c, sender);
+    if (c.tryReceive(value)) |partner| {
+        c.unlock();
+        partner.goOn();
         return 1;
     }
     if (!c.is_closed) return @intFromBool(c.wait(&c.receivers, .receive, value));
     c.unlock();
     @memset(value[0..c.elem.size], 0);
     return 0;
-}
-
-/// Unlocks the channel, and lets the goroutine go on whose value was used.
-fn finish(c: *Chan, waiter: *Waiter) void {
-    waiter.is_done = true;
-    c.unlock();
-    // The note is gone as soon as the goroutine runs.
-    scheduler.makeReady(waiter.goroutine);
 }
 
 export fn zgo_close(channel: ?*Chan) callconv(.c) void {
@@ -210,21 +259,20 @@ export fn zgo_close(channel: ?*Chan) callconv(.c) void {
         fail("close of closed channel", .{});
     }
     c.is_closed = true;
-    const senders = c.senders;
-    const receivers = c.receivers;
-    c.senders = .{};
-    c.receivers = .{};
-    c.unlock();
-    // Nobody else knows the lists now. The goroutines panic, or have zero values.
-    var next = receivers.first;
-    while (next) |waiter| {
-        next = waiter.next;
-        @memset(waiter.value[0..c.elem.size], 0);
-        scheduler.makeReady(waiter.goroutine);
+    // They have zero values now, or panic.
+    var waiting: List = .{};
+    while (c.receivers.pop()) |receiver| {
+        @memset(receiver.value[0..c.elem.size], 0);
+        waiting.push(receiver);
     }
-    next = senders.first;
+    while (c.senders.pop()) |sender| waiting.push(sender);
+    c.unlock();
+    var next = waiting.first;
     while (next) |waiter| {
         next = waiter.next;
+        // A `select` looks whether it still has to remove it from a list.
+        waiter.next = null;
+        waiter.previous = null;
         scheduler.makeReady(waiter.goroutine);
     }
 }

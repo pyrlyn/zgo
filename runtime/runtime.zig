@@ -11,6 +11,7 @@ pub const stack = @import("sched/stack.zig");
 comptime {
     _ = @import("arithmetic.zig");
     _ = @import("chan/chan.zig");
+    _ = @import("chan/select.zig");
     _ = @import("compare.zig");
     _ = @import("interface.zig");
     _ = memory;
