@@ -316,6 +316,19 @@ pub const PrintItem = extern struct {
     pub const What = enum(u64) { bool, int, uint, float32, float64, complex64, complex128, string, pointer, slice, interface };
 };
 
+/// A case of a `select`, in the frame of the function.
+pub const SelectCase = extern struct {
+    /// It never is ready if this is null.
+    channel: ?*anyopaque,
+    /// What to send, whose references stay counted for the function, or zeros where the value to
+    /// receive goes with its references.
+    value: [*]u8,
+    /// 1 if it sends, and otherwise 0.
+    sends: u64,
+    /// For the runtime.
+    others: [7]u64,
+};
+
 /// What an index has to be in range of. The compiler gives it to the panic.
 pub const BoundsCheck = packed struct(u32) {
     of: enum(u8) {

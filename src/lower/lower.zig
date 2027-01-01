@@ -115,8 +115,7 @@ fn isSupported(code: Code) bool {
         .changeinterface, .makeinterface => true,
         .makemap => false,
         .lookup, .lookupok, .mapupdate => false,
-        .makechan, .recv, .recvok, .send => true,
-        .select, .trysel => false,
+        .makechan, .recv, .recvok, .send, .select, .trysel => true,
         .go => true,
         .panic => false,
     };
@@ -165,6 +164,7 @@ const Runtime = enum {
     zgo_close,
     zgo_chan_len,
     zgo_chan_cap,
+    zgo_select,
 
     fn signature(f: Runtime) mir.Signature {
         const f64s: []const mir.Typed = &.{ .{ .type = .f64 }, .{ .type = .f64 }, .{ .type = .f64 }, .{ .type = .f64 } };
@@ -203,8 +203,9 @@ const Runtime = enum {
             .zgo_go_of_nil, .zgo_block => panic(&.{}),
             .zgo_make_chan => known(&.{ descriptor, size }, &.{object}),
             .zgo_send => changing(&.{ address, address }),
-            // This one cannot use `changing`, as it has a result.
+            // These cannot use `changing`, as they have results.
             .zgo_receive => .{ .params = &.{ address, address }, .results = &.{int}, .nounwind = true, .c_abi = true },
+            .zgo_select => .{ .params = &.{ address, size, int }, .results = &.{ size, int }, .nounwind = true, .c_abi = true },
             .zgo_close => changing(&.{address}),
             .zgo_chan_len, .zgo_chan_cap => known(&.{address}, &.{size}),
         };
@@ -559,6 +560,8 @@ const Body = struct {
     /// The values in the new arrays that only an `append` uses, by the number of their
     /// slices. Then there is no array.
     appended: std.AutoHashMapUnmanaged(u32, []const Operand) = .empty,
+    /// Blocks that the program never gets to.
+    impossible: std.DynamicBitSetUnmanaged = .{},
     /// What would make these arrays.
     skipped: std.AutoHashMapUnmanaged(*const gsir.Instruction, void) = .empty,
     /// The second store of a swap, for which there is nothing left to do.
@@ -586,11 +589,6 @@ const Body = struct {
 
     fn lower(body: *Body) Error!void {
         const f = body.f;
-        for (f.blocks) |block| for (block) |in| {
-            body.moveOn(in);
-            if (isEndless(in.op)) break;
-            if (!isSupported(in.op)) return body.l.unsupported("{t}", .{in.op});
-        };
         body.firsts = try body.scratch.alloc(u32, f.blocks.len);
         body.types = try f.localTypes(body.scratch, body.l.file);
         var count: u32 = @intCast(body.l.file.typ(f.type).func.params.len + f.free.len);
@@ -607,6 +605,16 @@ const Body = struct {
                 next += 1;
             };
         }
+        body.impossible = try .initEmpty(body.scratch, f.blocks.len);
+        for (f.blocks) |block| {
+            if (body.neverElse(block[block.len - 1].op)) |to| body.impossible.set(@backingInt(to));
+        }
+        for (f.blocks, 0..) |block, i| for (block) |in| {
+            if (body.impossible.isSet(i)) break;
+            body.moveOn(in);
+            if (isEndless(in.op)) break;
+            if (!isSupported(in.op)) return body.l.unsupported("{t}", .{in.op});
+        };
         body.locals = try body.scratch.alloc([]const Value, body.types.len);
         body.not_null = try .initEmpty(body.scratch, body.types.len);
         try body.findConcatenated();
@@ -754,6 +762,7 @@ const Body = struct {
             try body.addDescribed();
             if (body.l.closures.hasRecords(body.f)) body.records = try body.counting(.ref);
         }
+        if (body.impossible.isSet(i)) return body.end(.@"unreachable");
         for (block[phiCount(block)..]) |*in| {
             body.moveOn(in.*);
             body.b.pos = mirPosition(in.pos);
@@ -773,6 +782,24 @@ const Body = struct {
     /// A `select` without cases, which waits forever. go/ssa adds a panic.
     fn isEndless(op: gsir.Op) bool {
         return op == .select and op.select.len == 0;
+    }
+
+    /// Where a branch goes if a `select` that waits has chosen none of its cases, which
+    /// cannot be. go/ssa compares the index with each case and adds a panic.
+    fn neverElse(body: *const Body, op: gsir.Op) ?gsir.Block {
+        if (op != .@"if" or op.@"if".cond.kind() != .local) return null;
+        const condition = body.definitions[op.@"if".cond.index()] orelse return null;
+        if (condition.op != .eql or condition.op.eql.x.kind() != .local or condition.op.eql.y.kind() != .constant) return null;
+        const part = body.definitions[condition.op.eql.x.index()] orelse return null;
+        if (part.op != .extract or part.op.extract.index != 0) return null;
+        const made = body.definitions[part.op.extract.x.index()] orelse return null;
+        if (made.op != .select) return null;
+        const number = switch (body.l.file.constants[condition.op.eql.y.index()].value) {
+            .zero => 0,
+            .int => |x| x,
+            else => return null,
+        };
+        return if (number + 1 == made.op.select.len) op.@"if".@"else" else null;
     }
 
     /// Whether the instruction gives an address that is not null. If it has an
@@ -956,6 +983,7 @@ const Body = struct {
             .send => |o| try body.send(o),
             .recv => |c| return (try body.receive(c))[0..1],
             .recvok => |c| return body.receive(c),
+            .select, .trysel => |cases| return body.choose(cases, in.op == .select),
             .range => |x| {
                 if (body.l.file.underlying(body.typeOf(x)) != .string) return body.l.unsupported("a loop over a value of type {s}", .{body.l.symbols.text(body.typeOf(x))});
                 const parts = try body.partsOf(try body.value(x));
@@ -1244,8 +1272,56 @@ const Body = struct {
         const t = try body.l.typeOf(file.typ(file.underlying(body.typeOf(channel))).chan.elem);
         const address = try body.stack(t);
         const was_sent = (try body.callRuntime(.zgo_receive, &.{ try body.value(channel), address }))[0];
-        const v = try body.add(if (body.l.module.hasReferences(t)) .{ .take = .{ .address = address } } else .{ .load = .{ .address = address } }, t);
-        return body.scratch.dupe(Value, &.{ v, try body.add(.{ .trunc = .{ .a = was_sent } }, .i1) });
+        return body.scratch.dupe(Value, &.{ try body.received(t, address), try body.add(.{ .trunc = .{ .a = was_sent } }, .i1) });
+    }
+
+    /// A value that the runtime has put into memory.
+    fn received(body: *Body, t: mir.Type, address: Value) Allocator.Error!Value {
+        return body.add(if (body.l.module.hasReferences(t)) .{ .take = .{ .address = address } } else .{ .load = .{ .address = address } }, t);
+    }
+
+    /// The index of the case, whether it received a value that was sent, and the values.
+    fn choose(body: *Body, cases: []const gsir.Op.Case, waits: bool) Error![]const Value {
+        const file = body.l.file;
+        const size = @sizeOf(abi.SelectCase);
+        const item = try body.l.module.aggregateType(.{ .array = .{ .len = @divExact(size, 8), .elem = .i64 } });
+        const all = try body.stack(try body.l.module.aggregateType(.{ .array = .{ .len = cases.len, .elem = item } }));
+        var kept: std.ArrayList(Value) = .empty;
+        const Place = struct { type: mir.Type, address: Value };
+        var places: std.ArrayList(Place) = .empty;
+        for (cases, 0..) |case, i| {
+            const operand = switch (case) {
+                .recv => |c| c,
+                .send => |o| o.chan,
+            };
+            const c = try body.value(operand);
+            try kept.append(body.scratch, c);
+            const address = switch (case) {
+                .recv => address: {
+                    const t = try body.l.typeOf(file.typ(file.underlying(body.typeOf(operand))).chan.elem);
+                    // That is what the cases have that are not chosen.
+                    const address = try body.spill(try body.add(.zero, t));
+                    try places.append(body.scratch, .{ .type = t, .address = address });
+                    break :address address;
+                },
+                .send => |o| address: {
+                    const v = try body.value(o.value);
+                    try kept.append(body.scratch, v);
+                    break :address try body.spill(v);
+                },
+            };
+            const to = try body.offset(all, i * size);
+            try body.effect(.{ .store = .{ .value = c, .address = try body.offset(to, @offsetOf(abi.SelectCase, "channel")) } });
+            try body.effect(.{ .store = .{ .value = address, .address = try body.offset(to, @offsetOf(abi.SelectCase, "value")) } });
+            try body.effect(.{ .store = .{ .value = try body.int(.i64, @intFromBool(case == .send)), .address = try body.offset(to, @offsetOf(abi.SelectCase, "sends")) } });
+        }
+        const chosen = try body.callRuntime(.zgo_select, &.{ all, try body.int(.i64, @intCast(cases.len)), try body.int(.i32, @intFromBool(waits)) });
+        for (kept.items) |v| try body.keep(v);
+        const results = try body.scratch.alloc(Value, 2 + places.items.len);
+        results[0] = chosen[0];
+        results[1] = try body.add(.{ .trunc = .{ .a = chosen[1] } }, .i1);
+        for (results[2..], places.items) |*result, place| result.* = try body.received(place.type, place.address);
+        return results;
     }
 
     /// Keeps the objects of a value alive until here.

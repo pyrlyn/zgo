@@ -670,8 +670,8 @@ overlays that call into it (§11.3).
   stack). Algorithm from `gc`: random poll order (fairness), lock all
   channels in address order (deadlock avoidance), check readiness, enqueue
   on all, park, dequeue from the rest on wakeup.
-- Single-case and default-only `select` statements are lowered to direct
-  non-blocking channel operations.
+- go/ssa turns a `select` with one case and no `default` into the operation of
+  the channel, and one without cases only parks the goroutine.
 
 ### 9.5 Defer, panic, recover
 
@@ -926,7 +926,7 @@ zgo/
 │   ├── codegen/llvm/       # MIR → LLVM IR, debug info
 │   └── link/
 ├── runtime/                # Zig runtime
-│   ├── alloc/  rc/  cycle/  sched/  chan/  select/  map/  str/
+│   ├── alloc/  rc/  cycle/  sched/  chan/  map/  str/
 │   ├── iface/  panic/  reflect/  netpoll/  timer/  os/
 ├── overlay/                # Go sources replacing GOROOT packages
 ├── third_party/goroot/     # pinned GOROOT/src snapshot (or fetched)
@@ -1164,7 +1164,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 - [x] [T30](#t30-goroutine-stacks-and-context-switching) Goroutine stacks and context switching ([#30](https://github.com/pyrlyn/zgo/issues/30)). Depends on: T14
 - [x] [T31](#t31-multi-threaded-goroutine-scheduler) Multi-threaded goroutine scheduler ([#31](https://github.com/pyrlyn/zgo/issues/31)). Depends on: T30
 - [x] [T32](#t32-channels) Channels ([#32](https://github.com/pyrlyn/zgo/issues/32)). Depends on: T22, T31
-- [ ] [T33](#t33-select) Select ([#33](https://github.com/pyrlyn/zgo/issues/33)). Depends on: T32
+- [x] [T33](#t33-select) Select ([#33](https://github.com/pyrlyn/zgo/issues/33)). Depends on: T32
 - [ ] [T34](#t34-panic-recover-and-goexit-with-correct-releases) Panic, recover and Goexit with correct releases ([#34](https://github.com/pyrlyn/zgo/issues/34)). Depends on: T17, T21
 - [ ] [T35](#t35-maps) Maps ([#35](https://github.com/pyrlyn/zgo/issues/35)). Depends on: T16, T22
 - [ ] [T36](#t36-timers-and-network-polling) Timers and network polling ([#36](https://github.com/pyrlyn/zgo/issues/36)). Depends on: T31

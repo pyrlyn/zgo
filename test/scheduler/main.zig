@@ -60,6 +60,7 @@ const Channel = opaque {
     extern fn zgo_send(c: *Channel, value: *?*Object) callconv(.c) void;
     extern fn zgo_receive(c: *Channel, value: *?*Object) callconv(.c) u32;
     extern fn zgo_close(c: *Channel) callconv(.c) void;
+    extern fn zgo_select(cases: [*]abi.SelectCase, count: u64, waits: u32) callconv(.c) extern struct { index: i64, received: u32 };
 
     fn send(c: *Channel, object: ?*Object) void {
         var value = object;
@@ -80,14 +81,16 @@ extern fn zgo_set_processors(n: i64) callconv(.c) i64;
 extern fn zgo_goroutine_count() callconv(.c) i64;
 
 const waiters = 20;
+/// They use a channel in one direction and the next one in the other, whichever is ready.
+const selectors = 6;
 const rounds = 200;
 
-/// With room for 0 to 3 objects. Each has `waiters` goroutines on both sides.
+/// With room for 0 to 3 objects. Each has the same number of goroutines on both sides.
 var channels: [16]*Channel = undefined;
 var sent: std.atomic.Value(u64) = .init(0);
 var received: std.atomic.Value(u64) = .init(0);
 /// What is left to do. The last one wakes the first goroutine.
-var working: std.atomic.Value(u32) = .init(2 * channels.len * waiters);
+var working: std.atomic.Value(u32) = .init(channels.len * (2 * waiters + selectors));
 
 fn stress(first: ?*anyopaque) void {
     assert(first == null);
@@ -97,6 +100,9 @@ fn stress(first: ?*anyopaque) void {
             scheduler.spawn(&send, c.*, 0);
             scheduler.spawn(&receive, c.*, 0);
         }
+    }
+    for (&channels) |*c| {
+        for (0..selectors) |_| scheduler.spawn(&exchange, @ptrCast(c), 0);
     }
     scheduler.zgo_end_init();
     const processors = zgo_set_processors(0);
@@ -126,11 +132,7 @@ fn send(argument: ?*anyopaque) void {
     if (id % 8 == 0) zgo_lock_thread();
     const thread = std.Thread.getCurrentId();
     for (0..rounds) |_| {
-        var list: ?*Object = null;
-        for (0..random.random().uintLessThan(u32, 20)) |_| {
-            list = .init(list, random.next());
-            _ = sent.fetchAdd(list.?.value, .monotonic);
-        }
+        const list = makeList(&random);
         if (random.random().uintLessThan(u32, 10) == 0) scheduler.yield();
         c.send(list);
         if (id % 8 == 0) assert(std.Thread.getCurrentId() == thread);
@@ -142,13 +144,64 @@ fn send(argument: ?*anyopaque) void {
     _ = working.fetchSub(1, .release);
 }
 
+fn makeList(random: *std.Random.Xoroshiro128) ?*Object {
+    var list: ?*Object = null;
+    for (0..random.random().uintLessThan(u32, 20)) |_| {
+        list = .init(list, random.next());
+        _ = sent.fetchAdd(list.?.value, .monotonic);
+    }
+    return list;
+}
+
+fn useList(list: ?*Object) void {
+    var next = list;
+    while (next) |object| : (next = object.next) _ = received.fetchAdd(object.value, .monotonic);
+    if (list) |object| memory.objects().release(@intFromPtr(object));
+}
+
+fn exchange(argument: ?*anyopaque) void {
+    const out: **Channel = @ptrCast(@alignCast(argument));
+    const in = &channels[(out - &channels[0]) ^ 1];
+    var random: std.Random.Xoroshiro128 = .init(goroutine.current().?.id);
+    var to_send: u32 = rounds;
+    var to_receive: u32 = rounds;
+    var list = makeList(&random);
+    while (to_send > 0 or to_receive > 0) {
+        var got: ?*Object = null;
+        var cases: [3]abi.SelectCase = .{
+            .{ .channel = if (to_send > 0) out.* else null, .value = @ptrCast(&list), .sends = 1, .others = undefined },
+            .{ .channel = if (to_receive > 0) in.* else null, .value = @ptrCast(&got), .sends = 0, .others = undefined },
+            // Nobody has to choose it.
+            .{ .channel = if (to_receive > 0) in.* else null, .value = @ptrCast(&got), .sends = 0, .others = undefined },
+        };
+        const waits = random.random().boolean();
+        const result = Channel.zgo_select(&cases, cases.len, @intFromBool(waits));
+        switch (result.index) {
+            -1 => {
+                assert(!waits);
+                scheduler.yield();
+            },
+            0 => {
+                // The channel has its own reference now.
+                if (list) |object| memory.objects().release(@intFromPtr(object));
+                to_send -= 1;
+                list = if (to_send > 0) makeList(&random) else null;
+            },
+            1, 2 => {
+                assert(result.received == 1);
+                useList(got);
+                to_receive -= 1;
+            },
+            else => unreachable,
+        }
+    }
+    _ = working.fetchSub(1, .release);
+}
+
 fn receive(argument: ?*anyopaque) void {
     const c: *Channel = @ptrCast(argument);
     for (0..rounds) |i| {
-        const list = c.receive() orelse fail("the channel is closed", .{});
-        var next = list;
-        while (next) |object| : (next = object.next) _ = received.fetchAdd(object.value, .monotonic);
-        if (list) |object| memory.objects().release(@intFromPtr(object));
+        useList(c.receive() orelse fail("the channel is closed", .{}));
         // One that never waits for others.
         if (i == rounds / 2) scheduler.spawn(&shortLived, null, 0);
     }

@@ -576,6 +576,11 @@ fn printDeadlock(w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.flush();
 }
 
+/// A random number less than `below`.
+pub fn randomBelow(below: u32) u32 {
+    return ownThread().random.random().uintLessThan(u32, below);
+}
+
 /// The goroutine of `main` can use any thread from now on, unless it has locked one.
 pub export fn zgo_end_init() callconv(.c) void {
     const g = goroutine.current().?;
