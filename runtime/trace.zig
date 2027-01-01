@@ -3,27 +3,96 @@
 
 const std = @import("std");
 const abi = @import("abi.zig");
+const goroutine = @import("sched/goroutine.zig");
 const Writer = std.Io.Writer;
 
 /// The functions of the program, which entry.zig sets.
 pub var functions: abi.FunctionLists = .{};
-/// The frame pointer of `main`, where traces end. A program without it, such as
-/// those of tests, has no traces.
-pub var last_frame: usize = 0;
 
-/// Prints the calls that led to the frame `first`, as an uncaught panic does.
+/// So many calls are printed at each end of a long trace, as in stock Go.
+const max_calls = 50;
+
+/// Prints the calls that led to the frame `first`, as an uncaught panic does. Only
+/// goroutines have traces.
 pub fn print(w: *Writer, first: usize) Writer.Error!void {
-    if (last_frame == 0) return;
-    try w.writeAll("\ngoroutine 1 [running]:\n");
-    var frame = first;
-    while (frame != 0 and frame < last_frame) {
-        const saved: *const [2]usize = @ptrFromInt(frame);
-        // The call is before the address to which it returns.
-        if (find(saved[1] - 1)) |found| try found.print(w);
-        // The stack grows down.
-        if (saved[0] <= frame) break;
-        frame = saved[0];
+    return printCalls(w, .{ .frame = first });
+}
+
+/// The same for code that a signal has stopped. `address` is behind its instruction. If
+/// its frame is not in the chain yet, `return_address` is the place after its call.
+pub fn printFrom(w: *Writer, address: usize, return_address: ?usize, frame: usize) Writer.Error!void {
+    return printCalls(w, .{ .frame = frame, .first = .{ address, return_address orelse 0 } });
+}
+
+fn printCalls(w: *Writer, calls: Calls) Writer.Error!void {
+    const g = goroutine.current orelse return;
+    try w.print("\ngoroutine {d} [running]:\n", .{g.id});
+    var all = calls;
+    var count: usize = 0;
+    while (all.next()) |_| count += 1;
+    all = calls;
+    for (0..count) |i| {
+        const call = all.next().?;
+        if (count > 2 * max_calls and i >= max_calls and i < count - max_calls) {
+            if (i == max_calls) try w.print("...{d} frames elided...\n", .{count - 2 * max_calls});
+            continue;
+        }
+        try call.print(w);
     }
+}
+
+/// The calls of Go in the stack of the current goroutine, from the last one on.
+const Calls = struct {
+    /// Addresses after calls that come before those in the frames, or 0.
+    first: [2]usize = @splat(0),
+    frame: usize,
+    /// The function at the last address, and the number of the next place in it, or 0.
+    function: Found = undefined,
+    place: u32 = 0,
+
+    fn next(calls: *Calls) ?Call {
+        while (calls.place == 0) {
+            // The call is before the address to which it returns.
+            calls.function = find((calls.take() orelse return null) -% 1) orelse continue;
+            calls.place = calls.function.placeNumber();
+        }
+        const place = calls.function.placeAt(calls.place);
+        // A call that is inlined comes before the one of the function around it.
+        calls.place = place.caller;
+        return .{ .function = calls.function, .place = place };
+    }
+
+    fn take(calls: *Calls) ?usize {
+        for (&calls.first) |*address| if (address.* != 0) {
+            defer address.* = 0;
+            return address.*;
+        };
+        const frame = calls.frame;
+        // Code of C can use the register for something else.
+        if (!goroutine.current.?.stack.contains(frame) or frame % @alignOf(usize) != 0) return null;
+        const saved: *const [2]usize = @ptrFromInt(frame);
+        // The stack grows down.
+        calls.frame = if (saved[0] > frame) saved[0] else 0;
+        return saved[1];
+    }
+};
+
+const Call = struct {
+    function: Found,
+    place: Place,
+
+    fn print(call: Call, w: *Writer) Writer.Error!void {
+        const f = call.function;
+        try w.print("{s}(...)\n\t{s}:{d}", .{ f.string(call.place.function), f.string(call.place.file), call.place.line });
+        if (call.place.caller == 0) try w.print(" +0x{x}", .{f.offset + 1});
+        try w.writeByte('\n');
+    }
+};
+
+/// Where the code of the function at an address begins.
+pub fn startOf(address: usize) ?usize {
+    const found = find(address) orelse return null;
+    return address - found.offset;
 }
 
 const Found = struct {
@@ -31,31 +100,29 @@ const Found = struct {
     lines: [*]const u8,
     offset: u32,
 
-    /// Prints the function, and before it those whose calls are inlined there.
-    fn print(found: Found, w: *Writer) Writer.Error!void {
+    /// The number of the place at the offset, or 0.
+    fn placeNumber(found: Found) u32 {
         var r: Decoder = .{ .next = found.lines };
         _ = r.int(); // The size of the code.
-        const place_count = r.int();
-        const places = r;
-        for (0..place_count) |_| _ = Place.read(&r);
-
+        for (0..r.int()) |_| _ = Place.read(&r);
         var number: u32 = 0;
         var start: u32 = 0;
         for (0..r.int()) |_| {
             start += r.int();
             const next = r.int();
-            if (start > found.offset) break;
+            // A signal can stop a function before its first statement.
+            if (start > found.offset and number != 0) break;
             number = next;
         }
-        while (number != 0) {
-            var all = places;
-            for (1..number) |_| _ = Place.read(&all);
-            const place: Place = .read(&all);
-            try w.print("{s}(...)\n\t{s}:{d}", .{ found.string(place.function), found.string(place.file), place.line });
-            if (place.caller == 0) try w.print(" +0x{x}", .{found.offset + 1});
-            try w.writeByte('\n');
-            number = place.caller;
-        }
+        return number;
+    }
+
+    fn placeAt(found: Found, number: u32) Place {
+        var r: Decoder = .{ .next = found.lines };
+        _ = r.int();
+        _ = r.int(); // How many there are.
+        for (1..number) |_| _ = Place.read(&r);
+        return .read(&r);
     }
 
     fn string(found: Found, offset: u32) []const u8 {

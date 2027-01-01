@@ -21,10 +21,11 @@ programs are then in `zig-out/bin`.
 Usage: zgo <command>
 
 Commands:
-  build [-o file] [-O0|-O1|-O2|-O3] [-g] [package or files]
+  build [-o file] [-O0|-O1|-O2|-O3] [-g] [-stack=size] [package or files]
            make an executable from a main package and what it imports;
            the default is -O2 and the package in the current directory
            -g keeps what a debugger needs
+           -stack sets the size of the stacks of goroutines
   dump gsir [packages]
            print what the frontend makes of the packages, as text;
            GOOS and GOARCH select the target, as for the go command
@@ -76,6 +77,10 @@ main.(*list).at(...)
 main.main(...)
 	/home/me/hello/main.go:15 +0x44
 ```
+
+A goroutine has a stack of 256 KiB, and that of `main` has 8 MiB. `-stack=1MiB` chooses another size for a program, and
+`ZGOSTACK=1MiB` in the environment for one run, from 64 KiB to 1 GiB. A stack does not grow: a goroutine that needs more ends the
+program with the error `stack overflow` of stock Go. [[goroutines]] has the details.
 
 `zgo dump gsir` runs the `zgo-front` next to it on the packages, checks the [[gsir|GSIR]] files and
 prints their text form. Without packages it takes the one in the current directory, as the go

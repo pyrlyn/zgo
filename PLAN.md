@@ -611,16 +611,20 @@ overlays that call into it (§11.3).
 
 - **Stackful coroutines.** Context switch is a small assembly routine per
   target (callee-saved registers + stack pointer), written in Zig inline
-  asm.
+  asm. Not `std.Io.fiber`: with Zig 0.17.1 its callers can lose `x30` on
+  AArch64.
 - **Stacks cannot be copied** (there is no GC pointer map to fix up
   pointers into a moved stack). Instead each goroutine gets a **virtual
   reservation** (default 256 KiB on 64-bit, configurable per program with
   the `-stack=` build flag or `ZGOSTACK=` at run time; Go has no per-goroutine
   stack size API, so neither does zgo), committed lazily by the OS, with a
-  guard page that turns overflow into a Go `runtime: goroutine stack
+  guard of 64 KiB that turns overflow into a Go `runtime: goroutine stack
   exceeds limit` fatal error (stack overflow in Go is fatal, not a
   recoverable panic, so semantics match). Stacks are pooled and
-  `madvise`-d on reuse.
+  `madvise`-d when many are free. Variables of more than 16 KiB are on the heap.
+- Linux before 6.13 allows about 32,000 goroutines with its default
+  `vm.max_map_count`, as each guard divides a mapping. Later versions have
+  guards inside a mapping (`MADV_GUARD_INSTALL`).
 - Memory cost: one committed page minimum per goroutine (4 KiB on Linux,
   16 KiB on Apple Silicon) versus 2–8 KiB in `gc`; a million goroutines
   reserve 256 GiB of address space (fine within 47-bit user space) and
@@ -1152,7 +1156,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 
 **Phase 4: Concurrency and runtime**
 
-- [ ] [T30](#t30-goroutine-stacks-and-context-switching) Goroutine stacks and context switching ([#30](https://github.com/pyrlyn/zgo/issues/30)). Depends on: T14
+- [x] [T30](#t30-goroutine-stacks-and-context-switching) Goroutine stacks and context switching ([#30](https://github.com/pyrlyn/zgo/issues/30)). Depends on: T14
 - [ ] [T31](#t31-multi-threaded-goroutine-scheduler) Multi-threaded goroutine scheduler ([#31](https://github.com/pyrlyn/zgo/issues/31)). Depends on: T30
 - [ ] [T32](#t32-channels) Channels ([#32](https://github.com/pyrlyn/zgo/issues/32)). Depends on: T22, T31
 - [ ] [T33](#t33-select) Select ([#33](https://github.com/pyrlyn/zgo/issues/33)). Depends on: T32

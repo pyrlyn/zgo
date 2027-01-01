@@ -27,6 +27,10 @@ var builtinNames = map[string]string{
 	"ssa:wrapnilchk": "wrapnilchk", "ssa:deferstack": "deferstack",
 }
 
+// maxLocalSize is the size in bytes of the largest variable on the stack. The smallest
+// stack is four times as large.
+const maxLocalSize = 16 << 10
+
 // body encodes the blocks of a function.
 func (e *encoder) body(fn *ssa.Function) {
 	outer := fn
@@ -436,7 +440,8 @@ func (b *body) instruction(in ssa.Instruction) Instruction {
 	switch in := in.(type) {
 	case *ssa.Alloc:
 		i.Op, i.Name = opLocal, in.Comment
-		if in.Heap {
+		// Goroutines have small stacks, which cannot grow.
+		if in.Heap || b.sizes.Sizeof(in.Type().Underlying().(*types.Pointer).Elem()) > maxLocalSize {
 			i.Op = opNew
 		}
 	case *ssa.Phi:

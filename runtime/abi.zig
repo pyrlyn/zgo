@@ -273,6 +273,39 @@ pub const Reflection = extern struct {
     };
 };
 
+/// Below the stack of a goroutine are so many bytes that nothing can use, so that a stack
+/// that is too small ends the program. Code whose frames are larger than half of that has
+/// to use their pages in order. No system for zgo has larger pages.
+pub const stack_guard = 64 << 10;
+
+/// Of the stacks that goroutines get, in bytes.
+pub const stack_size = struct {
+    pub const default = 256 << 10;
+    pub const min = 64 << 10;
+    /// Stacks of stock Go cannot grow beyond about so much.
+    pub const max = 1 << 30;
+    pub const allowed = "a size from 64KiB to 1GiB, such as 512KiB";
+
+    /// What a user has chosen.
+    pub fn parse(text: []const u8) ?u64 {
+        const size = std.fmt.parseIntSizeSuffix(text, 10) catch return null;
+        return if (size >= min and size <= max) size else null;
+    }
+
+    test parse {
+        for ([_]struct { []const u8, ?u64 }{
+            .{ "65536", 64 << 10 },
+            .{ "1MiB", 1 << 20 },
+            .{ "1GiB", 1 << 30 },
+            .{ "63KiB", null },
+            .{ "1025MiB", null },
+            .{ "-1MiB", null },
+            .{ "much", null },
+            .{ "", null },
+        }) |case| try std.testing.expectEqual(case[1], parse(case[0]));
+    }
+};
+
 /// A value that `print` writes.
 pub const PrintItem = extern struct {
     what: What,
