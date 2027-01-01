@@ -14,6 +14,7 @@ comptime {
     _ = @import("chan/select.zig");
     _ = @import("compare.zig");
     _ = @import("interface.zig");
+    _ = @import("map/map.zig");
     _ = memory;
     _ = @import("panic.zig");
     _ = @import("print.zig");
@@ -28,7 +29,9 @@ test {
     _ = trace;
     _ = @import("alloc/heap.zig");
     _ = @import("interface.zig");
+    _ = @import("map/map.zig");
     _ = @import("print.zig");
+    _ = @import("random.zig");
     _ = rc;
     _ = goroutine;
     _ = @import("sched/queue.zig");

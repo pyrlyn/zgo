@@ -165,7 +165,7 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
   division of complex numbers, `memory.zig` new objects, `rc/objects.zig` [[arc#Counts|their counts]], `rcdebug.zig` and `rc/debug.zig` [[arc#Debugging|the checks of them]], and
   `alloc/heap.zig` the memory for them, which [[heap]] describes, `slice.zig` and `string.zig` what Go does with slices
   and strings, `print.zig` the builtins `print` and `println`, `panic.zig` panics, `recover` and `Goexit`, and
-  `trace.zig` its stack trace. `sched/` has the stacks of [[goroutines]], the switch between them and the scheduler, and `chan/` has [[channels]].
+  `trace.zig` its stack trace. `sched/` has the stacks of [[goroutines]], the switch between them and the scheduler, `chan/` has [[channels]], and `map/` has [[maps]], for which `random.zig` makes random numbers.
 - **Depends on:** the Zig standard library, and libc for the start of the program.
 - **Tests:** in the files, and the programs of [test/run](../test/run) and [test/entry](../test/entry).
   [test/stack](../test/stack) overflows stacks, [test/goroutines](../test/goroutines) parks 100,000 goroutines, and
@@ -227,6 +227,6 @@ These directories hold only a `.gitkeep` file. Their intended contents are in
 | `src/analysis` | Cycle types, devirtualization |
 | `src/arc` | Retain and release insertion, optimizer, balance checker |
 | `src/link` | Linking, which `src/build.zig` leaves to `zig cc` so far |
-| `runtime/{cycle,map,iface,reflect,netpoll,timer,os}` | The Zig runtime |
+| `runtime/{cycle,iface,reflect,netpoll,timer,os}` | The Zig runtime |
 | `third_party/goroot` | A pinned `GOROOT/src` snapshot, or a fetched one |
 | `test/{golden,diff,gotest,fuzz}` | Further test suites |
