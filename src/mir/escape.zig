@@ -278,6 +278,12 @@ const runtime: std.StaticStringMap(Runtime) = .initComptime(.{
     .{ "zgo_string_to_runes", .nothing },
     .{ "zgo_runes_to_string", .nothing },
     .{ "zgo_print", .nothing },
+    .{ "zgo_map_find", .nothing },
+    .{ "zgo_map_delete", .nothing },
+    .{ "zgo_map_len", .nothing },
+    .{ "zgo_map_clear", .nothing },
+    .{ "zgo_map_range", .nothing },
+    .{ "zgo_map_next", .nothing },
 });
 
 /// Where an address can lead to: an object or memory in the stack that the function makes,

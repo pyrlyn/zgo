@@ -64,7 +64,7 @@ A comparison never uses the address of an itab, only the types in it, because tw
 | `unit`, `pointer_bytes`, `pointers` | the bitmap, see below |
 | `hash` | a number for tables of types |
 | `flags` | `direct`: an interface holds the value itself. `cycle_capable`: an object can be in a reference cycle. Until T59 analyses the program, that is every type with references |
-| `drop` | releases what an object has and the bitmap does not say, for types of the runtime such as maps. Always null so far |
+| `drop` | releases what an object has and the bitmap does not say, for types of the runtime. Always null so far |
 | `comparison`, `parts` | how `==` and map keys work, see below |
 | `name` | what `reflect.Type.String` returns, which messages of panics need |
 | `package` | the path of the package that declares the type, or nothing for a type without a name. Failed type assertions need it when two types have the same name |
@@ -194,6 +194,8 @@ Two types are equal exactly if the addresses of their descriptors are, so a prog
   interface, for example because it only makes a slice of them. Its descriptor then has the symbol `layout:` and the same
   text. It can only say how values are in memory, and its address is never compared. Otherwise the linker could keep it
   instead of the one with the methods.
+- The groups of a [[maps|map]] have a descriptor of their own with the symbol `group:` and the text of the map type without a name, so
+  that map types with names share it. Each module that uses such a map has it.
 - An itab is `itab:`, the text of the interface, a colon and the text of the type, or the SHA-256 of that. Each module
   that needs one has it.
 - All of them are hidden, and the linker removes what nothing refers to.

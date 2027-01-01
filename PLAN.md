@@ -697,15 +697,18 @@ overlays that call into it (§11.3).
 
 ### 9.6 Maps
 
-- **Swiss table** (open addressing, SIMD group probing; Go 1.24's design)
-  in Zig, specialized at compile time for common key types (integers,
-  strings) and generic over a type's hash/equal functions otherwise.
+- **Swiss table** (open addressing, probing of eight entries at once with one
+  word; Go 1.24's design) in Zig, specialized at compile time for common key
+  types (integers, strings) and generic over a type's hash/equal functions
+  otherwise. One table grows as a whole; `gc` splits large maps to bound the
+  time of one insert.
 - Per-map random hash seed; iteration starts at a random offset (Go's
   random iteration order is preserved, programs relying on order still
   break as they would with `gc`).
 - Iteration while mutating follows the spec (entries added may or may not
-  be seen; deleted entries not yet reached are not produced), implemented
-  with a table-version check as in `gc`.
+  be seen; deleted entries not yet reached are not produced). An iterator
+  keeps the groups it started with, and looks its keys up again if the map
+  has others by then, as in `gc`.
 - Keys and values are owned by the map: insert retains, delete and
   overwrite release, map drop releases all entries.
 - `clear(m)`, `maps` package functions and `range` over maps supported;
@@ -1166,7 +1169,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 - [x] [T32](#t32-channels) Channels ([#32](https://github.com/pyrlyn/zgo/issues/32)). Depends on: T22, T31
 - [x] [T33](#t33-select) Select ([#33](https://github.com/pyrlyn/zgo/issues/33)). Depends on: T32
 - [x] [T34](#t34-panic-recover-and-goexit-with-correct-releases) Panic, recover and Goexit with correct releases ([#34](https://github.com/pyrlyn/zgo/issues/34)). Depends on: T17, T21
-- [ ] [T35](#t35-maps) Maps ([#35](https://github.com/pyrlyn/zgo/issues/35)). Depends on: T16, T22
+- [x] [T35](#t35-maps) Maps ([#35](https://github.com/pyrlyn/zgo/issues/35)). Depends on: T16, T22
 - [ ] [T36](#t36-timers-and-network-polling) Timers and network polling ([#36](https://github.com/pyrlyn/zgo/issues/36)). Depends on: T31
 - [ ] [T37](#t37-synchronization-primitives-and-counted-atomics) Synchronization primitives and counted atomics ([#37](https://github.com/pyrlyn/zgo/issues/37)). Depends on: T60
 - [ ] [T38](#t38-blocking-system-calls-and-signals) Blocking system calls and signals ([#38](https://github.com/pyrlyn/zgo/issues/38)). Depends on: T31, T34

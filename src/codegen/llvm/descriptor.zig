@@ -112,11 +112,11 @@ pub const Descriptors = struct {
     pub fn get(d: *Descriptors, wanted: Descriptor) gsir.Error!*llvm.Value {
         if (d.globals.get(wanted)) |existing| return existing;
         const name = try d.symbols.descriptor(d.arena, wanted);
-        const from = d.symbols.owner(wanted.type);
+        const from = if (wanted.use == .map_group) null else d.symbols.owner(wanted.type);
         // Both uses can have one descriptor.
         const global = d.module.find(name) orelse if (from != null and from.? != own_package) d.module.external(name) else new: {
             var image: Image = .{ .arena = d.arena };
-            try d.write(&image, wanted.type);
+            if (wanted.use == .map_group) try d.writeMapGroup(&image, wanted.type) else try d.write(&image, wanted.type);
             const global = try d.define(name, try image.pieces());
             if (from == null) d.module.share(global, name);
             break :new global;
@@ -212,6 +212,7 @@ pub const Descriptors = struct {
                         .own => |offset| context.constOffset(descriptor.global, offset),
                         .type => |t| try d.get(.{ .type = t, .use = .identity }),
                         .part => |t| try d.get(.{ .type = t, .use = .memory }),
+                        .map_group => |t| try d.get(.{ .type = t, .use = .map_group }),
                         .comparison => |how| d.module.external(how.symbol()),
                         .function => |function| d.module.externalFunction(function),
                     },
@@ -259,6 +260,45 @@ pub const Descriptors = struct {
             }),
             .methods = try d.methodTable(image, t),
             .reflection = if (d.options.reflection) try d.reflection(image, t) else null,
+        });
+    }
+
+    fn writeMapGroup(d: *Descriptors, image: *Image, t: TypeIndex) gsir.Error!void {
+        const map = d.file.typ(t).map;
+        const group = try d.layouts.mapGroup(d.arena, t, d.problem);
+        const size = group.layout.size;
+        const has_references = group.layout.pointer_bytes > 0;
+
+        const at = try image.add(abi.Type, 1);
+        const pointers = if (has_references)
+            try image.span(u8, try d.layouts.mapGroupPointers(d.arena, t, group, d.problem))
+        else
+            Image.Span.empty;
+        const parts = try image.add(abi.Part, 2);
+        for ([_]TypeIndex{ map.key, map.elem }, [_]u64{ 0, group.elem_offset }, 0..) |part, offset, i| {
+            try image.set(abi.Part, parts + i * @sizeOf(abi.Part), .{
+                .offset = abi.word + offset,
+                .count = 1,
+                .type = Address{ .part = part },
+            });
+        }
+        const name = try std.fmt.allocPrint(d.arena, "group<{s}>", .{try d.names.get(t, .package_name)});
+        try image.set(abi.Type, at, .{
+            .size = size,
+            .unit = size,
+            .pointer_bytes = group.layout.pointer_bytes,
+            .pointers = pointers.address,
+            .hash = 0,
+            .alignment = group.layout.alignment,
+            .kind = .@"struct",
+            .flags = abi.Type.Flags{ .cycle_capable = has_references },
+            .drop = null,
+            .comparison = null,
+            .parts = Image.Span.init(parts, 2),
+            .name = try image.span(u8, name),
+            .package = Image.Span.empty,
+            .methods = Image.Span.empty,
+            .reflection = null,
         });
     }
 
@@ -396,6 +436,7 @@ pub const Descriptors = struct {
         try image.set(abi.Reflection, at, .{
             .elem = if (elem) |e| Address{ .type = e } else null,
             .key = if (key) |k| Address{ .type = k } else null,
+            .group = if (key != null) Address{ .map_group = d.file.underlying(t) } else null,
             .len = if (underlying.* == .array) underlying.array.len else 0,
             .direction = @as(u8, if (underlying.* != .chan) 0 else switch (underlying.chan.dir) {
                 .receive => 1,
@@ -432,6 +473,7 @@ const Address = union(enum) {
     type: TypeIndex,
     /// The descriptor for how a value is in memory.
     part: TypeIndex,
+    map_group: TypeIndex,
     comparison: abi.Comparison.How,
     function: [:0]const u8,
 };

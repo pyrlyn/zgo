@@ -17,6 +17,8 @@ pub const Descriptor = struct {
         identity,
         /// Only for how values are in memory.
         memory,
+        /// The group of entries that `abi.map_group` describes, for a map type without a name.
+        map_group,
     };
 };
 
@@ -52,8 +54,11 @@ pub const Symbols = struct {
 
     /// Two descriptors are equal exactly if their symbols are, in every module.
     pub fn descriptor(symbols: Symbols, arena: Allocator, d: Descriptor) Allocator.Error![:0]const u8 {
-        const kind = if (d.use == .memory and symbols.canLackMethods(d.type)) "layout" else "type";
-        return symbol(arena, kind, symbols.text(d.type));
+        return symbol(arena, switch (d.use) {
+            .identity => "type",
+            .memory => if (symbols.canLackMethods(d.type)) "layout" else "type",
+            .map_group => "group",
+        }, symbols.text(d.type));
     }
 
     pub fn itab(symbols: Symbols, arena: Allocator, i: Itab) Allocator.Error![:0]const u8 {

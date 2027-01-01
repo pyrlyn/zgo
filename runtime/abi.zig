@@ -138,7 +138,8 @@ pub const Type = extern struct {
     drop: ?*const fn (*anyopaque) callconv(.c) void,
     /// Null if values of the type cannot be compared.
     comparison: ?*const Comparison,
-    /// What `Comparison.parts` compares, in this order.
+    /// What `Comparison.parts` compares, in this order. Of the groups of a map, the first
+    /// key and the element that belongs to it.
     parts: Slice(Part),
     /// As `reflect.Type.String` returns it.
     name: String,
@@ -229,6 +230,27 @@ pub const Part = extern struct {
     type: ?*const Type,
 };
 
+/// A map keeps its entries in groups of so many, which are in one object. A group is a word
+/// with a byte for each of its entries, and then the entries, each a key and its element.
+/// The compiler makes the descriptor of a group.
+pub const map_group = 8;
+
+/// The state of a loop over a map, an object in the program. All zero for an empty map.
+pub const MapIterator = extern struct {
+    /// Those that the map had at the start of the loop. The only reference.
+    groups: ?[*]u8 = null,
+    /// How many entries have room in these.
+    capacity: u64 = 0,
+    /// The place where the loop has begun.
+    start: u64 = 0,
+    /// How many places it has seen.
+    seen: u64 = 0,
+    /// How often the map had been cleared.
+    clears: u64 = 0,
+
+    pub const symbol = "zgo_map_iterator";
+};
+
 /// The name of a field or method.
 pub const Name = extern struct {
     text: String,
@@ -250,6 +272,8 @@ pub const Reflection = extern struct {
     elem: ?*const Type,
     /// Of a map.
     key: ?*const Type,
+    /// Of a map: see `map_group`.
+    group: ?*const Type,
     /// Of an array.
     len: u64,
     /// Of a channel, as in `reflect.ChanDir`.

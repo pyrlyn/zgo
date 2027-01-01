@@ -131,6 +131,15 @@ pub const Objects = struct {
         if (!o.is_draining) o.drain(o.budget);
     }
 
+    /// Frees an object to which the caller has the only reference. What the object refers
+    /// to belongs to others now.
+    pub fn discard(o: *Objects, address: usize) void {
+        const header = headerOf(address).?;
+        const is_last = removeReference(header, address);
+        assert(is_last);
+        o.free(header);
+    }
+
     /// Releases what dead objects refer to and frees them, one after the other, so
     /// that a long list needs no stack. It stops when it has looked at `limit`
     /// references and objects. `current` says whether something is left.
@@ -182,7 +191,7 @@ pub const Objects = struct {
 };
 
 /// A type for tests, with a character for each word: `r` is a reference.
-fn testType(comptime words: []const u8) *const Type {
+pub fn testType(comptime words: []const u8) *const Type {
     comptime var pointers: [(words.len + 7) / 8]u8 = @splat(0);
     comptime var pointer_words = 0;
     inline for (words, 0..) |word, i| if (word == 'r') {

@@ -127,8 +127,7 @@ fn isSupported(code: Code) bool {
         .extract, .call, .@"defer", .rundefers => true,
         .jump, .@"if", .@"return", .panicrange => true,
         .changeinterface, .makeinterface => true,
-        .makemap => false,
-        .lookup, .lookupok, .mapupdate => false,
+        .makemap, .lookup, .lookupok, .mapupdate => true,
         .makechan, .recv, .recvok, .send, .select, .trysel => true,
         .go => true,
         .panic => true,
@@ -183,6 +182,14 @@ const Runtime = enum {
     zgo_chan_len,
     zgo_chan_cap,
     zgo_select,
+    zgo_make_map,
+    zgo_map_find,
+    zgo_map_put,
+    zgo_map_delete,
+    zgo_map_clear,
+    zgo_map_len,
+    zgo_map_range,
+    zgo_map_next,
 
     fn signature(f: Runtime) mir.Signature {
         const f64s: []const mir.Typed = &.{ .{ .type = .f64 }, .{ .type = .f64 }, .{ .type = .f64 }, .{ .type = .f64 } };
@@ -230,7 +237,15 @@ const Runtime = enum {
             .zgo_close => .{ .params = &.{address}, .c_abi = true },
             // It has a result, unlike those of `changing`.
             .zgo_receive => .{ .params = &.{ address, address }, .results = &.{int}, .nounwind = true, .c_abi = true },
-            .zgo_chan_len, .zgo_chan_cap => known(&.{address}, &.{size}),
+            .zgo_chan_len, .zgo_chan_cap, .zgo_map_len => known(&.{address}, &.{size}),
+            .zgo_make_map => known(&.{ descriptor, size }, &.{object}),
+            // An address in the map, whose entries are like other memory on the heap.
+            .zgo_map_find => failing(&.{ descriptor, address, address }, &.{descriptor}),
+            .zgo_map_put => .{ .params = &.{ address, address }, .results = &.{descriptor}, .c_abi = true },
+            .zgo_map_delete => .{ .params = &.{ descriptor, address, address }, .c_abi = true },
+            .zgo_map_clear => changing(&.{address}),
+            .zgo_map_range => changing(&.{ address, address }),
+            .zgo_map_next => .{ .params = &.{ address, address }, .results = &.{ descriptor, descriptor }, .nounwind = true, .c_abi = true },
         };
     }
 
@@ -1012,18 +1027,37 @@ const Body = struct {
                 _ = try body.l.typeOf(elem);
                 return body.callRuntime(.zgo_make_chan, &.{ try body.descriptor(elem, .memory), (try body.index(n)).value });
             },
+            .makemap => |n| return body.callRuntime(.zgo_make_map, &.{
+                try body.groupOf(in.type),
+                if (n == .none) try body.int(.i64, 0) else (try body.index(n)).value,
+            }),
+            .lookup => |o| return (try body.lookup(o))[0..1],
+            .lookupok => |o| return body.lookup(o),
+            .mapupdate => |o| {
+                const m = try body.value(o.map);
+                const key = try body.value(o.key);
+                const v = try body.value(o.value);
+                const address = (try body.callRuntime(.zgo_map_put, &.{ m, try body.spill(key) }))[0];
+                try body.keep(key);
+                try body.store(v, address);
+                // The address is one in the map.
+                try body.keep(m);
+            },
             .send => |o| try body.send(o),
             .recv => |c| return (try body.receive(c))[0..1],
             .recvok => |c| return body.receive(c),
             .select, .trysel => |cases| return body.choose(cases, in.op == .select),
             .range => |x| {
-                if (body.l.file.underlying(body.typeOf(x)) != .string) return body.l.unsupported("a loop over a value of type {s}", .{body.l.symbols.text(body.typeOf(x))});
+                if (body.l.file.underlying(body.typeOf(x)) != .string) return body.rangeMap(try body.value(x));
                 const parts = try body.partsOf(try body.value(x));
                 const index_address = try body.stack(.i64);
                 try body.effect(.{ .store = .{ .value = try body.int(.i64, 0), .address = index_address } });
                 return body.scratch.dupe(Value, &.{ parts[0], parts[1], index_address });
             },
-            .next => |iterator| return body.nextRune(body.locals[iterator.index()][0..3].*),
+            .next => |iterator| {
+                const state = body.locals[iterator.index()];
+                return if (state.len == 3) body.nextRune(state[0..3].*) else body.nextEntry(state[0..2].*, body.l.file.typ(in.type).tuple);
+            },
             .makeinterface => |x| return body.one(try body.makeInterface(in.type, x)),
             .changeinterface => |x| return body.one(try body.changeInterface(in.type, x)),
             .typeassert, .typeassertok => |o| return body.assertion(o, in.op == .typeassertok),
@@ -1307,11 +1341,14 @@ const Body = struct {
 
     /// The address of a new object.
     fn new(body: *Body, t: TypeIndex) Allocator.Error!Value {
+        // The type has values in MIR, as something is stored in the object or loaded from it.
+        return body.newObject(try body.descriptorOf(t, .memory), body.l.types[@backingInt(t)].?);
+    }
+
+    fn newObject(body: *Body, type_descriptor: mir.Symbol, t: mir.Type) Allocator.Error!Value {
         const site = body.l.sites;
         body.l.sites += 1;
-        const descriptor_symbol = try body.descriptorOf(t, .memory);
-        // The type has values in MIR, as something is stored in the object or loaded from it.
-        return body.b.addOne(.{ .alloc = .{ .descriptor = descriptor_symbol, .type = body.l.types[@backingInt(t)].?, .count = try body.int(.i64, 1), .site = site } }, .{ .type = .ref, .kind = .owned });
+        return body.b.addOne(.{ .alloc = .{ .descriptor = type_descriptor, .type = t, .count = try body.int(.i64, 1), .site = site } }, .{ .type = .ref, .kind = .owned });
     }
 
     /// The address of memory with this value. It does not count the references, so
@@ -1320,6 +1357,65 @@ const Body = struct {
         const address = try body.stack(body.typed(v).type);
         try body.effect(.{ .store = .{ .value = v, .address = address } });
         return address;
+    }
+
+    // Maps
+
+    fn groupOf(body: *Body, map: TypeIndex) Allocator.Error!Value {
+        return body.descriptor(body.l.file.underlying(map), .map_group);
+    }
+
+    /// The element for a key, or zero, and whether the map has it.
+    fn lookup(body: *Body, o: gsir.Op.Index) Error![]const Value {
+        const l = body.l;
+        const t = try l.typeOf(l.file.typ(l.file.underlying(body.typeOf(o.x))).map.elem);
+        const m = try body.value(o.x);
+        const key = try body.value(o.index);
+        const address = (try body.callRuntime(.zgo_map_find, &.{ try body.groupOf(body.typeOf(o.x)), m, try body.spill(key) }))[0];
+        try body.keep(key);
+        const ok = try body.add(.{ .ne = .{ .a = address, .b = try body.add(.zero, .ptr) } }, .i1);
+        const v = try body.loadIf(ok, t, address);
+        // The element is there only as long as the map.
+        try body.keep(m);
+        return body.scratch.dupe(Value, &.{ v, ok });
+    }
+
+    /// What is at the address, or zero if the condition does not hold.
+    fn loadIf(body: *Body, condition: Value, t: mir.Type, address: Value) Allocator.Error!Value {
+        const here = body.b.block;
+        const found = try body.b.startBlock(&.{});
+        const v = try body.load(t, address);
+        const next = try body.b.addBlock(&.{body.l.typed(t, .owned)});
+        try body.end(.{ .br = .{ .to = try body.edgeWith(next, v) } });
+        body.b.block = here;
+        const zero = try body.add(.zero, t);
+        try body.end(.{ .cond_br = .{ .condition = condition, .then = .{ .block = found }, .@"else" = try body.edgeWith(next, zero) } });
+        body.b.block = next;
+        return body.b.param(0);
+    }
+
+    /// The map and the state of the loop.
+    fn rangeMap(body: *Body, m: Value) Error![]const Value {
+        const l = body.l;
+        const t = try l.module.aggregateType(.{ .@"struct" = &.{ .ref, .i64, .i64, .i64, .i64 } });
+        comptime std.debug.assert(@sizeOf(abi.MapIterator) == 5 * abi.word and @offsetOf(abi.MapIterator, "groups") == 0);
+        const it = try body.newObject(.{ .name = abi.MapIterator.symbol }, t);
+        _ = try body.callRuntime(.zgo_map_range, &.{ m, it });
+        return body.scratch.dupe(Value, &.{ m, it });
+    }
+
+    /// Whether there is another entry in the map, its key and its element.
+    fn nextEntry(body: *Body, state: [2]Value, parts: []const TypeIndex) Error![]const Value {
+        const addresses = try body.callRuntime(.zgo_map_next, &state);
+        const ok = try body.add(.{ .ne = .{ .a = addresses[0], .b = try body.add(.zero, .ptr) } }, .i1);
+        const values = try body.scratch.alloc(Value, 3);
+        values[0] = ok;
+        for (values[1..], parts[1..], addresses) |*v, part, address| {
+            v.* = if (part == .none) ok else try body.loadIf(ok, try body.l.typeOf(part), address);
+        }
+        // The addresses are in the groups that one of these has.
+        for (state) |v| try body.keep(v);
+        return values;
     }
 
     /// The channel takes the value from memory.
@@ -2528,6 +2624,7 @@ const Body = struct {
                     const file = body.l.file;
                     const t = file.underlying(body.typeOf(call.args[0]));
                     if (file.typ(t).* == .chan) return body.callRuntime(if (builtin == .len) .zgo_chan_len else .zgo_chan_cap, &.{try body.value(call.args[0])});
+                    if (file.typ(t).* == .map) return body.callRuntime(.zgo_map_len, &.{try body.value(call.args[0])});
                     if (t != .string and file.typ(t).* != .slice) return body.l.unsupported("the builtin {t} for a value of type {s}", .{ builtin, body.l.symbols.text(t) });
                     return body.one(try body.partOf(try body.value(call.args[0]), if (builtin == .len) 1 else 2));
                 },
@@ -2549,8 +2646,15 @@ const Body = struct {
                     const t = body.typeOf(call.args[0]);
                     switch (body.l.file.typ(body.l.file.underlying(t)).*) {
                         .slice => |elem| try body.clear(elem, try body.value(call.args[0])),
+                        .map => _ = try body.callRuntime(.zgo_map_clear, &.{try body.value(call.args[0])}),
                         else => return body.l.unsupported("the builtin clear for a value of type {s}", .{body.l.symbols.text(t)}),
                     }
+                    return &.{};
+                },
+                .delete => {
+                    const key = try body.value(call.args[1]);
+                    _ = try body.callRuntime(.zgo_map_delete, &.{ try body.groupOf(body.typeOf(call.args[0])), try body.value(call.args[0]), try body.spill(key) });
+                    try body.keep(key);
                     return &.{};
                 },
                 .close => {
@@ -2592,7 +2696,6 @@ const Body = struct {
                     if (!is_string) return body.one(try body.makeSlice(result, address, len, len));
                     return body.one(try body.make(try body.l.typeOf(result), &.{ try body.as(address, .ref), len }));
                 },
-                else => return body.l.unsupported("the builtin {t}", .{builtin}),
             },
         }
     }
@@ -2687,15 +2790,7 @@ test "operands, types and calls that are not supported yet give an error" {
     const Case = struct { []const u8, TypeIndex, gsir.Op };
     const cases: []const Case = &.{
         .{ "an address as a constant", .unsafe_pointer, .{ .changetype = .init(.constant, 5) } },
-        .{ "the builtin len for a value of type map[int]int", .int, .{ .call = .{ .callee = .{ .builtin = .len }, .args = &.{.init(.constant, 4)} } } },
-        .{ "the builtin clear for a value of type map[int]int", .none, .{ .call = .{ .callee = .{ .builtin = .clear }, .args = &.{.init(.constant, 4)} } } },
-        .{ "a loop over a value of type map[int]int", .none, .{ .range = .init(.constant, 4) } },
         .{ "p.external, a function without a body,", .none, .{ .call = .{ .callee = .{ .value = .init(.function, 1) }, .args = &.{} } } },
     };
     for (cases) |case| try expectUnsupported(case[0], &.{.{ .pos = test_pos, .type = case[1], .op = case[2] }});
-
-    try expectUnsupported("the builtin delete", &.{.{
-        .pos = test_pos,
-        .op = .{ .call = .{ .callee = .{ .builtin = .delete }, .args = &.{} } },
-    }});
 }

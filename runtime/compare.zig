@@ -11,17 +11,42 @@ const fail = @import("panic.zig").fail;
 
 comptime {
     for (std.enums.values(Comparison.How)) |how| {
-        const functions = switch (how) {
-            .bytes => Bytes,
-            .string => String,
-            .float32 => Float(f32),
-            .float64 => Float(f64),
-            .any => Interface(false),
-            .interface => Interface(true),
-            .parts => Parts,
-        };
+        const functions = Functions(how);
         @export(&Comparison{ .equal = functions.equal, .hash = functions.hash }, .{ .name = how.symbol() });
     }
+}
+
+fn Functions(comptime how: Comparison.How) type {
+    return switch (how) {
+        .bytes => Bytes,
+        .string => String,
+        .float32 => Float(f32),
+        .float64 => Float(f64),
+        .any => Interface(false),
+        .interface => Interface(true),
+        .parts => Parts,
+    };
+}
+
+/// Whether values of the type, which can be compared, are compared like this.
+pub fn is(t: *const Type, comptime how: Comparison.How) bool {
+    return t.comparison.?.equal == &Functions(how).equal;
+}
+
+/// The type of what is in the value and has no hash, so that hashing it would panic.
+pub fn unhashable(t: *const Type, value: *const anyopaque) ?*const Type {
+    inline for (.{ .any, .interface }) |how| if (is(t, how)) {
+        const in = Functions(how);
+        const dynamic = in.dynamicType(value) orelse return null;
+        return if (dynamic.comparison == null) dynamic else unhashable(dynamic, in.data(dynamic, value));
+    };
+    if (is(t, .parts)) for (t.parts.get()) |part| {
+        const part_type = part.type orelse continue;
+        for (0..part.count) |i| {
+            if (unhashable(part_type, Parts.at(value, part.offset + i * part_type.size))) |found| return found;
+        }
+    };
+    return null;
 }
 
 /// 1 if the values are equal. Panics if they have interfaces with values that
@@ -42,12 +67,12 @@ const Bytes = struct {
     }
 };
 
-const String = struct {
-    fn equal(_: *const Type, a: *const anyopaque, b: *const anyopaque) callconv(.c) bool {
+pub const String = struct {
+    pub fn equal(_: *const Type, a: *const anyopaque, b: *const anyopaque) callconv(.c) bool {
         return std.mem.eql(u8, get(a), get(b));
     }
 
-    fn hash(_: *const Type, value: *const anyopaque, seed: u64) callconv(.c) u64 {
+    pub fn hash(_: *const Type, value: *const anyopaque, seed: u64) callconv(.c) u64 {
         return Wyhash.hash(seed, get(value));
     }
 

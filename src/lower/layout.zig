@@ -101,6 +101,50 @@ pub const Layouts = struct {
         }
     }
 
+    /// See `abi.map_group`.
+    pub const MapGroup = struct {
+        entry_size: u64,
+        /// Of the element in an entry.
+        elem_offset: u64,
+        layout: Layout,
+    };
+
+    pub fn mapGroup(layouts: Layouts, arena: Allocator, t: TypeIndex, problem: *gsir.Problem) gsir.Error!MapGroup {
+        const map = layouts.file.typ(t).map;
+        const key = layouts.of(map.key);
+        const elem = layouts.of(map.elem);
+        const elem_offset = std.mem.alignForward(u64, key.size, elem.alignment);
+        const entry_size = std.mem.alignForward(u64, elem_offset + elem.size, @max(key.alignment, elem.alignment));
+        const size = word + abi.map_group * entry_size;
+        if (size >= max_size) return tooLarge(arena, t, "has entries larger than the address space", problem);
+        const pointer_bytes = if (elem.pointer_bytes > 0) elem_offset + elem.pointer_bytes else key.pointer_bytes;
+        return .{ .entry_size = entry_size, .elem_offset = elem_offset, .layout = .{
+            .size = size,
+            .alignment = word,
+            .pointer_bytes = if (pointer_bytes == 0) 0 else word + (abi.map_group - 1) * entry_size + pointer_bytes,
+            .equality = .never,
+        } };
+    }
+
+    /// As `pointers`, for a group.
+    pub fn mapGroupPointers(layouts: Layouts, arena: Allocator, t: TypeIndex, group: MapGroup, problem: *gsir.Problem) gsir.Error![]const u8 {
+        if (group.layout.pointer_bytes > max_pointer_bytes) return tooLarge(arena, t, "has too many references", problem);
+        const bits = try arena.alloc(u8, @intCast(std.math.divCeil(u64, group.layout.pointer_bytes, 8 * word) catch unreachable));
+        @memset(bits, 0);
+        const map = layouts.file.typ(t).map;
+        for ([_]TypeIndex{ map.key, map.elem }, [_]u64{ 0, group.elem_offset }) |part, offset| {
+            const own = try layouts.pointers(arena, part, problem);
+            for (0..@intCast(layouts.of(part).pointer_bytes / word)) |i| {
+                if (own[i / 8] >> @intCast(i % 8) & 1 == 0) continue;
+                for (0..abi.map_group) |entry| {
+                    const at = (word + entry * group.entry_size + offset) / word + i;
+                    bits[@intCast(at / 8)] |= @as(u8, 1) << @intCast(at % 8);
+                }
+            }
+        }
+        return bits;
+    }
+
     /// A bit for each word of the `pointer_bytes` of `t`, the lowest first:
     /// whether it is a reference.
     pub fn pointers(layouts: Layouts, arena: Allocator, t: TypeIndex, problem: *gsir.Problem) gsir.Error![]const u8 {
@@ -365,4 +409,35 @@ test "pointers to memory outside of the heap are not references" {
     const layouts: Layouts = try .init(arena, &file, &problem);
     try testing.expectEqual(48, layouts.of(testType(0)).size);
     try testing.expectEqualSlices(u8, &.{0b010000}, try layouts.pointers(arena, testType(0), &problem));
+}
+
+test "the groups of a map" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const file = try testFile(arena, &.{
+        // The key has a gap behind it.
+        .{ .map = .{ .key = .uint8, .elem = .string } },
+        .{ .map = .{ .key = .string, .elem = .bool } },
+        .{ .array = .{ .len = 1 << 48, .elem = .uint8 } },
+        .{ .map = .{ .key = .int, .elem = testType(2) } },
+    });
+    var problem: gsir.Problem = .{};
+    const layouts: Layouts = try .init(arena, &file, &problem);
+
+    const first = try layouts.mapGroup(arena, testType(0), &problem);
+    try testing.expectEqual(24, first.entry_size);
+    try testing.expectEqual(8, first.elem_offset);
+    try testing.expectEqual(8 + 8 * 24, first.layout.size);
+    try testing.expectEqual(8 + 7 * 24 + 16, first.layout.pointer_bytes);
+    // The word, and then each time the key, the address and the length.
+    try testing.expectEqualSlices(u8, &.{ 0b00100100, 0b01001001, 0b10010010 }, try layouts.mapGroupPointers(arena, testType(0), first, &problem));
+
+    const second = try layouts.mapGroup(arena, testType(1), &problem);
+    try testing.expectEqual(24, second.entry_size);
+    try testing.expectEqual(16, second.elem_offset);
+    try testing.expectEqual(8 + 7 * 24 + 8, second.layout.pointer_bytes);
+
+    try testing.expectError(error.BadGsir, layouts.mapGroup(arena, testType(3), &problem));
+    try testing.expect(std.mem.endsWith(u8, problem.text, "has entries larger than the address space"));
 }

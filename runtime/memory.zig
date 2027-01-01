@@ -81,6 +81,8 @@ pub fn retain(address: usize) void {
 
 /// Adds a reference to everything that values of the type refer to.
 pub fn retainAll(t: *const Type, values: [*]const u8, size: u64) void {
+    // Others can have less alignment than an address.
+    if (t.pointer_bytes == 0) return;
     const words: [*]const usize = @ptrCast(@alignCast(values));
     var references = t.references(size);
     while (references.next()) |offset| retain(words[offset / abi.word]);
@@ -88,6 +90,7 @@ pub fn retainAll(t: *const Type, values: [*]const u8, size: u64) void {
 
 /// Releases all that values of the type refer to.
 pub fn releaseAll(t: *const Type, values: [*]const u8, size: u64) void {
+    if (t.pointer_bytes == 0) return;
     const words: [*]const usize = @ptrCast(@alignCast(values));
     var references = t.references(size);
     while (references.next()) |offset| objects().release(words[offset / abi.word]);

@@ -123,7 +123,7 @@ fn failWith(kind: ErrorKind, comptime format: []const u8, args: anytype) noretur
 }
 
 /// A program cannot recover from this.
-fn fatal(comptime format: []const u8, args: anytype) noreturn {
+pub fn fatal(comptime format: []const u8, args: anytype) noreturn {
     exit("fatal error: " ++ format ++ "\n{f}", args ++ .{trace.Running{ .frame = @frameAddress() }});
 }
 

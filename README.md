@@ -22,8 +22,8 @@ counting** instead of a tracing garbage collector.
 ## Status
 
 Early development. `zgo build` compiles small programs with numbers, strings,
-slices, structs, closures, interfaces, channels, `select`, `defer`, `go` and
-`println`. Maps and most of the standard library do not work yet, and reference
+slices, structs, closures, interfaces, maps, channels, `select`, `defer`, `go` and
+`println`. Most of the standard library does not work yet, and reference
 cycles are never freed.
 
 - [PLAN.md](PLAN.md): architecture, the ARC memory model, runtime design,
