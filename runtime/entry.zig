@@ -8,6 +8,7 @@ const trace = @import("runtime.zig").trace;
 const panics = @import("panic.zig");
 const overflow = @import("sched/overflow.zig");
 const scheduler = @import("sched/scheduler.zig");
+const timer = @import("timer/timer.zig");
 const String = abi.String;
 
 /// Initializes the packages and calls `main.main`. The driver of the compiler
@@ -18,6 +19,7 @@ extern const zgo_functions: abi.FunctionLists;
 /// Package runtime has these.
 extern fn zgo_make_error(kind: panics.ErrorKind, text: [*]const u8, len: i64, to: *abi.Interface) callconv(.c) void;
 extern fn zgo_text_of(value: *abi.Interface, text: *String) callconv(.c) panics.TextKind;
+extern fn zgo_call_timer(function: *const anyopaque, argument: *const abi.Interface, late: i64) callconv(.c) void;
 /// From `zgo build -stack`.
 extern const zgo_stack_size: u64;
 
@@ -31,6 +33,7 @@ export fn main(argc: c_int, argv: [*]const [*:0]const u8) callconv(.c) c_int {
     arguments = argv[0..@intCast(argc)];
     trace.functions = zgo_functions;
     panics.hooks = .{ .makeError = &zgo_make_error, .textOf = &zgo_text_of };
+    timer.callFunction = &zgo_call_timer;
     if (std.c.getenv("ZGODEBUG")) |settings| memory.configure(std.mem.span(settings));
     overflow.watch();
     const stack_size = stackSize();

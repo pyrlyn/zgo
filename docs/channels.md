@@ -48,6 +48,8 @@ parked. The mutexes of the system do not allow that. Who waits for too long give
 
 `len` and `cap` do not need it.
 
+The channel of a [[timers#Timers of a program|timer]] refers to the timer, and every operation looks at the time first.
+
 ## Cost
 
 Nanoseconds for a value that is sent and received, with a runtime that was built with `-Doptimize=ReleaseFast`, and with Go 1.27.1:

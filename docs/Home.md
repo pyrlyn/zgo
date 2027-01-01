@@ -21,6 +21,7 @@ repository as it is today; the design and the task list live in the plan.
 - [[heap|The heap]]: how the runtime gets memory for objects and finds the object of any address inside it.
 - [[goroutines|Goroutines]]: how the runtime runs goroutines on threads, gives each one a stack and finds overflows.
 - [[channels|Channels]]: how values and their references get from one goroutine to another.
+- [[timers|Timers and network polling]]: how goroutines wait for time and for sockets without a thread.
 - [[maps|Maps]]: the hash table, its references, and loops over a map that changes.
 - [[mir|MIR]]: the form of a program in which references are counted, with every operation.
 - [[overlay|The standard library overlay]]: which packages of Go zgo replaces, and how.

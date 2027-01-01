@@ -4,9 +4,12 @@ const std = @import("std");
 const goroutine = @import("goroutine.zig");
 const heap = @import("../alloc/heap.zig");
 const memory = @import("../memory.zig");
+const netpoll = @import("../netpoll/netpoll.zig");
 const overflow = @import("overflow.zig");
 const queue = @import("queue.zig");
 const stacks = @import("stack.zig");
+const timer = @import("../timer/timer.zig");
+const timers = @import("../timer/queue.zig");
 const trace = @import("../trace.zig");
 const Goroutine = goroutine.Goroutine;
 const Objects = @import("../rc/objects.zig").Objects;
@@ -24,6 +27,7 @@ const Processor = struct {
     /// Only the thread that has the processor allocates and frees with it.
     objects: Objects = .{},
     queue: queue.Queue = .{},
+    timers: timers.Queue = .{},
     /// Runs before those in the queue. It is the one that got ready last, as it probably
     /// needs what the current one has just made.
     next: Atomic(?*Goroutine) = .init(null),
@@ -38,6 +42,9 @@ const Processor = struct {
     fn take(p: *Processor) ?*Goroutine {
         const is_late = p.is_late.load(.monotonic);
         p.setLate(false);
+        p.timers.runDue();
+        // Some can have no thread that looks at them.
+        if (is_late) runAllDue();
         if (p.next.load(.monotonic) != null) if (p.next.swap(null, .acquire)) |g| {
             if (!is_late) return g;
             p.add(g);
@@ -45,7 +52,10 @@ const Processor = struct {
         const turn = p.turns.load(.monotonic) +% 1;
         p.turns.store(turn, .monotonic);
         // Else goroutines that only wake each other could keep the others waiting.
-        if (turn % 61 == 0) if (takeReady(null)) |g| return g;
+        if (turn % 61 == 0) {
+            runAllDue();
+            if (takeReady(null)) |g| return g;
+        }
         return p.queue.pop() orelse takeReady(p);
     }
 
@@ -173,6 +183,8 @@ pub const Thread = struct {
                 const other = processors[(first + i) % processors.len];
                 if (other == p) continue;
                 if (other.queue.steal(&p.queue)) |g| return g;
+                other.timers.runDue();
+                if (!p.isEmpty()) return p.take();
                 // Its own thread probably runs this one in a moment.
                 if (round < rounds or other.next.load(.monotonic) == null) continue;
                 if (other.next.swap(null, .acquire)) |g| return g;
@@ -188,8 +200,7 @@ pub const Thread = struct {
             defer unlock();
             if (ready.len.raw > 0) return;
             t.giveBack();
-            // Only a goroutine can wake another one.
-            if (busy.raw == 0) reportDeadlock();
+            checkDeadlock();
         }
         // While a thread looks for work, `wake` does not start others. So this one has to
         // look again at what got ready until now.
@@ -204,7 +215,38 @@ pub const Thread = struct {
             }
             stopSpinningOnce();
         };
-        t.waitIdle();
+        // The same is true for `expect`.
+        if (isExpecting() and !has_collector.swap(true, .seq_cst)) t.collect() else t.waitIdle();
+    }
+
+    /// Waits for the next timer and for files, and after that until it gets a processor.
+    fn collect(t: *Thread) void {
+        while (true) {
+            // `expect` interrupts the thread until it has seen the time.
+            collects_until.store(timers.never, .seq_cst);
+            const until = nextTimer();
+            collects_until.store(until, .seq_cst);
+            const expected = waitingTime(until);
+            var list = if (expected == 0) queue.List{} else netpoll.collect(expected);
+
+            lock();
+            if (list.first == null and waitingTime(nextTimer()) != 0) {
+                checkDeadlockAlone();
+                unlock();
+                continue;
+            }
+            has_collector.store(false, .seq_cst);
+            const idle = takeIdle();
+            // The others are at work and find these, and what is due.
+            if (idle == null) while (list.pop()) |g| ready.push(g);
+            unlock();
+            const p = idle orelse return t.waitIdle();
+            t.processor = p;
+            memory.use(&p.objects);
+            while (list.pop()) |g| p.add(g);
+            // Then it wakes another one, which collects.
+            return t.startSpinning();
+        }
     }
 
     /// Gives the processor away because GOMAXPROCS is less now, and waits until there is
@@ -280,11 +322,11 @@ const Sleep = struct {
     }
 };
 
-fn lockMutex(m: *std.c.pthread_mutex_t) void {
+pub fn lockMutex(m: *std.c.pthread_mutex_t) void {
     assert(std.c.pthread_mutex_lock(m) == .SUCCESS);
 }
 
-fn unlockMutex(m: *std.c.pthread_mutex_t) void {
+pub fn unlockMutex(m: *std.c.pthread_mutex_t) void {
     assert(std.c.pthread_mutex_unlock(m) == .SUCCESS);
 }
 
@@ -301,7 +343,25 @@ var all_processors: [max_processors]*Processor = undefined;
 var created: Atomic(usize) = .init(0);
 
 fn allProcessors() []const *Processor {
-    return all_processors[0..created.load(.acquire)];
+    // `nextTimer` relies on the order.
+    return all_processors[0..created.load(.seq_cst)];
+}
+
+/// Of the processor that runs the caller.
+pub fn ownTimers() *timers.Queue {
+    return &ownThread().processor.?.timers;
+}
+
+/// When the first timer of all processors is due.
+fn nextTimer() i64 {
+    var next: i64 = timers.never;
+    for (allProcessors()) |p| next = @min(next, p.timers.next.load(.seq_cst));
+    return next;
+}
+
+/// The thread has a processor.
+fn runAllDue() void {
+    for (allProcessors()) |p| p.timers.runDue();
 }
 
 var mutex: std.c.pthread_mutex_t = .{};
@@ -336,6 +396,10 @@ var count: Atomic(i64) = .init(0);
 var has_monitor: Atomic(bool) = .init(false);
 /// How many threads look for work.
 var spinning: Atomic(usize) = .init(0);
+/// Whether a thread waits for time and files. It changes with the lock if it gets false.
+var has_collector: Atomic(bool) = .init(false);
+/// Until when it does.
+var collects_until: Atomic(i64) = .init(0);
 /// How many goroutines have to let others run. Compiled code looks at it in each loop.
 export var zgo_late_processors: Atomic(u32) = .init(0);
 
@@ -355,6 +419,35 @@ fn hasWork() bool {
     } else false;
 }
 
+/// Whether something else than a goroutine can wake one.
+fn isExpecting() bool {
+    return nextTimer() != timers.never or netpoll.waiters.load(.seq_cst) > 0;
+}
+
+/// Nanoseconds until then, or less than 0 if that never comes.
+fn waitingTime(until: i64) i64 {
+    return if (until == timers.never) -1 else @max(until - timers.now(), 0);
+}
+
+/// For when the first timer is due earlier than before. Lets a thread wait for it if none does.
+pub fn expect(when: i64) void {
+    if (!has_collector.load(.seq_cst)) wake() else if (collects_until.load(.seq_cst) > when) netpoll.interrupt();
+}
+
+var watch_mutex: std.c.pthread_mutex_t = .{};
+var is_watching: Atomic(bool) = .init(false);
+
+/// Before a goroutine waits for time or a file.
+pub fn watch() void {
+    if (is_watching.load(.acquire)) return;
+    lockMutex(&watch_mutex);
+    defer unlockMutex(&watch_mutex);
+    if (is_watching.raw) return;
+    netpoll.start();
+    startMonitor();
+    is_watching.store(true, .release);
+}
+
 /// With the lock.
 fn takeIdle() ?*Processor {
     if (busy.raw >= limit.raw) return null;
@@ -366,7 +459,7 @@ fn takeIdle() ?*Processor {
     const p = std.heap.page_allocator.create(Processor) catch memory.outOfMemory();
     p.* = .{ .objects = .{ .budget = memory.budget } };
     all_processors[created.raw] = p;
-    _ = created.fetchAdd(1, .release);
+    _ = created.fetchAdd(1, .seq_cst);
     return p;
 }
 
@@ -413,21 +506,44 @@ fn startThread(comptime function: anytype, args: anytype) void {
     thread.detach();
 }
 
-/// Finds goroutines that run for too long, and memory that nothing uses.
+/// A program with one goroutine that does not wait for time or files needs none.
+fn startMonitor() void {
+    if (!has_monitor.load(.monotonic) and !has_monitor.swap(true, .monotonic)) startThread(monitor, .{});
+}
+
+/// Finds goroutines that run for too long, memory that nothing uses, and what is due while all
+/// threads are at work.
 fn monitor() void {
     var seen: [max_processors]u32 = @splat(0);
     var ticks: u32 = 1;
     while (true) : (ticks +%= 1) {
         sleepFor(time_slice);
         if (ticks % 100 == 0) freeUnused();
+        collectOnce();
+        const is_due = nextTimer() <= timers.now();
         const processors = allProcessors();
         for (processors, seen[0..processors.len]) |p, *turns| {
             const now = p.turns.load(.monotonic);
-            const has_others = !p.isEmpty() or ready.len.load(.monotonic) > 0;
+            const has_others = !p.isEmpty() or ready.len.load(.monotonic) > 0 or is_due;
             p.setLate(has_others and now == turns.* and p.is_running.load(.monotonic));
             turns.* = now;
         }
     }
+}
+
+/// Lets the goroutines go on whose files are ready. A thread without work does so at once, but
+/// there can be none.
+fn collectOnce() void {
+    if (!isExpecting() or has_collector.swap(true, .seq_cst)) return;
+    // Who adds an earlier timer does not have to interrupt this.
+    collects_until.store(0, .seq_cst);
+    var list = netpoll.collect(0);
+    lock();
+    while (list.pop()) |g| ready.push(g);
+    has_collector.store(false, .seq_cst);
+    checkDeadlockAlone();
+    unlock();
+    wake();
 }
 
 /// The heap does the same by itself, but only for a processor that allocates or frees.
@@ -477,8 +593,7 @@ pub fn start(options: Options, function: *const fn (argument: ?*anyopaque) void,
 /// statement.
 pub fn spawn(function: *const fn (argument: ?*anyopaque) void, argument: ?*anyopaque, created_at: usize) void {
     makeReady(add(function, argument, created_at));
-    // A program with one goroutine needs none.
-    if (!has_monitor.load(.monotonic) and !has_monitor.swap(true, .monotonic)) startThread(monitor, .{});
+    startMonitor();
 }
 
 fn add(function: *const fn (argument: ?*anyopaque) void, argument: ?*anyopaque, created_at: usize) *Goroutine {
@@ -553,10 +668,24 @@ pub fn finishObjects() ?i64 {
     lock();
     defer unlock();
     if (newest.?.older != null) return null;
+    for (allProcessors()) |p| timer.forget(&p.timers);
     var left: i64 = 0;
     for (allProcessors()) |p| p.objects.finish();
     for (allProcessors()) |p| left += p.objects.live;
     return left;
+}
+
+/// With the lock, after a thread has given its processor away.
+fn checkDeadlock() void {
+    if (busy.raw > 0 or isExpecting()) return;
+    // It can have found a goroutine that nobody else knows, or the last timer was stopped.
+    if (has_collector.load(.seq_cst)) return netpoll.interrupt();
+    reportDeadlock();
+}
+
+/// With the lock, for the thread that collects and has found nothing.
+fn checkDeadlockAlone() void {
+    if (busy.raw == 0 and ready.len.raw == 0 and !isExpecting()) reportDeadlock();
 }
 
 /// Keeps the lock, so that nothing changes any more.
@@ -619,7 +748,7 @@ export fn zgo_goroutine_count() callconv(.c) i64 {
 }
 
 /// Returns the number before. Less than 1 changes nothing.
-export fn zgo_set_processors(n: i64) callconv(.c) i64 {
+pub export fn zgo_set_processors(n: i64) callconv(.c) i64 {
     lock();
     const before = wanted;
     if (n > 0) {
@@ -658,7 +787,8 @@ const Record = extern struct {
 
 /// For when `zgo_late_processors` is not 0.
 export fn zgo_yield() callconv(.c) void {
-    if (ownThread().processor.?.is_late.load(.monotonic)) yield();
+    // A timer calls functions on the thread's own stack.
+    if (ownThread().processor.?.is_late.load(.monotonic) and goroutine.current() != null) yield();
 }
 
 /// A `select` without cases.

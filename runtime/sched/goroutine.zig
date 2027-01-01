@@ -63,6 +63,8 @@ pub const Goroutine = struct {
         receive,
         receive_from_nil,
         select,
+        sleep,
+        poll,
 
         pub fn text(reason: Reason) []const u8 {
             return switch (reason) {
@@ -73,6 +75,8 @@ pub const Goroutine = struct {
                 .receive => "chan receive",
                 .receive_from_nil => "chan receive (nil chan)",
                 .select => "select",
+                .sleep => "sleep",
+                .poll => "IO wait",
             };
         }
     };

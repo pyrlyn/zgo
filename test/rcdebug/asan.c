@@ -23,6 +23,7 @@ void zgo_clear_variables(void) {}
 // Nothing here panics.
 void zgo_make_error(void) {}
 void zgo_text_of(void) {}
+void zgo_call_timer(void) {}
 
 void zgo_main(void) {
     struct string text = zgo_rune_to_string('x');
