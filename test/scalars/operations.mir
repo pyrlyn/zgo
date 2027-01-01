@@ -110,3 +110,59 @@ b0(%0: i64):
     yield
     ret (%0)
 }
+
+func @"zgo_test_raise"(i64, i64) -> (i64) c_abi
+
+func @"zgo_test_note"() nounwind c_abi
+
+func @"more"(i64, i64, [20 x i64]) -> (i64, [20 x i64], i64) {
+b0(%0: i64, %1: i64, %2: [20 x i64]):
+    invoke @"zgo_test_raise", (%0, %1), to b1, unwind b2
+b1(%3: i64):
+    %4: i64 = extract %2, 5
+    %5: i64 = add %3, %4
+    %6: [20 x i64] = insert %2, 5, %5
+    %7: i64 = int 1
+    %8: i64 = add %0, %7
+    ret (%3, %6, %8)
+b2:
+    call @"zgo_test_note", ()
+    resume
+}
+
+func @"only_resumes"(i64, i64, [20 x i64]) -> (i64, [20 x i64], i64) {
+b0(%0: i64, %1: i64, %2: [20 x i64]):
+    %3: ptr = function @"more"
+    invoke_indirect %3, (%0, %1, %2) (i64, i64, [20 x i64]) -> (i64, [20 x i64], i64), to b1, unwind b2
+b1(%4: i64, %5: [20 x i64], %6: i64):
+    ret (%4, %5, %6)
+b2:
+    resume
+}
+
+// Adds 2 * i for each number below the first one, or ends with a panic at the second one. Then the
+// result is negative.
+func @"zgo_test_unwind"(i64, i64) -> (i64) nounwind c_abi {
+b0(%0: i64, %1: i64):
+    %2: i64 = int 0
+    %3: [20 x i64] = zero
+    br to b1(%2, %2, %3)
+b1(%4: i64, %5: i64, %6: [20 x i64]):
+    invoke @"only_resumes", (%4, %1, %6), to b2(%5), unwind b4(%6, %5)
+b2(%7: i64, %8: [20 x i64], %9: i64, %10: i64):
+    %11: i64 = add %7, %10
+    %12: i1 = slt %9, %0
+    cond_br %12, then b1(%9, %11, %8), else b3
+b3:
+    %13: i64 = extract %8, 5
+    %14: i64 = int 1000
+    %15: i64 = mul %11, %14
+    %16: i64 = add %15, %13
+    ret (%16)
+b4(%17: [20 x i64], %18: i64):
+    %19: i64 = extract %17, 5
+    %20: i64 = int -1000
+    %21: i64 = mul %18, %20
+    %22: i64 = sub %21, %19
+    ret (%22)
+}

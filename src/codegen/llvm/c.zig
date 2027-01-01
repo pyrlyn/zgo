@@ -152,6 +152,11 @@ pub extern fn LLVMAddCase(instruction: *Value, value: *Value, to: *BasicBlock) v
 pub extern fn LLVMBuildUnreachable(builder: *Builder) *Value;
 pub extern fn LLVMBuildPhi(builder: *Builder, value_type: *Type, name: [*:0]const u8) *Value;
 pub extern fn LLVMAddIncoming(phi: *Value, values: [*]const *Value, blocks: [*]const *BasicBlock, count: c_uint) void;
+pub extern fn LLVMBuildInvoke2(builder: *Builder, function_type: *Type, function: *Value, args: [*]const *Value, count: c_uint, then: *BasicBlock, unwind: *BasicBlock, name: [*:0]const u8) *Value;
+pub extern fn LLVMBuildLandingPad(builder: *Builder, result: *Type, personality: ?*Value, clauses: c_uint, name: [*:0]const u8) *Value;
+pub extern fn LLVMSetCleanup(landing_pad: *Value, value: Bool) void;
+pub extern fn LLVMBuildResume(builder: *Builder, exception: *Value) *Value;
+pub extern fn LLVMSetPersonalityFn(function: *Value, personality: *Value) void;
 pub extern fn LLVMBuildCall2(builder: *Builder, function_type: *Type, function: *Value, args: [*]const *Value, count: c_uint, name: [*:0]const u8) *Value;
 pub extern fn LLVMBuildBinOp(builder: *Builder, opcode: Opcode, a: *Value, b: *Value, name: [*:0]const u8) *Value;
 pub extern fn LLVMBuildFNeg(builder: *Builder, a: *Value, name: [*:0]const u8) *Value;

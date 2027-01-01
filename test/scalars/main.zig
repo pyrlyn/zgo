@@ -32,6 +32,25 @@ extern fn zgo_test_shift(i64, i64) i64;
 extern fn zgo_test_data(i64) i64;
 extern fn zgo_test_counts([*]u8) [*]u8;
 extern fn zgo_test_yield(i64) i64;
+extern fn zgo_test_unwind(i64, i64) i64;
+
+/// Of libunwind or of the system. A panic needs only these fields of an exception.
+extern fn _Unwind_ForcedUnwind(exception: *[8]u64, stop: *const fn (c_int, c_int, u64, *[8]u64, *anyopaque, ?*anyopaque) callconv(.c) c_int, argument: ?*anyopaque) callconv(.c) c_int;
+var exception: [8]u64 align(16) = @splat(0);
+var notes: u32 = 0;
+
+fn goOn(_: c_int, _: c_int, _: u64, _: *[8]u64, _: *anyopaque, _: ?*anyopaque) callconv(.c) c_int {
+    return 0;
+}
+
+export fn zgo_test_raise(x: i64, at: i64) callconv(.c) i64 {
+    if (x == at) _ = _Unwind_ForcedUnwind(&exception, &goOn, null);
+    return 2 * x;
+}
+
+export fn zgo_test_note() callconv(.c) void {
+    notes += 1;
+}
 
 const kinds = 12;
 const edges = 16;
@@ -89,6 +108,12 @@ pub fn main(init: std.process.Init) !void {
     try std.testing.expectEqual(2_064_192, zgo_test_shift(0x81, 9));
     for (1..3) |i| try std.testing.expectEqual(@as(i64, @intCast(1000 + 5 * i - 2 + 's' + 30)), zgo_test_data(5));
     try std.testing.expectEqual(5, zgo_test_yield(5));
+    try std.testing.expectEqual(4 * 5 * 1001, zgo_test_unwind(5, 9));
+    try std.testing.expectEqual(0, notes);
+    for (1..4) |i| {
+        try std.testing.expectEqual(-3 * 4 * 1001, zgo_test_unwind(9, 4));
+        try std.testing.expectEqual(i, notes);
+    }
 
     const memory = @import("runtime").memory;
     const object = memory.allocate(&memory.no_references, 8);

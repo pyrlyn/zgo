@@ -81,8 +81,8 @@ pub fn isSupported(op: std.meta.Tag(mir.Op)) bool {
         .call, .call_indirect, .br, .cond_br, .@"switch", .ret, .@"unreachable" => true,
         .address, .bytes, .function, .stack, .local, .alloc, .offset, .load, .store, .move, .clear => true,
         .retain, .retain_n, .transfer, .release, .ref_store, .ref_swap, .put, .take, .keep => true,
-        .yield => true,
-        .@"resume", .invoke, .invoke_indirect, .nil_check, .bounds_check => false,
+        .yield, .@"resume", .invoke, .invoke_indirect => true,
+        .nil_check, .bounds_check => false,
     };
 }
 
@@ -250,6 +250,11 @@ const Generator = struct {
         };
     }
 
+    /// What a landing pad gives, for `resume`.
+    fn exceptionType(g: *const Generator) *llvm.Type {
+        return g.context.structType(&.{ g.context.pointerType(), g.context.intType(32) });
+    }
+
     fn define(g: *Generator, arena: Allocator, index: mir.FunctionIndex, function: *llvm.Value) Error!void {
         const f = g.m.functionAt(index);
         for (f.blocks.items) |block| for (block.instructions.items) |in| {
@@ -263,6 +268,7 @@ const Generator = struct {
             .b = .init(g.context),
             .values = try arena.alloc(*llvm.Value, f.values.items.len),
             .blocks = try arena.alloc(*llvm.BasicBlock, f.blocks.items.len),
+            .pads = try arena.alloc(Body.Pad, f.blocks.items.len),
         };
         defer body.b.deinit();
 
@@ -270,7 +276,9 @@ const Generator = struct {
         for (f.signature.results) |r| results += @intFromBool(g.isLarge(r.type));
         // In this order, a value is defined before its uses in other blocks.
         const graph: Graph = try .init(arena, try f.successors(arena));
+        try body.findPads();
         for (graph.order) |i| {
+            if (body.pads[i] == .skipped) continue;
             body.blocks[i] = body.b.startBlock(function, "");
             for (f.blocks.items[i].params, 0..) |param, p| {
                 const t = f.typeOf(param).type;
@@ -302,10 +310,15 @@ const Generator = struct {
                     try body.locals.put(arena, in.results[0], o.type);
                 },
                 .load, .take, .zero, .make, .insert, .call, .call_indirect => for (in.results) |r| body.makeRoom(r),
+                .invoke, .invoke_indirect => try body.makeRoomForResults(in),
                 .ref_store => |o| if (body.isLarge(o.value)) try body.replaced.put(arena, in, body.b.alloca(body.typeOf(o.value), "")),
                 .ref_swap => |o| if (g.isLarge(o.type)) try body.replaced.put(arena, in, body.b.alloca(g.typeOf(o.type), "")),
                 else => {},
             };
+        }
+        if (std.mem.findAny(Body.Pad, body.pads, &.{ .here, .before }) != null) {
+            llvm.setPersonality(function, g.module.externalFunction("__gcc_personality_v0"));
+            body.exception = body.b.alloca(g.exceptionType(), "");
         }
         // For stack traces, which follow the frame pointers. A function that
         // calls nothing is in none.
@@ -319,7 +332,9 @@ const Generator = struct {
         var scope: ?Scope = if (g.debug) |debug| try debug.function(index, function) else null;
         if (scope) |*s| try s.addVariables(body.values, body.blocks[0]);
         for (graph.order) |i| {
+            if (body.pads[i] == .skipped) continue;
             body.b.moveTo(body.blocks[i]);
+            if (body.pads[i] == .here) body.land();
             for (f.blocks.items[i].instructions.items) |*in| {
                 if (scope) |*s| try s.setLocation(body.b, in.pos);
                 if (in.op.isTerminator()) try body.terminator(in) else try body.instruction(in);
@@ -343,6 +358,61 @@ const Body = struct {
     locals: std.AutoHashMapUnmanaged(mir.Value, mir.Type) = .empty,
     /// The same as `temporaries` for the large values that operations take out of memory.
     replaced: std.AutoHashMapUnmanaged(*const mir.Instruction, *llvm.Value) = .empty,
+    /// The same for the large results of an invoke.
+    results: std.AutoHashMapUnmanaged(*const mir.Instruction, []const *llvm.Value) = .empty,
+    /// By the number of the block.
+    pads: []Pad,
+    /// Memory for what the last landing pad gave.
+    exception: *llvm.Value = undefined,
+
+    /// Where the landing pad for a block is.
+    const Pad = enum {
+        /// No panic gets there.
+        none,
+        here,
+        /// In a block before it for each way, which copies large values.
+        before,
+        /// There is no code, as the block only goes on with unwinding.
+        skipped,
+    };
+
+    fn findPads(body: *Body) Allocator.Error!void {
+        @memset(body.pads, .none);
+        const blocks = body.f.blocks.items;
+        for (blocks) |block| {
+            const op = block.terminator().op;
+            const to = switch (op) {
+                inline .invoke, .invoke_indirect => |o| @backingInt(o.unwind.block),
+                else => continue,
+            };
+            body.pads[to] = if (blocks[to].instructions.items.len == 1 and blocks[to].terminator().op == .@"resume")
+                .skipped
+            else for (blocks[to].params) |param| {
+                if (body.isLarge(param)) break .before;
+            } else .here;
+        }
+    }
+
+    fn land(body: *Body) void {
+        body.b.store(body.b.landingPad(body.g.exceptionType()), body.exception);
+    }
+
+    /// The results of an invoke are the first parameters of the block behind it.
+    fn resultsOf(body: *const Body, in: *const mir.Instruction) []const mir.Value {
+        const to, const count_of = switch (in.op) {
+            .invoke => |o| .{ o.to, body.g.m.functionAt(o.function).signature.results.len },
+            .invoke_indirect => |o| .{ o.to, o.signature.results.len },
+            else => unreachable,
+        };
+        return body.f.blocks.items[@backingInt(to.block)].params[0..count_of];
+    }
+
+    /// The memory of a parameter can still have a value that the function gets.
+    fn makeRoomForResults(body: *Body, in: *const mir.Instruction) Allocator.Error!void {
+        var all: std.ArrayList(*llvm.Value) = .empty;
+        for (body.resultsOf(in)) |r| if (body.isLarge(r)) try all.append(body.arena, body.b.alloca(body.typeOf(r), ""));
+        try body.results.put(body.arena, in, all.items);
+    }
 
     fn value(body: *const Body, v: mir.Value) *llvm.Value {
         return body.values[@backingInt(v)];
@@ -515,20 +585,67 @@ const Body = struct {
         return all.items;
     }
 
-    fn setResults(body: *Body, results: []const mir.Value, result: *llvm.Value) void {
+    /// The value of a result that is not large. `call` gives all of them.
+    fn resultOf(body: *Body, results: []const mir.Value, call: *llvm.Value, index: usize) *llvm.Value {
         var small: u32 = 0;
         for (results) |r| small += @intFromBool(!body.isLarge(r));
-        var i: u32 = 0;
-        for (results) |r| if (!body.isLarge(r)) {
-            body.values[@backingInt(r)] = if (small == 1) result else body.b.extract(result, i);
-            i += 1;
-        };
+        if (small == 1) return call;
+        var before: u32 = 0;
+        for (results[0..index]) |r| before += @intFromBool(!body.isLarge(r));
+        return body.b.extract(call, before);
     }
 
     fn setCall(body: *Body, results: []const mir.Value, call: *llvm.Value) void {
         // A stack trace shows the line of each call.
         body.g.context.setNoMerge(call);
-        return body.setResults(results, call);
+        for (results, 0..) |r, i| if (!body.isLarge(r)) {
+            body.values[@backingInt(r)] = body.resultOf(results, call, i);
+        };
+    }
+
+    /// Ends the block with a call. `to` and `unwind` are where it goes on. The first one is a
+    /// block for the results if there are some.
+    fn invoke(body: *Body, in: *const mir.Instruction, to: *llvm.BasicBlock, unwind: ?*llvm.BasicBlock) Error!void {
+        const b = body.b;
+        const args = switch (in.op) {
+            inline .invoke, .invoke_indirect => |o| o.args,
+            else => unreachable,
+        };
+        const large = body.results.get(in).?;
+        const all = try std.mem.concat(body.arena, *llvm.Value, &.{ large, try body.valuesOf(args) });
+        const callee: llvm.Builder.Callee = switch (in.op) {
+            .invoke => |o| .of(body.g.functions[@backingInt(o.function)]),
+            .invoke_indirect => |o| callee: {
+                if (o.signature.c_abi) return body.g.unsupported(body.f, "a call of a C function at an address", .{});
+                break :callee .{ .type = try body.g.functionType(body.arena, o.signature), .address = body.value(o.callee), .convention = .fast };
+            },
+            else => unreachable,
+        };
+        const call = if (unwind) |pad| b.invoke(callee, all, to, pad) else call: {
+            const call = b.callAddress(callee, all);
+            b.br(to);
+            break :call call;
+        };
+        body.g.context.setNoMerge(call);
+
+        const results = body.resultsOf(in);
+        if (results.len == 0) return;
+        b.moveTo(to);
+        var i: usize = 0;
+        for (results, 0..) |r, k| {
+            if (!body.isLarge(r)) {
+                llvm.addIncoming(body.value(r), body.resultOf(results, call, k), to);
+                continue;
+            }
+            const layout = body.g.module.layoutOf(body.typeOf(r));
+            b.copy(body.value(r), large[i], layout, llvm.constInt(body.g.context.intType(64), layout.size));
+            i += 1;
+        }
+        const next = switch (in.op) {
+            inline .invoke, .invoke_indirect => |o| o.to.block,
+            else => unreachable,
+        };
+        b.br(body.blocks[@backingInt(next)]);
     }
 
     /// Calls the check of `-rcdebug` for what the operation reads and writes.
@@ -565,7 +682,7 @@ const Body = struct {
                 if (o.signature.c_abi) return body.g.unsupported(body.f, "a call of a C function at an address", .{});
                 const args = try body.arguments(in.results, o.args);
                 const function_type = try body.g.functionType(body.arena, o.signature);
-                return body.setCall(in.results, b.callAddress(function_type, body.value(o.callee), args, .fast));
+                return body.setCall(in.results, b.callAddress(.{ .type = function_type, .address = body.value(o.callee), .convention = .fast }, args));
             },
             .zero, .load, .take, .make, .insert => if (body.isLarge(in.results[0])) return body.largeInstruction(in),
             inline .store, .put => |o| return body.store(o.value, body.value(o.address)),
@@ -714,19 +831,31 @@ const Body = struct {
         // Two edges to one block have the same arguments. A phi has a value for
         // each of them.
         const from = b.currentBlock();
-        for (edges.items, targets) |edge, *target| {
-            const params = body.f.blocks.items[@backingInt(edge.block)].params;
+        var skips = false;
+        for (edges.items, targets, 0..) |edge, *target, i| {
+            const unwinds = in.op.unwinds() and i == edges.items.len - 1;
+            const pad = body.pads[@backingInt(edge.block)];
+            if (unwinds and pad == .skipped) {
+                skips = true;
+                continue;
+            }
+            const all = body.f.blocks.items[@backingInt(edge.block)].params;
+            // The results of an invoke come first. `invoke` ends the block for them.
+            const params = all[all.len - edge.args.len ..];
+            const has_results = params.len < all.len;
             target.* = body.blocks[@backingInt(edge.block)];
             var last = from;
-            for (params) |param| if (body.isLarge(param)) {
+            if (has_results or for (params) |param| {
+                if (body.isLarge(param)) break true;
+            } else false) {
                 // In a block that only this edge uses, as the old values of the
                 // parameters can still be in use behind the others.
                 last = b.startBlock(body.function, "");
+                if (unwinds) body.land();
                 body.passLarge(params, edge.args);
-                b.br(target.*);
+                if (!has_results) b.br(target.*);
                 target.* = last;
-                break;
-            };
+            }
             for (params, edge.args) |param, arg| {
                 if (!body.isLarge(param)) llvm.addIncoming(body.value(param), body.value(arg), last);
             }
@@ -758,6 +887,8 @@ const Body = struct {
                 }
             },
             .@"unreachable" => b.@"unreachable"(),
+            .invoke, .invoke_indirect => try body.invoke(in, targets[0], if (skips) null else targets[1]),
+            .@"resume" => b.@"resume"(b.load(body.g.exceptionType(), body.exception, "")),
             else => unreachable,
         }
     }

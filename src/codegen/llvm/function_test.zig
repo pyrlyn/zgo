@@ -125,7 +125,7 @@ const Program = struct {
     fn build(p: Program, level: u2, more: ?*const mir.Module) ![]const u8 {
         const arena = p.arena;
         var args: std.ArrayList([]const u8) = .empty;
-        try args.appendSlice(arena, &.{ @import("test_options").zig_exe, "build-exe", "-lc" });
+        try args.appendSlice(arena, &.{ @import("test_options").zig_exe, "build-exe", "-lc", "-lunwind", "-funwind-tables" });
         for (p.names, p.packages) |name, *package| {
             const object_name = try std.fmt.allocPrint(arena, "{s}.o", .{name});
             try programs.writeFile(p.dir, object_name, try compile(arena, &package.lowered.module, package, .{ .level = level }));
