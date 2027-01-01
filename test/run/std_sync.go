@@ -119,7 +119,8 @@ func once() {
 			failing()
 		}()
 	}
-	println("once", n, value() == value())
+	first := value()
+	println("once", n, first == value())
 }
 
 type node struct {

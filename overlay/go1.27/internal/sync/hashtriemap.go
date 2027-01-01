@@ -136,12 +136,13 @@ func (ht *HashTrieMap[K, V]) Range(yield func(K, V) bool) {
 	}
 	ht.mu.Unlock()
 	for _, e := range all {
-		// yield can have changed it. No map finds a key that is not equal to itself.
+		// yield can have changed it. No map finds a key that is not equal to itself, such as NaN.
 		value, ok := ht.Load(e.key)
-		if !ok && e.key == e.key {
-			continue
-		}
 		if !ok {
+			key := e.key
+			if key == e.key {
+				continue
+			}
 			value = e.value
 		}
 		if !yield(e.key, value) {
