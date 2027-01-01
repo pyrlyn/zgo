@@ -17,6 +17,10 @@ extern const zgo_functions: abi.FunctionLists;
 /// From `zgo build -stack`.
 extern const zgo_stack_size: u64;
 
+/// Threads have their own signal stacks (see sched/overflow.zig). Those of std are
+/// thread-local, and glibc takes such memory from the small stack of the thread.
+pub const std_options: std.Options = .{ .signal_stack_size = null };
+
 var arguments: []const [*:0]const u8 = &.{};
 
 export fn main(argc: c_int, argv: [*]const [*:0]const u8) callconv(.c) c_int {

@@ -11,6 +11,9 @@ const Goroutine = goroutine.Goroutine;
 const abi = runtime.abi;
 const assert = std.debug.assert;
 
+/// As in runtime/entry.zig.
+pub const std_options: std.Options = .{ .signal_stack_size = null };
+
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const function: *const fn (?*anyopaque) void = if (args.len > 2) &measure else &stress;
