@@ -207,6 +207,8 @@ Two types are equal exactly if the addresses of their descriptors are, so a prog
 - A failed type assertion between two types with the same text says "types from different scopes" if `package` is the
   same. A pointer has none, so for pointers to types of different packages the message is the same one. `gc` compares the
   packages of the method tables there, if the types have methods.
+- A goroutine that reads a reference while another one changes it has a data race. Here the object can be freed before the first
+  one has counted it, and with `gc` it cannot. The functions of [[sync#References that change|package `sync/atomic`]] are for that.
 
 ## Tests
 

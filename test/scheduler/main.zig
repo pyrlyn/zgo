@@ -1,4 +1,4 @@
-//! Goroutines that pass objects through channels, in several threads. With
+//! Goroutines that pass objects through channels, semaphores and shared references, in several threads. With
 //! `switch` it prints what some things cost instead.
 //! main PROCESSORS [switch]
 
@@ -80,6 +80,34 @@ extern fn zgo_unlock_thread() callconv(.c) void;
 extern fn zgo_set_processors(n: i64) callconv(.c) i64;
 extern fn zgo_goroutine_count() callconv(.c) i64;
 
+// For packages sync and sync/atomic.
+extern fn zgo_acquire(semaphore: *u32, goes_first: i32, reason: u32) callconv(.c) void;
+extern fn zgo_release_semaphore(semaphore: *u32, hand_off: i32) callconv(.c) void;
+extern fn zgo_wait_for_note(notes: *Notes, ticket: u32) callconv(.c) void;
+extern fn zgo_notify_one(notes: *Notes) callconv(.c) void;
+extern fn zgo_notify_all(notes: *Notes) callconv(.c) void;
+extern fn zgo_atomic_load(address: *?*Object) callconv(.c) ?*Object;
+extern fn zgo_atomic_swap(address: *?*Object, new: ?*Object) callconv(.c) ?*Object;
+extern fn zgo_atomic_store(address: *?*Object, new: ?*Object) callconv(.c) void;
+extern fn zgo_atomic_cas(address: *?*Object, old: ?*Object, new: ?*Object) callconv(.c) i32;
+
+const Notes = extern struct { wait: std.atomic.Value(u32) = .init(0), notify: u32 = 0 };
+
+/// Each has goroutines that change it and wait for each other.
+const Shared = struct {
+    /// 1 if nobody has it.
+    semaphore: u32 = 1,
+    /// Only for the one that has the semaphore.
+    list: ?*Object = null,
+    length: u32 = 0,
+    notes: Notes = .{},
+    /// For all at any time.
+    last: ?*Object = null,
+
+    const goroutines = 12;
+};
+var shared: [8]Shared = @splat(.{});
+
 const waiters = 20;
 /// They use a channel in one direction and the next one in the other, whichever is ready.
 const selectors = 6;
@@ -90,7 +118,7 @@ var channels: [16]*Channel = undefined;
 var sent: std.atomic.Value(u64) = .init(0);
 var received: std.atomic.Value(u64) = .init(0);
 /// What is left to do. The last one wakes the first goroutine.
-var working: std.atomic.Value(u32) = .init(channels.len * (2 * waiters + selectors));
+var working: std.atomic.Value(u32) = .init(channels.len * (2 * waiters + selectors) + shared.len * Shared.goroutines);
 
 fn stress(first: ?*anyopaque) void {
     assert(first == null);
@@ -104,6 +132,12 @@ fn stress(first: ?*anyopaque) void {
     for (&channels) |*c| {
         for (0..selectors) |_| scheduler.spawn(&exchange, @ptrCast(c), 0);
     }
+    for (&shared) |*s| {
+        for (0..Shared.goroutines / 2) |_| {
+            scheduler.spawn(&put, s, 0);
+            scheduler.spawn(&take, s, 0);
+        }
+    }
     scheduler.zgo_end_init();
     const processors = zgo_set_processors(0);
     var i: i64 = 0;
@@ -116,6 +150,10 @@ fn stress(first: ?*anyopaque) void {
         for (0..n % 4) |_| c.send(.init(.init(null, 1), 2));
         c.zgo_close();
         memory.objects().release(@intFromPtr(c));
+    }
+    for (&shared) |*s| {
+        assert(s.semaphore == 1 and s.length == 0 and s.list == null);
+        zgo_atomic_store(&s.last, null);
     }
     while (zgo_goroutine_count() > 1) scheduler.yield();
     assert(sent.load(.monotonic) == received.load(.monotonic));
@@ -204,6 +242,57 @@ fn receive(argument: ?*anyopaque) void {
         useList(c.receive() orelse fail("the channel is closed", .{}));
         // One that never waits for others.
         if (i == rounds / 2) scheduler.spawn(&shortLived, null, 0);
+    }
+    _ = working.fetchSub(1, .release);
+}
+
+fn put(argument: ?*anyopaque) void {
+    share(@ptrCast(@alignCast(argument)), true);
+}
+
+fn take(argument: ?*anyopaque) void {
+    share(@ptrCast(@alignCast(argument)), false);
+}
+
+/// Half of the goroutines put objects into a list with a limit, and the others take them out.
+fn share(s: *Shared, puts: bool) void {
+    const id = goroutine.current().?.id;
+    for (0..rounds) |i| {
+        zgo_acquire(&s.semaphore, @intFromBool(id % 5 == 0), 1);
+        while (if (puts) s.length == 2 else s.length == 0) {
+            const ticket = s.notes.wait.fetchAdd(1, .seq_cst);
+            zgo_release_semaphore(&s.semaphore, 0);
+            zgo_wait_for_note(&s.notes, ticket);
+            zgo_acquire(&s.semaphore, 0, 1);
+        }
+        if (puts) {
+            s.list = .init(s.list, i);
+            s.length += 1;
+        } else {
+            const first = s.list.?;
+            s.list = first.next;
+            first.next = null;
+            s.length -= 1;
+            memory.objects().release(@intFromPtr(first));
+        }
+        zgo_release_semaphore(&s.semaphore, @intFromBool(id % 3 == 0));
+        // One goroutine is not enough, as it can be one that cannot go on either.
+        zgo_notify_all(&s.notes);
+        zgo_notify_one(&s.notes);
+
+        // What is loaded is there as long as this has its reference.
+        const seen = zgo_atomic_load(&s.last);
+        const new: *Object = .init(null, id);
+        switch ((id + i) % 3) {
+            0 => zgo_atomic_store(&s.last, new),
+            1 => if (zgo_atomic_swap(&s.last, new)) |old| memory.objects().release(@intFromPtr(old)),
+            else => _ = zgo_atomic_cas(&s.last, seen, new),
+        }
+        memory.objects().release(@intFromPtr(new));
+        if (seen) |object| {
+            assert(object.value != 0 and object.next == null);
+            memory.objects().release(@intFromPtr(object));
+        }
     }
     _ = working.fetchSub(1, .release);
 }

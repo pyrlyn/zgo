@@ -441,8 +441,8 @@ fn cutReport(stderr: []const u8) struct { []const u8, []const u8 } {
 
 /// Removes the arguments and code offsets from the stack trace in `stderr`, if
 /// there is one, because they depend on the compiler. So do the numbers of goroutines
-/// other than the first, where `panic` and `runtime.Goexit` are, and whether a signal
-/// has found a nil pointer.
+/// other than the first, where the functions of the runtime are that programs see, and
+/// whether a signal has found a nil pointer.
 fn withoutValues(arena: Allocator, stderr: []const u8) Allocator.Error![]const u8 {
     const start = 1 + (std.mem.find(u8, stderr, "\ngoroutine ") orelse return stderr);
     var result: std.ArrayList(u8) = .empty;
@@ -456,7 +456,13 @@ fn withoutValues(arena: Allocator, stderr: []const u8) Allocator.Error![]const u
     var lines = std.mem.splitScalar(u8, stderr[start..], '\n');
     while (lines.next()) |line| {
         if (in_runtime and std.mem.startsWith(u8, line, "\t")) continue;
-        in_runtime = std.mem.startsWith(u8, line, "panic(") or std.mem.startsWith(u8, line, "runtime.Goexit(");
+        in_runtime = for ([_][]const u8{
+            "panic(",                 "runtime.Goexit(",
+            "sync.runtime_",          "sync.fatal(",
+            "internal/sync.runtime_", "internal/sync.fatal(",
+        }) |name| {
+            if (std.mem.startsWith(u8, line, name)) break true;
+        } else false;
         if (result.items.len > trace) try result.append(arena, '\n');
         if (std.mem.find(u8, line, "goroutine ")) |at| if (at == 0 or std.mem.startsWith(u8, line, "created by ")) {
             const number = at + "goroutine ".len;

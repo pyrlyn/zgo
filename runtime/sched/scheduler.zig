@@ -828,6 +828,11 @@ pub fn printOthers(w: *std.Io.Writer, current: ?*const Goroutine) std.Io.Writer.
     }
 }
 
+/// Whether another thread runs Go code, as far as this one knows.
+pub fn areOthersRunning() bool {
+    return busy.load(.monotonic) > 1;
+}
+
 /// A random number less than `below`.
 pub fn randomBelow(below: u32) u32 {
     return ownThread().random.random().uintLessThan(u32, below);

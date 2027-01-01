@@ -14,6 +14,10 @@ pub fn next() u64 {
     return fold(now, now ^ 0xe7037ed1a0b428db);
 }
 
+export fn zgo_random() callconv(.c) u64 {
+    return next();
+}
+
 /// The product of both with its halves mixed, in which each bit depends on many.
 pub fn fold(a: u64, b: u64) u64 {
     const product = @as(u128, a) * b;

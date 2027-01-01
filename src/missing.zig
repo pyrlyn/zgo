@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const gsir = @import("gsir/gsir.zig");
+const mir = @import("mir/mir.zig");
 const front_end = @import("front.zig");
 const Front = front_end.Front;
 const Allocator = std.mem.Allocator;
@@ -32,8 +33,8 @@ pub const Symbols = struct {
 
     fn declare(symbols: *Symbols, file: *const gsir.File, link_name: gsir.String, symbol: gsir.String, pos: gsir.Position) Allocator.Error!void {
         const name = try symbols.nameOf(file, link_name, symbol);
-        // zgo's runtime and LLVM have them. A test compares the names in the overlay with the runtime.
-        if (link_name != .empty) for ([_][]const u8{ "zgo_", "llvm." }) |prefix| if (std.mem.startsWith(u8, name, prefix)) return;
+        // zgo's runtime and LLVM have them, or the code generator makes them. A test compares the names in the overlay with the runtime.
+        if (link_name != .empty) for ([_][]const u8{ "zgo_", "llvm.", mir.atomic_prefix }) |prefix| if (std.mem.startsWith(u8, name, prefix)) return;
         const entry = try symbols.declared.getOrPut(symbols.arena, name);
         if (!entry.found_existing) entry.value_ptr.* = .{
             .file = try symbols.arena.dupe(u8, if (pos.file == .none) "" else file.string(file.files[@backingInt(pos.file) - 1])),
