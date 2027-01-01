@@ -165,12 +165,13 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
   division of complex numbers, `memory.zig` new objects, `rc/objects.zig` [[arc#Counts|their counts]], `rcdebug.zig` and `rc/debug.zig` [[arc#Debugging|the checks of them]], and
   `alloc/heap.zig` the memory for them, which [[heap]] describes, `slice.zig` and `string.zig` what Go does with slices
   and strings, `print.zig` the builtins `print` and `println`, `panic.zig` panics, `recover` and `Goexit`, and
-  `trace.zig` its stack trace. `sched/` has the stacks of [[goroutines]], the switch between them and the scheduler, `chan/` has [[channels]], `map/` has [[maps]], for which `random.zig` makes random numbers, and `timer/` and `netpoll/` have [[timers]].
+  `trace.zig` its stack trace. `sched/` has the stacks of [[goroutines]], the switch between them and the scheduler, `chan/` has [[channels]], `map/` has [[maps]], for which `random.zig` makes random numbers, and `timer/` and `netpoll/` have [[timers]]. `signal.zig` has [[signals]].
 - **Depends on:** the Zig standard library, and libc for the start of the program.
 - **Tests:** in the files, and the programs of [test/run](../test/run) and [test/entry](../test/entry).
   [test/stack](../test/stack) overflows stacks, [test/goroutines](../test/goroutines) parks 100,000 goroutines, and
   [test/scheduler](../test/scheduler) lets many of them pass objects through channels in several threads, and
-  [test/network](../test/network) lets them sleep and use TCP.
+  [test/network](../test/network) lets them sleep and use TCP. [test/calls](../test/calls) lets them wait in calls of the system, and
+  [test/signals](../test/signals) sends signals to programs.
 
 ## MIR
 

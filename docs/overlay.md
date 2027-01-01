@@ -36,6 +36,8 @@ of `zgo-front` compares them. These work:
   [[goroutines#Scheduler]].
 - `GOOS`, `GOARCH`, `Compiler` and `Version`. `Compiler` is `gc`, like the build tag that is set.
 - What the packages `time` and `internal/poll` need for [[timers]].
+- `entersyscall` and `exitsyscall`, which package `syscall` needs: see [[goroutines#Scheduler]].
+- What the packages `os/signal` and `os` need for [[signals]].
 - `KeepAlive` and `Pinner`. The latter takes any value, and not only pointers.
 
 The others have no code yet. The linker reports the name of one that a program calls, such as

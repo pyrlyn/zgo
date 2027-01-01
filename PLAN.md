@@ -291,7 +291,7 @@ A MIR verifier runs after every pass in debug builds of zgo, including an
 - **Float → int:** `llvm.fptosi.sat` / `fptoui.sat` (Go leaves out-of-range
   results implementation-defined; saturation is deterministic).
 - **Nil checks:** explicit compare-and-branch in 1.0 (simpler and portable
-  across unwinding); later, implicit checks via guard page faults where the
+  across unwinding, so a memory fault is never a panic, T38); later, implicit checks via guard page faults where the
   offset is small.
 - **Bounds checks:** explicit, then removed by MIR range analysis and LLVM.
 - **Unwinding:** zero-cost exceptions with `invoke`/`landingpad` and a zgo
@@ -647,7 +647,8 @@ overlays that call into it (§11.3).
   does). Phase 2: signal-based async preemption at safepoints recorded by the
   compiler.
 - **Syscalls:** blocking syscalls hand off the P (`entersyscall` /
-  `exitsyscall`), so other goroutines keep running.
+  `exitsyscall`), so other goroutines keep running. The monitor thread takes
+  the P of a call that is long, and `os/signal` waits in such a call.
 - **Netpoller:** kqueue (macOS/BSD), epoll (Linux), IOCP (Windows, later).
   Network and pipe I/O park the goroutine; each P has an ordered tree of
   timers, and a timer never leaves it (T36: one lock is enough for both).
@@ -1173,7 +1174,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 - [x] [T35](#t35-maps) Maps ([#35](https://github.com/pyrlyn/zgo/issues/35)). Depends on: T16, T22
 - [x] [T36](#t36-timers-and-network-polling) Timers and network polling ([#36](https://github.com/pyrlyn/zgo/issues/36)). Depends on: T31
 - [ ] [T37](#t37-synchronization-primitives-and-counted-atomics) Synchronization primitives and counted atomics ([#37](https://github.com/pyrlyn/zgo/issues/37)). Depends on: T60
-- [ ] [T38](#t38-blocking-system-calls-and-signals) Blocking system calls and signals ([#38](https://github.com/pyrlyn/zgo/issues/38)). Depends on: T31, T34
+- [x] [T38](#t38-blocking-system-calls-and-signals) Blocking system calls and signals ([#38](https://github.com/pyrlyn/zgo/issues/38)). Depends on: T31, T34
 - [ ] [T60](#t60-epoch-quarantine-for-shared-objects) Epoch quarantine for shared objects ([#60](https://github.com/pyrlyn/zgo/issues/60)). Depends on: T20, T31
 
 **Phase 5: Standard library**

@@ -195,24 +195,46 @@ pub fn build(b: *std.Build) void {
     }
     test_step.dependOn(scheduler_step);
 
-    const network_step = b.step("network", "Let goroutines sleep and use TCP, with and without ThreadSanitizer");
-    for ([_]bool{ false, true }) |sanitize| {
-        const network = b.addExecutable(.{ .name = if (sanitize) "network-tsan" else "network", .root_module = b.createModule(.{
-            .root_source_file = b.path("test/network/main.zig"),
-            .target = target,
-            .optimize = .ReleaseSafe,
-            .link_libc = true,
-            .sanitize_thread = sanitize,
-            .imports = &.{.{ .name = "runtime", .module = runtime_module }},
-        }) });
-        for ([_][]const u8{ "1", "2", "8" }) |processors| {
-            const run = b.addRunArtifact(network);
-            run.addArg(processors);
-            run.has_side_effects = true;
-            network_step.dependOn(&run.step);
+    const signals = b.addExecutable(.{ .name = "signals", .root_module = b.createModule(.{
+        .root_source_file = b.path("test/signals/main.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+    }) });
+    const run_signals = b.addRunArtifact(signals);
+    run_signals.setCwd(b.path("."));
+    run_signals.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
+    run_signals.addDirectoryArg2(b.graph.path(.install_prefix, "test-signals"), .{ .make_absolute = true });
+    run_signals.has_side_effects = true;
+    run_signals.step.dependOn(b.getInstallStep());
+    const signals_step = b.step("signals", "Compare what signals do to programs with stock Go");
+    signals_step.dependOn(&run_signals.step);
+    test_step.dependOn(signals_step);
+
+    for ([_][2][]const u8{
+        .{ "network", "Let goroutines sleep and use TCP, with and without ThreadSanitizer" },
+        .{ "calls", "Let goroutines wait in calls of the system, with and without ThreadSanitizer" },
+    }) |program| {
+        const name, const description = program;
+        const step = b.step(name, description);
+        for ([_]bool{ false, true }) |sanitize| {
+            const test_exe = b.addExecutable(.{ .name = if (sanitize) b.fmt("{s}-tsan", .{name}) else name, .root_module = b.createModule(.{
+                .root_source_file = b.path(b.fmt("test/{s}/main.zig", .{name})),
+                .target = target,
+                .optimize = .ReleaseSafe,
+                .link_libc = true,
+                .sanitize_thread = sanitize,
+                .imports = &.{.{ .name = "runtime", .module = runtime_module }},
+            }) });
+            for ([_][]const u8{ "1", "2", "8" }) |processors| {
+                const run = b.addRunArtifact(test_exe);
+                run.addArg(processors);
+                run.has_side_effects = true;
+                step.dependOn(&run.step);
+            }
         }
+        test_step.dependOn(step);
     }
-    test_step.dependOn(network_step);
 
     const debug_test = std.Build.Step.Run.create(b, "zgo build -g");
     debug_test.step.dependOn(b.getInstallStep());

@@ -24,7 +24,7 @@ It is licensed under the Apache License 2.0.
 > `fmt`, `os` and most of the standard library are missing. Reference counts free the memory,
 > except that of cycles.
 
-Thirty-three tasks of the plan are done (T01 to T25, T30 to T36 and T58 in
+Thirty-four tasks of the plan are done (T01 to T25, T30 to T36, T38 and T58 in
 [PLAN.md, section 17](../PLAN.md#17-task-index)). They produced:
 
 | Part | Where | What it does today |

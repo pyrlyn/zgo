@@ -22,6 +22,9 @@ const max_processors = 1 << 10;
 /// So long a goroutine can run while others wait, and twice as long at most.
 const time_slice = 10 * std.time.ns_per_ms;
 
+/// So often the monitor looks at first. It looks less often when it finds nothing to do.
+const shortest_look = 20 * std.time.ns_per_us;
+
 /// What a thread needs to run goroutines. At most GOMAXPROCS of them have a thread.
 const Processor = struct {
     /// Only the thread that has the processor allocates and frees with it.
@@ -36,6 +39,11 @@ const Processor = struct {
     is_running: Atomic(bool) = .init(false),
     /// Whether its goroutine has to let the others run.
     is_late: Atomic(bool) = .init(false),
+    /// The thread, while its goroutine is in a call that can take long. Others can take the
+    /// processor then: it belongs to the one that replaces this with null.
+    caller: Atomic(?*Thread) = .init(null),
+    /// How many of these calls there were.
+    calls: Atomic(u32) = .init(0),
     next_idle: ?*Processor = null,
 
     /// Only for its thread.
@@ -71,6 +79,20 @@ const Processor = struct {
     fn setLate(p: *Processor, is_late: bool) void {
         if (p.is_late.load(.monotonic) == is_late or p.is_late.swap(is_late, .monotonic) == is_late) return;
         _ = if (is_late) zgo_late_processors.fetchAdd(1, .monotonic) else zgo_late_processors.fetchSub(1, .monotonic);
+    }
+
+    /// Takes it from a thread that is in a call, and lets another one go on with it.
+    fn takeFromCall(p: *Processor) bool {
+        const t = p.caller.load(.monotonic) orelse return false;
+        {
+            lock();
+            defer unlock();
+            if (p.caller.cmpxchgStrong(t, null, .acquire, .monotonic) != null) return false;
+            threads_in_calls += 1;
+        }
+        p.is_running.store(false, .monotonic);
+        startWith(p, false);
+        return true;
     }
 
     fn isEmpty(p: *const Processor) bool {
@@ -124,9 +146,10 @@ pub const Thread = struct {
             t.execute(g);
             while (t.locked) |locked| {
                 const has_ended = t.has_ended;
-                const p = t.processor.?;
-                t.processor = null;
-                startWith(p, false);
+                if (t.processor) |p| {
+                    t.processor = null;
+                    startWith(p, false);
+                }
                 // Stock Go does the same: the goroutine can have changed its thread.
                 if (has_ended) return t.end();
                 t.sleep.wait();
@@ -134,6 +157,8 @@ pub const Thread = struct {
                 memory.use(&t.processor.?.objects);
                 t.execute(locked);
             }
+            // Another thread took it during a call.
+            if (t.processor == null) t.waitIdle();
         }
     }
 
@@ -144,12 +169,11 @@ pub const Thread = struct {
         std.heap.page_allocator.destroy(t);
     }
 
-    /// Runs the goroutine until it stops.
+    /// Runs the goroutine until it stops. The thread can have another processor then, or none.
     fn execute(t: *Thread, g: *Goroutine) void {
-        const p = t.processor.?;
-        p.is_running.store(true, .monotonic);
+        t.processor.?.is_running.store(true, .monotonic);
         g.@"resume"();
-        p.is_running.store(false, .monotonic);
+        if (t.processor) |p| p.is_running.store(false, .monotonic);
         // Another thread can run the goroutine after this.
         t.has_ended = g.state == .ended;
         if (t.has_ended) remove(g) else g.unlock.?(g.unlock_argument);
@@ -385,6 +409,9 @@ var newest: ?*Goroutine = null;
 var last_id: u64 = 0;
 var pool: stacks.Pool = undefined;
 
+/// How many threads are in a call and have lost their processor.
+var threads_in_calls: usize = 0;
+
 /// What GOMAXPROCS returns.
 var wanted: usize = 0;
 
@@ -506,7 +533,7 @@ fn startThread(comptime function: anytype, args: anytype) void {
     thread.detach();
 }
 
-/// A program with one goroutine that does not wait for time or files needs none.
+/// A program with one goroutine that waits for nothing outside needs none.
 fn startMonitor() void {
     if (!has_monitor.load(.monotonic) and !has_monitor.swap(true, .monotonic)) startThread(monitor, .{});
 }
@@ -516,8 +543,18 @@ fn startMonitor() void {
 fn monitor() void {
     var seen: [max_processors]u32 = @splat(0);
     var ticks: u32 = 1;
+    var calls: Calls = .{};
+    var time_to_look = timers.now() + time_slice;
     while (true) : (ticks +%= 1) {
-        sleepFor(time_slice);
+        while (true) {
+            sleepFor(@min(calls.delay, @as(u32, @intCast(@max(time_to_look - timers.now(), 1)))));
+            const now = timers.now();
+            const is_slice = now >= time_to_look;
+            calls.look(is_slice);
+            if (!is_slice) continue;
+            time_to_look = now + time_slice;
+            break;
+        }
         if (ticks % 100 == 0) freeUnused();
         collectOnce();
         const is_due = nextTimer() <= timers.now();
@@ -530,6 +567,30 @@ fn monitor() void {
         }
     }
 }
+
+/// Finds processors whose threads are in calls that take long.
+const Calls = struct {
+    seen: [max_processors]u32 = @splat(0),
+    delay: u32 = shortest_look,
+    /// How often in a row it has found none.
+    misses: u32 = 0,
+
+    fn look(calls: *Calls, is_slice: bool) void {
+        // Without work, a processor can stay for the rest of the time slice.
+        const is_needed = is_slice or hasWork();
+        const processors = allProcessors();
+        var has_taken = false;
+        for (processors, calls.seen[0..processors.len]) |p, *seen| {
+            if (p.caller.load(.monotonic) == null) continue;
+            const now = p.calls.load(.monotonic);
+            if (now == seen.* and is_needed and p.takeFromCall()) has_taken = true;
+            seen.* = now;
+        }
+        calls.misses = if (has_taken) 0 else calls.misses +| 1;
+        if (has_taken) calls.delay = shortest_look;
+        if (calls.misses > 50) calls.delay = @min(2 * calls.delay, time_slice);
+    }
+};
 
 /// Lets the goroutines go on whose files are ready. A thread without work does so at once, but
 /// there can be none.
@@ -646,6 +707,50 @@ pub fn park(reason: Goroutine.Reason, unlock_it: *const fn (argument: ?*anyopaqu
     goroutine.park();
 }
 
+/// Before a call that can take long, such as one of the system. The goroutine stays in this
+/// thread, but others can take the processor. So until `endCall` the thread may not use anything
+/// that belongs to it: no objects, no channels, and no other goroutines.
+pub fn beginCall() void {
+    startMonitor();
+    const t = ownThread();
+    const p = t.processor.?;
+    p.calls.store(p.calls.load(.monotonic) +% 1, .monotonic);
+    p.caller.store(t, .release);
+}
+
+/// The same for a call that waits. Another thread goes on at once.
+pub fn beginWaitingCall() void {
+    beginCall();
+    _ = ownThread().processor.?.takeFromCall();
+}
+
+/// Goes on with the same processor, with another one, or when it is the turn of the goroutine.
+pub fn endCall() void {
+    const t = ownThread();
+    // Who takes the processor cannot tell the thread.
+    if (t.processor.?.caller.cmpxchgStrong(t, null, .acquire, .monotonic) == null) return;
+    t.processor = null;
+    lock();
+    const idle = takeIdle();
+    if (idle != null) threads_in_calls -= 1;
+    unlock();
+    const p = idle orelse return park(.runnable, &addAfterCall, goroutine.current());
+    t.processor = p;
+    p.is_running.store(true, .monotonic);
+    memory.use(&p.objects);
+}
+
+/// The thread has no processor.
+fn addAfterCall(g: ?*anyopaque) void {
+    {
+        lock();
+        defer unlock();
+        threads_in_calls -= 1;
+        ready.push(@ptrCast(@alignCast(g)));
+    }
+    wake();
+}
+
 /// Lets others run first.
 pub fn yield() void {
     park(.runnable, &addReady, goroutine.current());
@@ -677,7 +782,7 @@ pub fn finishObjects() ?i64 {
 
 /// With the lock, after a thread has given its processor away.
 fn checkDeadlock() void {
-    if (busy.raw > 0 or isExpecting()) return;
+    if (busy.raw > 0 or threads_in_calls > 0 or isExpecting()) return;
     // It can have found a goroutine that nobody else knows, or the last timer was stopped.
     if (has_collector.load(.seq_cst)) return netpoll.interrupt();
     reportDeadlock();
@@ -685,7 +790,7 @@ fn checkDeadlock() void {
 
 /// With the lock, for the thread that collects and has found nothing.
 fn checkDeadlockAlone() void {
-    if (busy.raw == 0 and ready.len.raw == 0 and !isExpecting()) reportDeadlock();
+    if (busy.raw == 0 and threads_in_calls == 0 and ready.len.raw == 0 and !isExpecting()) reportDeadlock();
 }
 
 /// Keeps the lock, so that nothing changes any more.
@@ -707,6 +812,20 @@ fn printDeadlock(w: *std.Io.Writer) std.Io.Writer.Error!void {
         "fatal error: all goroutines are asleep - deadlock!\n");
     while (next) |g| : (next = g.newer) try trace.printParked(w, g);
     try w.flush();
+}
+
+/// For a handler of a signal, after which the program ends. The thread can have the lock.
+pub fn printOthers(w: *std.Io.Writer, current: ?*const Goroutine) std.Io.Writer.Error!void {
+    for (0..100) |_| {
+        if (std.c.pthread_mutex_trylock(&mutex) == .SUCCESS) break;
+        sleepFor(std.time.ns_per_ms);
+    } else return w.writeAll("\nThe other goroutines are not known.\n");
+    // Nobody resumes the threads that need the lock now, and the others may go on.
+    var next = newest;
+    while (next) |g| : (next = g.older) {
+        if (g == current) continue;
+        if (g.state == .parked) try trace.printParked(w, g) else try trace.printElsewhere(w, g);
+    }
 }
 
 /// A random number less than `below`.
@@ -759,10 +878,21 @@ pub export fn zgo_set_processors(n: i64) callconv(.c) i64 {
     if (n > before) wake();
     // Then no more than that many run when this returns.
     while (busy.load(.monotonic) > limit.load(.monotonic)) {
-        for (allProcessors()) |p| if (p.is_running.load(.monotonic)) p.setLate(true);
+        for (allProcessors()) |p| {
+            if (p.takeFromCall()) continue;
+            if (p.is_running.load(.monotonic)) p.setLate(true);
+        }
         yield();
     }
     return @intCast(before);
+}
+
+export fn zgo_begin_call() callconv(.c) void {
+    beginCall();
+}
+
+export fn zgo_end_call() callconv(.c) void {
+    endCall();
 }
 
 export fn zgo_gosched() callconv(.c) void {
