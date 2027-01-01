@@ -44,7 +44,11 @@ pub fn read(arena: Allocator, bytes: []const u8) Error!Functions {
                 if (last.discriminator == discriminator) continue;
             }
             try rows.append(arena, .{ .offset = offset, .discriminator = discriminator });
-        } else return error.BadObject;
+        } else {
+            if (rows.items.len > 0) return error.BadObject;
+            // The last functions have no lines, as the compiler has made them.
+            break;
+        };
         const size = std.math.cast(u32, end - symbol.at) orelse return error.BadObject;
         try result.put(arena, symbol.name, .{ .size = size, .rows = rows.items });
     }
@@ -263,6 +267,12 @@ test "the line table has the numbers of all calls" {
         \\    call @"stop", (%0)
         \\    ret ()
         \\}
+        \\func @"without_lines"(ref borrowed) -> (i64) nounwind {
+        \\b0(%0: ref borrowed):
+        \\    %1: i64 = call @"atomic:load.i64", (%0)
+        \\    ret (%1)
+        \\}
+        \\func @"atomic:load.i64"(ref borrowed) -> (i64) nounwind
         \\
     , &bad);
     const triples = [_][:0]const u8{ "arm64-apple-macosx15.0.0", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu" };

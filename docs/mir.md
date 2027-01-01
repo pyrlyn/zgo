@@ -202,6 +202,9 @@ have [[abi|the one of zgo]]. `preserves` means that the call releases nothing th
 whose signatures say what they consume. Deferred calls need none either: lowering writes them as other calls, where the
 function ends ([[abi#Deferred calls]]).
 
+A function without blocks whose name starts with `llvm.` or `atomic:` is no function of another file. The code generator has an
+instruction for it, such as `atomic:add.i32` ([[sync#Atomic operations]]).
+
 ### The end of a block
 
 | Operation | Where it goes | References |
@@ -333,6 +336,7 @@ What one can reach from an object that leaks does too.
 **Functions.** For each parameter there is a `Flow`, which says whether the address, or something behind it, can leak or be in
 a result, and what the function stores there. Functions that call each other begin with flows that say nothing, and go on until nothing
 changes. The flows of a package are there for those that import it. A table has those functions of the runtime that keep nothing.
+The functions whose names start with `atomic:` keep nothing either.
 Any other function without code lets its arguments leak, which is the case for [[channels]] and goroutines.
 
 A closure has the address of its code in it. What the code does with the closure counts where that address is stored, so a call

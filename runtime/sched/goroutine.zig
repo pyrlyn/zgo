@@ -65,6 +65,13 @@ pub const Goroutine = struct {
         select,
         sleep,
         poll,
+        // `zgo_acquire` gets one of these as the distance from the first.
+        semaphore,
+        mutex,
+        read_lock,
+        write_lock,
+        group,
+        condition,
 
         pub fn text(reason: Reason) []const u8 {
             return switch (reason) {
@@ -77,6 +84,12 @@ pub const Goroutine = struct {
                 .select => "select",
                 .sleep => "sleep",
                 .poll => "IO wait",
+                .semaphore => "semacquire",
+                .mutex => "sync.Mutex.Lock",
+                .read_lock => "sync.RWMutex.RLock",
+                .write_lock => "sync.RWMutex.Lock",
+                .group => "sync.WaitGroup.Wait",
+                .condition => "sync.Cond.Wait",
             };
         }
     };

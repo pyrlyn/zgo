@@ -19,6 +19,9 @@ pub const unwind = @import("unwind.zig");
 
 pub const Error = Allocator.Error || error{BadMir};
 
+/// Of the names of functions that are one atomic instruction, such as `atomic:add.i32`.
+pub const atomic_prefix = "atomic:";
+
 /// What is wrong with a module or a text.
 pub const Problem = struct {
     text: []const u8 = "",

@@ -30,7 +30,7 @@ directive per line:
 | --- | --- |
 | `// exit: 2` | The expected exit code. The default is 0. |
 | `// opt: 0 2` | The optimization levels, from 0 to 3. The default is `0 2`. |
-| `// stderr` | Compare stderr too. `println` writes to it, so a program that does and ends with 0 needs this. With another exit code, a difference in stderr is allowed without it. In a stack trace, only the functions, files and lines count, and which goroutine is the first. |
+| `// stderr` | Compare stderr too. `println` writes to it, so a program that does and ends with 0 needs this. With another exit code, a difference in stderr is allowed without it. In a stack trace, only the functions, files and lines count, and which goroutine is the first. For functions of the runtime, such as `panic` and `sync.runtime_notifyListWait`, the file does not count. |
 | `// processors: 1` | The value of `GOMAXPROCS`. The default is that of the machine. |
 | `// cyclic` | The program leaks reference cycles, and `-rcdebug` must report them. All others fail if objects are left when they end, which `ZGODEBUG=leakcheck=1` finds too. |
 | `// unsupported: <reason>` | `zgo build` must refuse the program with a message. |

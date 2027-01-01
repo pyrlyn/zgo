@@ -268,6 +268,23 @@ test "an operation that is not supported yet gives an error that names it" {
     var many: mir.Module = .{ .arena = arena };
     _ = try many.addFunction("f", .{ .results = &@as([3]mir.Typed, @splat(.{ .type = .i64 })), .c_abi = true });
     try expectUnsupported(&machine, &many, "f: a C function with 3 results is not supported yet");
+
+    // The names and types come from a file.
+    const Atomic = struct { []const u8, mir.Signature, []const u8 };
+    for ([_]Atomic{
+        .{ "atomic:nand.i32", .{}, "the name" },
+        .{ "atomic:add.i8", .{}, "the name" },
+        .{ "atomic:add", .{}, "the name" },
+        .{ "atomic:load.i32", .{}, "the type" },
+        .{ "atomic:load.i32", .{ .params = &.{.{ .type = .ref }}, .results = &.{.{ .type = .i64 }} }, "the type" },
+        .{ "atomic:store.i32", .{ .params = &.{ .{ .type = .ref }, .{ .type = .i32 } }, .results = &.{.{ .type = .i32 }} }, "the type" },
+        .{ "atomic:store.i32", .{ .params = &.{ .{ .type = .i32 }, .{ .type = .i32 } } }, "the type" },
+    }) |case| {
+        const name, const signature, const what = case;
+        var m: mir.Module = .{ .arena = arena };
+        _ = try m.addFunction(name, signature);
+        try expectUnsupported(&machine, &m, try std.fmt.allocPrint(arena, "{s}: {s} is not supported yet", .{ name, what }));
+    }
 }
 
 fn expectUnsupported(machine: *const llvm.TargetMachine, m: *const mir.Module, expected: []const u8) !void {

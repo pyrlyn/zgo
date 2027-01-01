@@ -12,6 +12,7 @@ pub const timer = @import("timer/timer.zig");
 
 comptime {
     _ = @import("arithmetic.zig");
+    _ = @import("atomic.zig");
     _ = @import("chan/chan.zig");
     _ = @import("chan/select.zig");
     _ = @import("compare.zig");
@@ -23,6 +24,7 @@ comptime {
     _ = @import("print.zig");
     _ = @import("reflection.zig");
     _ = scheduler;
+    _ = @import("sched/semaphore.zig");
     _ = @import("slice.zig");
     _ = @import("string.zig");
     _ = timer;
@@ -40,5 +42,6 @@ test {
     _ = rc;
     _ = goroutine;
     _ = @import("sched/queue.zig");
+    _ = @import("sched/semaphore.zig");
     _ = stack;
 }

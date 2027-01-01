@@ -40,7 +40,7 @@ pub const CallConv = enum(c_uint) { c = 0, fast = 8 };
 pub const UnnamedAddr = enum(c_int) { none, local, global };
 pub const IntPredicate = enum(c_int) { eq = 32, ne, ugt, uge, ult, ule, sgt, sge, slt, sle };
 pub const TailCallKind = enum(c_int) { none, tail, must_tail, no_tail };
-pub const Linkage = enum(c_int) { external, available_externally, link_once_any, link_once_odr, private = 9, _ };
+pub const Linkage = enum(c_int) { external, available_externally, link_once_any, link_once_odr, internal = 8, private, _ };
 pub const Opcode = enum(c_int) {
     add = 8,
     fadd,
@@ -72,7 +72,8 @@ pub const Opcode = enum(c_int) {
 pub const RealPredicate = enum(c_int) { oeq = 1, ogt, oge, olt, ole, une = 14 };
 pub const RelocMode = enum(c_int) { default, static, pic, dynamic_no_pic, ropi, rwpi, ropi_rwpi };
 pub const VerifierFailureAction = enum(c_int) { abort_process, print_message, return_status };
-pub const AtomicOrdering = enum(c_int) { monotonic = 2 };
+pub const AtomicOrdering = enum(c_int) { monotonic = 2, seq_cst = 7 };
+pub const AtomicRMWBinOp = enum(c_int) { xchg, add, @"and" = 3, @"or" = 5 };
 pub const Visibility = enum(c_int) { default, hidden, protected };
 
 // Core.h
@@ -175,6 +176,8 @@ pub extern fn LLVMBuildGEP2(builder: *Builder, element: *Type, pointer: *Value, 
 pub extern fn LLVMBuildMemCpy(builder: *Builder, to: *Value, to_alignment: c_uint, from: *Value, from_alignment: c_uint, size: *Value) *Value;
 pub extern fn LLVMBuildAlloca(builder: *Builder, value_type: *Type, name: [*:0]const u8) *Value;
 pub extern fn LLVMBuildLoad2(builder: *Builder, value_type: *Type, pointer: *Value, name: [*:0]const u8) *Value;
+pub extern fn LLVMBuildAtomicRMW(builder: *Builder, op: AtomicRMWBinOp, pointer: *Value, value: *Value, ordering: AtomicOrdering, single_thread: Bool) *Value;
+pub extern fn LLVMBuildAtomicCmpXchg(builder: *Builder, pointer: *Value, expected: *Value, new: *Value, success: AtomicOrdering, failure: AtomicOrdering, single_thread: Bool) *Value;
 pub extern fn LLVMSetOrdering(access: *Value, ordering: AtomicOrdering) void;
 pub extern fn LLVMBuildStore(builder: *Builder, value: *Value, pointer: *Value) *Value;
 pub extern fn LLVMGetBufferStart(buffer: *MemoryBuffer) [*]const u8;

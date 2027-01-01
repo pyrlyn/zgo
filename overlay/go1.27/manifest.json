@@ -1,6 +1,7 @@
 {
   "packages": {
     "internal/reflectlite": "reads the descriptors of types that zgo makes, which are not those of gc",
+    "internal/synctest": "says that no goroutine is in a bubble, as zgo has none yet",
     "runtime": "is what programs see of zgo's own runtime"
   },
   "files": {
@@ -13,6 +14,8 @@
     "internal/cpu/cpu_arm64.go": "finds no features of the processor, as only assembly would use them",
     "internal/cpu/cpu_x86.go": "finds no features of the processor, as only assembly would use them",
     "internal/cpu/datacache_x86.go": "finds no features of the processor, as only assembly would use them",
+    "internal/sync/hashtriemap.go": "is a map with a lock, because the tree of stock Go has cycles of references",
+    "internal/sync/runtime.go": "calls zgo's runtime",
     "math/dim_asm.go": "has no assembly",
     "math/exp2_asm.go": "has no assembly",
     "math/exp_asm.go": "has no assembly",
@@ -20,7 +23,13 @@
     "math/fma.go": "gc replaces the function by an instruction, and zgo uses that of LLVM",
     "math/hypot_asm.go": "has no assembly",
     "math/log_asm.go": "has no assembly",
-    "math/sqrt.go": "gc replaces the function by an instruction, and zgo uses that of LLVM"
+    "math/sqrt.go": "gc replaces the function by an instruction, and zgo uses that of LLVM",
+    "strings/builder.go": "does not refer to itself, as nothing would free that without a garbage collector",
+    "sync/atomic/doc.go": "names the instructions and functions that zgo has for it",
+    "sync/atomic/doc_64.go": "names the instructions that zgo has for it",
+    "sync/pool.go": "keeps its objects in a slice with a lock, as there is no garbage collector that would take them",
+    "sync/runtime.go": "calls zgo's runtime",
+    "sync/runtime2.go": "has the type that zgo's runtime knows"
   },
   "deleted": {
     "internal/bytealg/index_amd64.go": "describes the assembly for amd64",

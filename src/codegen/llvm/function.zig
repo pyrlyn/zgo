@@ -206,6 +206,7 @@ const Generator = struct {
 
     fn declare(g: *Generator, arena: Allocator, f: *const mir.Function) Error!*llvm.Value {
         const signature = f.signature;
+        if (f.blocks.items.len == 0 and std.mem.startsWith(u8, f.name, mir.atomic_prefix)) return g.addAtomic(arena, f);
         if (signature.c_abi) {
             // LLVM leaves the rest of C's convention to the frontend.
             if (signature.results.len > 2) return g.unsupported(f, "a C function with {d} results", .{signature.results.len});
@@ -229,6 +230,61 @@ const Generator = struct {
             g.context.promise(function, .noreturn);
             // Not a promise: the program calls it once at most.
             g.context.promise(function, .cold);
+        }
+        return function;
+    }
+
+    /// Makes a function such as `atomic:add.i32`, which package sync/atomic calls. It is
+    /// one instruction that LLVM puts in place of the call.
+    fn addAtomic(g: *Generator, arena: Allocator, f: *const mir.Function) Error!*llvm.Value {
+        const signature = f.signature;
+        const Atomic = enum { load, store, swap, cas, add, @"and", @"or" };
+        var parts = std.mem.splitScalar(u8, f.name[mir.atomic_prefix.len..], '.');
+        const op = std.meta.stringToEnum(Atomic, parts.first()) orelse return g.unsupported(f, "the name", .{});
+        const t = std.meta.stringToEnum(enum { i32, i64 }, parts.rest()) orelse return g.unsupported(f, "the name", .{});
+        const word: mir.Type = switch (t) {
+            inline else => |tag| @field(mir.Type, @tagName(tag)),
+        };
+        const params: []const mir.Type = switch (op) {
+            .load => &.{.ref},
+            .cas => &.{ .ref, word, word },
+            else => &.{ .ref, word },
+        };
+        const result: ?mir.Type = switch (op) {
+            .store => null,
+            .cas => .i1,
+            else => word,
+        };
+        const fits = !signature.c_abi and signature.params.len == params.len and
+            signature.results.len == @intFromBool(result != null) and
+            (result == null or signature.results[0].type == result.?) and
+            for (signature.params, params) |have, want| {
+                if (have.type != want) break false;
+            } else true;
+        if (!fits) return g.unsupported(f, "the type", .{});
+
+        const function = g.module.addFunction(try arena.dupeSentinel(u8, f.name, 0), try g.functionType(arena, signature));
+        llvm.setConvention(function, .fast);
+        llvm.makeInternal(function);
+        g.context.promise(function, .alwaysinline);
+        // There is no call in it.
+        g.context.promise(function, .nounwind);
+        var b: llvm.Builder = .init(g.context);
+        defer b.deinit();
+        b.moveTo(b.addBlock(function, ""));
+        const address = llvm.param(function, 0);
+        switch (op) {
+            .load => b.ret(b.loadAtomic(g.typeOf(word), address, .seq_cst)),
+            .store => {
+                b.storeAtomic(llvm.param(function, 1), address);
+                b.retVoid();
+            },
+            .swap => b.ret(b.change(.xchg, address, llvm.param(function, 1))),
+            .cas => b.ret(b.compareAndSwap(address, llvm.param(function, 1), llvm.param(function, 2))),
+            // The new value.
+            .add => b.ret(b.binary(.add, b.change(.add, address, llvm.param(function, 1)), llvm.param(function, 1))),
+            .@"and" => b.ret(b.change(.@"and", address, llvm.param(function, 1))),
+            .@"or" => b.ret(b.change(.@"or", address, llvm.param(function, 1))),
         }
         return function;
     }
@@ -522,7 +578,7 @@ const Body = struct {
         const b = body.b;
         const word = body.g.context.intType(32);
         const name = "zgo_late_processors";
-        const late = b.loadAtomic(word, body.g.module.find(name) orelse body.g.module.addVariable(name, word, 4));
+        const late = b.loadAtomic(word, body.g.module.find(name) orelse body.g.module.addVariable(name, word, 4), .monotonic);
         const call = b.addBlock(body.function, "");
         const after = b.addBlock(body.function, "");
         b.condBr(b.icmp(.ne, late, llvm.constInt(word, 0)), call, after);

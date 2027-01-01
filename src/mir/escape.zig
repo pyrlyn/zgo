@@ -483,6 +483,8 @@ const Analysis = struct {
         var results: Locations = &.{outside};
         const name = a.m.functionAt(function).name;
         const flows = a.flowsOf(function) orelse {
+            // The values are no addresses.
+            if (std.mem.startsWith(u8, name, mir.atomic_prefix)) return results;
             const what = runtime.get(name) orelse {
                 for (args) |arg| try a.leak(a.pointsOf(arg), .{ .passed = name });
                 return results;

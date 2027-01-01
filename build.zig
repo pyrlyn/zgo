@@ -87,6 +87,7 @@ pub fn build(b: *std.Build) void {
     // They read files of the repository, and run zgo-front in other directories.
     run_unit_tests.setCwd(b.path("."));
     test_step.dependOn(&run_unit_tests.step);
+    b.step("unit", "Run only the tests of the compiler").dependOn(&run_unit_tests.step);
     test_step.dependOn(&goCommand(b, &.{ "test", "./..." }).step);
 
     // Through a shared file, where zgo must not overwrite earlier output.

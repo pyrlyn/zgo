@@ -10,7 +10,7 @@ tags:
 
 [runtime/sched](../runtime/sched) gives each goroutine a stack and runs many of them on few threads. Programs can start
 goroutines, wait forever with `select {}`, and use the functions of [[overlay#Package runtime|package runtime]] for the scheduler.
-They wait for each other with [[channels]], and for time and files with [[timers]].
+They wait for each other with [[channels]] and the types of package [[sync]], and for time and files with [[timers]].
 
 ## Scheduler
 

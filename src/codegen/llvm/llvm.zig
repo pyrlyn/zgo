@@ -79,7 +79,7 @@ pub const Context = struct {
 
     /// Promises something about a function. The caller has to know that it
     /// holds, because LLVM relies on it.
-    pub fn promise(context: *Context, function: *Value, what: enum { nounwind, noreturn, cold, @"noinline" }) void {
+    pub fn promise(context: *Context, function: *Value, what: enum { nounwind, noreturn, cold, @"noinline", alwaysinline }) void {
         const name = @tagName(what);
         const kind = c.LLVMGetEnumAttributeKindForName(name.ptr, name.len);
         c.LLVMAddAttributeAtIndex(function, c.attribute_function, c.LLVMCreateEnumAttribute(context.handle, kind, 0));
@@ -790,10 +790,25 @@ pub const Builder = struct {
     }
 
     /// Reads what other threads can change at any time.
-    pub fn loadAtomic(builder: Builder, value_type: *Type, pointer: *Value) *Value {
+    pub fn loadAtomic(builder: Builder, value_type: *Type, pointer: *Value, ordering: c.AtomicOrdering) *Value {
         const value = builder.load(value_type, pointer, "");
-        c.LLVMSetOrdering(value, .monotonic);
+        c.LLVMSetOrdering(value, ordering);
         return value;
+    }
+
+    /// Replaces a value in memory, in one order that all threads see, and returns the old one.
+    pub fn change(builder: Builder, op: c.AtomicRMWBinOp, pointer: *Value, value: *Value) *Value {
+        return c.LLVMBuildAtomicRMW(builder.handle, op, pointer, value, .seq_cst, 0);
+    }
+
+    /// The same if the old value is `expected`. Returns whether it is.
+    pub fn compareAndSwap(builder: Builder, pointer: *Value, expected: *Value, new: *Value) *Value {
+        return builder.extract(c.LLVMBuildAtomicCmpXchg(builder.handle, pointer, expected, new, .seq_cst, .seq_cst, 0), 1);
+    }
+
+    /// In one order with `change`.
+    pub fn storeAtomic(builder: Builder, value: *Value, pointer: *Value) void {
+        c.LLVMSetOrdering(c.LLVMBuildStore(builder.handle, value, pointer), .seq_cst);
     }
 
     pub fn store(builder: Builder, value: *Value, pointer: *Value) void {
@@ -824,6 +839,11 @@ pub fn addIncoming(phi: *Value, value: *Value, block: *BasicBlock) void {
 
 pub fn setConvention(function: *Value, convention: c.CallConv) void {
     c.LLVMSetFunctionCallConv(function, convention);
+}
+
+/// Each module has its own.
+pub fn makeInternal(global: *Value) void {
+    c.LLVMSetLinkage(global, .internal);
 }
 
 pub fn hide(global: *Value) void {

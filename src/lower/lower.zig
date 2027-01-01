@@ -373,13 +373,14 @@ const Lowering = struct {
         const name = l.file.string(if (f.link_name != .empty) f.link_name else f.symbol);
         // It is an instruction, like `llvm.sqrt.f64`.
         const is_intrinsic = f.link_name != .empty and std.mem.startsWith(u8, name, "llvm.");
+        const is_atomic = f.link_name != .empty and std.mem.startsWith(u8, name, mir.atomic_prefix);
         // The runtime has it or calls it, with C's calling convention.
         const is_runtime = is_intrinsic or (f.link_name != .empty and std.mem.startsWith(u8, name, "zgo_"));
         const func = l.file.typ(f.type).func;
         // Only a call of its value gets to a function that captures something.
         var signature = if (f.free.len > 0) try l.closureSignature(func) else try l.goSignature(func);
         signature.c_abi = is_runtime;
-        signature.nounwind = is_intrinsic;
+        signature.nounwind = is_intrinsic or is_atomic;
         const entry = try l.names.getOrPut(l.module.arena, name);
         if (!entry.found_existing) {
             entry.value_ptr.* = try l.module.addFunction(name, signature);
@@ -398,6 +399,28 @@ const Lowering = struct {
         }
         l.functions[i] = entry.value_ptr.*;
         return entry.value_ptr.*;
+    }
+
+    /// Whether it uses the memory at its first argument at once, without a check for nil.
+    fn takesAddress(l: *const Lowering, i: u32) bool {
+        const link_name = l.file.functions[i].link_name;
+        if (link_name == .empty) return false;
+        const name = l.file.string(link_name);
+        return for ([_][]const u8{ mir.atomic_prefix, "zgo_atomic_" }) |prefix| {
+            if (std.mem.startsWith(u8, name, prefix)) break true;
+        } else false;
+    }
+
+    /// Goes on in a new block, unless the condition holds. Then it calls a function that does
+    /// not return.
+    fn leaveIf(b: *mir.Builder, condition: Value, call: mir.Op) Allocator.Error!void {
+        const here = b.block;
+        const bad = try b.startBlock(&.{});
+        try b.leave(call);
+        const good = try b.addBlock(&.{});
+        b.block = here;
+        try b.end(.{ .cond_br = .{ .condition = condition, .then = .{ .block = bad }, .@"else" = .{ .block = good } } });
+        b.block = good;
     }
 
     fn goSignature(l: *Lowering, func: gsir.Type.Func) Error!mir.Signature {
@@ -427,6 +450,10 @@ const Lowering = struct {
         l.module.functionAt(code).shared = true;
         var b: mir.Builder = .{ .module = &l.module, .function = code };
         const params = l.module.functionAt(code).blocks.items[@backingInt(try b.startBlock(signature.params))].params;
+        if (l.takesAddress(i) and params.len > 1) {
+            const is_nil = try b.addOne(.{ .eq = .{ .a = params[1], .b = try b.addOne(.zero, .{ .type = .ref, .kind = .unmanaged }) } }, .{ .type = .i1 });
+            try leaveIf(&b, is_nil, .{ .call = .{ .function = try l.runtimeFunction(.zgo_panic_nil), .args = &.{} } });
+        }
         const results = try b.call(.{ .call = .{ .function = f, .args = params[1..] } }, signature.results);
         try b.end(.{ .ret = .{ .values = results } });
         try b.finish();
@@ -1303,13 +1330,7 @@ const Body = struct {
     /// Goes on in a new block, unless the condition holds. Then it calls a function of
     /// the runtime that does not return.
     fn failIf(body: *Body, condition: Value, f: Runtime, args: []const Value) Allocator.Error!void {
-        const here = body.b.block;
-        const bad = try body.b.startBlock(&.{});
-        try body.leave(f, args);
-        const good = try body.b.addBlock(&.{});
-        body.b.block = here;
-        try body.end(.{ .cond_br = .{ .condition = condition, .then = .{ .block = bad }, .@"else" = .{ .block = good } } });
-        body.b.block = good;
+        return Lowering.leaveIf(&body.b, condition, try body.runtimeCall(f, args));
     }
 
     // Memory
@@ -2641,6 +2662,7 @@ const Body = struct {
                 if (callee.kind() != .function) return body.callValue(callee, call.args);
                 const i = try body.l.function(callee.index());
                 const args = try body.valuesOf(call.args);
+                if (body.l.takesAddress(callee.index()) and call.args.len > 0) _ = try body.checked(call.args[0]);
                 return body.b.call(.{ .call = .{ .function = i, .args = args } }, body.l.module.functionAt(i).signature.results);
             },
             .invoke => |invoke| return body.callMethod(invoke, call.args),

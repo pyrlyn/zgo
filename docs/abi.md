@@ -239,6 +239,20 @@ Only the [[overlay]] calls these, as a function of generated code has no `ptr` i
 | `zgo_make_bytes(i64 len) -> (ref, i64)` | the elements of a new `[]byte` and the capacity that an `append` would give it |
 | `zgo_index_byte(ref, i64, i64 byte) -> i64` | the index of the first such byte, or -1 |
 
+These are also for the overlay. They are in [runtime/atomic.zig](../runtime/atomic.zig),
+[runtime/sched/semaphore.zig](../runtime/sched/semaphore.zig) and [runtime/random.zig](../runtime/random.zig), and [[sync]] says how they work.
+An address is that of a number or a reference in the memory of the program:
+
+| Function | What it does |
+| --- | --- |
+| `zgo_atomic_load(ref at) -> ref`, `zgo_atomic_store(ref at, ref)`, `zgo_atomic_swap(ref at, ref) -> ref`, `zgo_atomic_cas(ref at, ref old, ref new) -> i32` | the functions of `sync/atomic` for references, with their counts. What they return is owned |
+| `zgo_acquire(ref semaphore, i32 goes_first, i32 reason)` | waits until the number is not 0, and takes 1 from it. The reason is for the stack trace |
+| `zgo_release_semaphore(ref semaphore, i32 hand_off)` | lets the first goroutine go on that waits, or adds 1. With `hand_off` that one runs at once |
+| `zgo_wait_for_note(ref notes, i32 ticket)`, `zgo_notify_one(ref notes)`, `zgo_notify_all(ref notes)` | the lists of `sync.Cond` |
+| `zgo_can_spin(i64 tries) -> i32`, `zgo_spin()` | whether a mutex should try again before its goroutine waits, and the time between two tries |
+| `zgo_fatal(ref text, i64 length)` | ends the program with an error from which nothing recovers |
+| `zgo_random() -> i64` | a random number. It is not for secrets |
+
 ## The start of a program
 
 `libzgort.a` has the function `main` of C. It keeps the arguments and calls `zgo_main`, which the driver makes for each
@@ -304,6 +318,7 @@ LLVM relies on these, so a function has one only when something checks it.
 | --- | --- |
 | `nounwind` | the signature in MIR says so. The verifier of MIR rejects a `call` of a function without it, and only `invoke` has a way for a panic. [[mir#Panics]] says which functions have it |
 | `noreturn` | the signature in MIR says so, and the verifier rejects `ret` in such a function |
+| `alwaysinline` | on the functions that the compiler makes for [[sync#Atomic operations|atomic operations]]. It promises nothing. They are `nounwind` too, because they have only the instruction |
 | `nomerge` | on all calls. It only keeps LLVM from merging them |
 | `noinline` | on functions with `defer` or `recover`, and on calls that are only made after a panic. It promises nothing |
 | `cold` | on the same functions. It only moves the calls out of the way, and changes no result |
