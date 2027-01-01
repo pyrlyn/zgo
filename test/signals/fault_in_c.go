@@ -1,4 +1,4 @@
-// Calls a function of C with a bad address. Only zgo can build it.
+// Gives a bad address to a function that is not Go code. Only zgo can build it.
 package main
 
 import (
@@ -6,11 +6,11 @@ import (
 	_ "unsafe"
 )
 
-//go:linkname atoi atoi
-func atoi(text uintptr) int32
+//go:linkname countRunes zgo_count_runes
+func countRunes(text, length uintptr) uint64
 
 func main() {
 	defer func() { println("recovered", recover() != nil) }()
 	go runtime.Gosched()
-	println(atoi(8))
+	println(countRunes(8, 1))
 }
