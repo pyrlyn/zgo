@@ -228,7 +228,7 @@ func loops() {
 	}
 	println(count, len(m))
 
-	// The order changes.
+	// The order changes. Not every entry has to be the first one of some loop.
 	for i := range 8 {
 		m[i] = ""
 	}
@@ -239,7 +239,7 @@ func loops() {
 			break
 		}
 	}
-	println(len(first))
+	println(len(first) > 1)
 	var k int
 	var v string
 	for k, v = range map[int]string{5: "five"} {
