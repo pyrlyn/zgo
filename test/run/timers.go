@@ -136,7 +136,9 @@ func tickers() {
 	sleep(5 * ms)
 	println(isEmpty(t.c), isEmpty(t.c))
 	println("stop", stopTimer(t), isEmpty(t.c), stopTimer(t))
-	println("reset", resetTimer(t, nanotime()+ms, 2*ms), <-t.c < <-t.c)
+	println("reset", resetTimer(t, nanotime()+ms, 2*ms))
+	first := <-t.c
+	println("in order", first < <-t.c)
 	stopTimer(t)
 
 	// One that runs for ever needs no memory when it is forgotten.
