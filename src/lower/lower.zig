@@ -442,11 +442,13 @@ const Lowering = struct {
     fn functionValue(l: *Lowering, i: u32) Error![]const u8 {
         const arena = l.module.arena;
         const f = try l.function(i);
+        // Not the link name, which says what to do if it starts with `llvm.` or `atomic:`.
+        const symbol = l.file.string(l.file.functions[i].symbol);
         // No other name in a program ends like that.
-        const name = try std.fmt.allocPrint(arena, "{s}$value", .{l.module.functionAt(f).name});
+        const name = try std.fmt.allocPrint(arena, "{s}$value", .{symbol});
         if ((try l.shared.getOrPut(arena, name)).found_existing) return name;
         const signature = try l.closureSignature(l.file.typ(l.file.functions[i].type).func);
-        const code = try l.module.addFunction(try std.fmt.allocPrint(arena, "{s}$code", .{l.module.functionAt(f).name}), signature);
+        const code = try l.module.addFunction(try std.fmt.allocPrint(arena, "{s}$code", .{symbol}), signature);
         l.module.functionAt(code).shared = true;
         var b: mir.Builder = .{ .module = &l.module, .function = code };
         const params = l.module.functionAt(code).blocks.items[@backingInt(try b.startBlock(signature.params))].params;

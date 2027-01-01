@@ -307,6 +307,13 @@ calls that LLVM has inlined. [runtime/trace.zig](../runtime/trace.zig) needs two
   `zgo_functions`. A function that several packages have is in several lists, and the first one is right, as for
   the linker.
 
+LLVM can make more functions, such as a version of one for a constant argument. They are in the table too, which is in another
+object file, so they get a name that the linker knows, with the package at its end.
+
+`runtime.Callers` uses the same tables. The number of a call has the address in its lower 48 bits, and above it how many inlined
+calls at that address come before this one. Where a panic has ended calls and its deferred calls run, they are still there, as in
+stock Go, behind a call of `runtime.gopanic`. The last calls are `runtime.main` and `runtime.goexit`. These three have no file.
+
 Functions without a name in the source, such as wrappers, are not shown. Deferred calls are where the
 function returns: at the `return`, or at the end of the body.
 

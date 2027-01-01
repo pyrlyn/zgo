@@ -99,3 +99,18 @@ export fn zgo_argument(i: i64, to: *String) callconv(.c) void {
     const text = std.mem.span(arguments[@intCast(i)]);
     to.* = .{ .ptr = text.ptr, .len = text.len };
 }
+
+/// Stores the value of a variable of the environment, or nothing. Nobody changes it in the
+/// memory of C.
+export fn zgo_getenv(name: *const String, to: *String) callconv(.c) void {
+    for (std.mem.span(std.c.environ)) |variable| {
+        const rest = std.mem.cutPrefix(u8, std.mem.span(variable.?), name.get()) orelse continue;
+        const value = std.mem.cutPrefix(u8, rest, "=") orelse continue;
+        to.* = .{ .ptr = value.ptr, .len = value.len };
+        return;
+    }
+}
+
+export fn zgo_write(file: i32, bytes: [*]const u8, len: i64) callconv(.c) i32 {
+    return @intCast(std.c.write(file, bytes, @intCast(len)));
+}

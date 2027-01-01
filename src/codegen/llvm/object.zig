@@ -15,6 +15,8 @@ pub const Options = struct {
     triple: ?[:0]const u8 = null,
     /// From 0 to 3.
     level: u2 = 0,
+    /// Of the module. No other module of the program has it, if this one has `directories`.
+    name: []const u8 = "",
     /// Null for no information about lines.
     directories: ?*const debugging.Directories = null,
     /// Everything that debuggers can use.
@@ -97,7 +99,7 @@ fn generate(
         };
         try module.runPasses(passes);
     }
-    const functions = if (debug) |*d| try d.numberCalls(module) else &.{};
+    const functions = if (debug) |*d| try d.numberCalls(module, options.name) else &.{};
     var object: std.Io.Writer.Allocating = .init(arena);
     try module.writeObject(&object.writer);
     return .{ .bytes = object.written(), .functions = functions, .paths = if (debug) |d| d.paths else &.{} };

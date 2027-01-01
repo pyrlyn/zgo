@@ -26,10 +26,12 @@ pub fn generate(module: llvm.Module, gpa: Allocator, m: *const mir.Module, debug
         .debug = debug,
         .checks = checks,
         .problem = problem,
+        .gpa = gpa,
         .aggregates = try gpa.alloc(*llvm.Type, m.aggregates.items.len),
         .sizes = &.{},
         .functions = &.{},
     };
+    defer g.bytes.deinit(gpa);
     defer gpa.free(g.aggregates);
     g.sizes = try gpa.alloc(u64, m.aggregates.items.len);
     defer gpa.free(g.sizes);
@@ -102,6 +104,17 @@ const Generator = struct {
     sizes: []u64,
     /// By `mir.FunctionIndex`.
     functions: []*llvm.Value,
+    gpa: Allocator,
+    /// The constant bytes of the module.
+    bytes: std.StringHashMapUnmanaged(*llvm.Value) = .empty,
+
+    /// Equal constants have one address, also without optimizations. A test of package
+    /// strings relies on that, as `gc` does the same.
+    fn addressOf(g: *Generator, text: []const u8) Allocator.Error!*llvm.Value {
+        const entry = try g.bytes.getOrPut(g.gpa, text);
+        if (!entry.found_existing) entry.value_ptr.* = g.module.addBytes(text);
+        return entry.value_ptr.*;
+    }
 
     fn unsupported(g: *Generator, f: *const mir.Function, comptime format: []const u8, args: anytype) Error {
         g.problem.* = .{ .text = try std.fmt.allocPrint(g.m.arena, "{s}: " ++ format ++ " is not supported yet", .{f.name} ++ args) };
@@ -195,7 +208,7 @@ const Generator = struct {
                     g.module.external(try arena.dupeSentinel(u8, address.symbol.name, 0)),
                     address.offset,
                 ),
-                .bytes => |bytes| g.module.addBytes(bytes.text),
+                .bytes => |bytes| try g.addressOf(bytes.text),
                 .function => |function| g.functions[@backingInt(function)],
             };
             last = part;
@@ -797,7 +810,7 @@ const Body = struct {
             )),
             .zero => llvm.constZero(t),
             .address => |o| body.g.module.external(try body.arena.dupeSentinel(u8, o.symbol.name, 0)),
-            .bytes => |o| body.g.module.addBytes(o.content.text),
+            .bytes => |o| try body.g.addressOf(o.content.text),
             .function => |o| body.g.functions[@backingInt(o.function)],
 
             // Without `nsw` or `nuw`, because integers wrap in Go.

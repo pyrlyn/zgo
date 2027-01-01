@@ -103,8 +103,11 @@ pub const Debug = struct {
 
     /// Numbers the places of the calls in each function. The line table then has
     /// the numbers as discriminators, which debuggers do not show. This is for
-    /// after the passes, which copy calls into other functions.
-    pub fn numberCalls(d: *const Debug, module: llvm.Module) Allocator.Error![]const Numbered {
+    /// after the passes, which copy calls into other functions. The passes also
+    /// make functions that only this module can use, such as one for a constant
+    /// argument. The table is in another module, so these get a name with `name`,
+    /// which no other module has.
+    pub fn numberCalls(d: *const Debug, module: llvm.Module, name: []const u8) Allocator.Error![]const Numbered {
         var result: std.ArrayList(Numbered) = .empty;
         var functions = module.functions();
         while (functions.next()) |f| {
@@ -120,6 +123,7 @@ pub const Debug = struct {
                 llvm.setLocation(call, module.context.location(place.line, shown.column(), scope, shown.inlinedAt()));
             }
             if (places.count() == 0) continue;
+            if (llvm.isInternal(f)) llvm.publish(f, try std.fmt.allocPrint(d.arena, "{s}${s}", .{ llvm.nameOf(f), name }));
             try result.append(d.arena, .{ .symbol = try d.arena.dupe(u8, llvm.nameOf(f)), .places = places.keys() });
         }
         return result.items;

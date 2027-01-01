@@ -205,7 +205,10 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
   [filter]`. The build runs it through the `test-run` step.
 - **Details:** it checks the programs in parallel, each in its own process group. A build has 180
   seconds and a run 10 seconds. It clears `GOFLAGS` and sets `GOWORK=off` and
-  `GOTOOLCHAIN=local`, so that the caller's settings do not change the reference build.
+  `GOTOOLCHAIN=local`, so that the caller's settings do not change the reference build. If the directory has an
+  `overlay.json`, all programs are built with it.
+- **Go's own tests:** [test/std](../test/std) is a Go program that makes such a directory of the tests of the standard library, and the
+  `std-tests` step runs it and then the harness.
 - **Depends on:** the Zig standard library only, and the `go` command at run time.
 - [[test/README|Tests]] describes the programs, the directives and the failure kinds.
 
