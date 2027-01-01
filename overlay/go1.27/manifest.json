@@ -18,6 +18,8 @@
     "math/exp_asm.go": "has no assembly",
     "math/floor_asm.go": "has no assembly, and uses instructions of LLVM",
     "math/fma.go": "gc replaces the function by an instruction, and zgo uses that of LLVM",
+    "math/hypot_asm.go": "has no assembly",
+    "math/log_asm.go": "has no assembly",
     "math/sqrt.go": "gc replaces the function by an instruction, and zgo uses that of LLVM"
   },
   "deleted": {

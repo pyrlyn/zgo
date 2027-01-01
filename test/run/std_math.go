@@ -14,7 +14,7 @@ var values = []float64{
 
 // show prints the bits, and one number for everything that is not a number.
 func show(x float64) {
-	if x != x {
+	if math.IsNaN(x) {
 		print(" NaN")
 		return
 	}
@@ -23,7 +23,7 @@ func show(x float64) {
 
 // near prints twelve digits.
 func near(name string, x float64) {
-	if x == 0 || math.IsInf(x, 0) || x != x {
+	if x == 0 || math.IsInf(x, 0) || math.IsNaN(x) {
 		println(name, x)
 		return
 	}
