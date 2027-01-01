@@ -98,6 +98,11 @@ b0(%0: ref borrowed, %1: {ref, i64} owned, %2: ptr):
     %14: ref unmanaged = stack [4 x {i64, ref}]
     %50: ref owned = local {ref, ref}
     release %50
+    %51: ref unmanaged = stack {ref, i64}
+    %52: {ref, i64} owned = zero
+    put %52, %51
+    %53: {ref, i64} owned = take %51
+    release %53
     %15: ref owned = alloc @"type.int", {ref, ref}, %7, 3
     %16: ref unmanaged = offset %14, %7
     store %15, %16

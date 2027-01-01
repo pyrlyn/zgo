@@ -113,9 +113,10 @@ fn isSupported(code: Code) bool {
         .extract, .call, .@"defer", .rundefers => true,
         .jump, .@"if", .@"return", .panicrange => true,
         .changeinterface, .makeinterface => true,
-        .makemap, .makechan => false,
+        .makemap => false,
         .lookup, .lookupok, .mapupdate => false,
-        .recv, .recvok, .send, .select, .trysel => false,
+        .makechan, .recv, .recvok, .send => true,
+        .select, .trysel => false,
         .go => true,
         .panic => false,
     };
@@ -158,6 +159,12 @@ const Runtime = enum {
     zgo_go,
     zgo_go_of_nil,
     zgo_block,
+    zgo_make_chan,
+    zgo_send,
+    zgo_receive,
+    zgo_close,
+    zgo_chan_len,
+    zgo_chan_cap,
 
     fn signature(f: Runtime) mir.Signature {
         const f64s: []const mir.Typed = &.{ .{ .type = .f64 }, .{ .type = .f64 }, .{ .type = .f64 }, .{ .type = .f64 } };
@@ -194,6 +201,12 @@ const Runtime = enum {
             .zgo_print => known(&.{ address, size, int }, &.{}),
             .zgo_go => changing(&.{object}),
             .zgo_go_of_nil, .zgo_block => panic(&.{}),
+            .zgo_make_chan => known(&.{ descriptor, size }, &.{object}),
+            .zgo_send => changing(&.{ address, address }),
+            // This one cannot use `changing`, as it has a result.
+            .zgo_receive => .{ .params = &.{ address, address }, .results = &.{int}, .nounwind = true, .c_abi = true },
+            .zgo_close => changing(&.{address}),
+            .zgo_chan_len, .zgo_chan_cap => known(&.{address}, &.{size}),
         };
     }
 
@@ -935,6 +948,14 @@ const Body = struct {
                 const first = (try body.callRuntime(.zgo_make_slice, &.{ try body.descriptor(elem, .memory), len, cap }))[0];
                 return body.one(try body.makeSlice(in.type, first, len, cap));
             },
+            .makechan => |n| {
+                const elem = body.l.file.typ(body.l.file.underlying(in.type)).chan.elem;
+                _ = try body.l.typeOf(elem);
+                return body.callRuntime(.zgo_make_chan, &.{ try body.descriptor(elem, .memory), (try body.index(n)).value });
+            },
+            .send => |o| try body.send(o),
+            .recv => |c| return (try body.receive(c))[0..1],
+            .recvok => |c| return body.receive(c),
             .range => |x| {
                 if (body.l.file.underlying(body.typeOf(x)) != .string) return body.l.unsupported("a loop over a value of type {s}", .{body.l.symbols.text(body.typeOf(x))});
                 const parts = try body.partsOf(try body.value(x));
@@ -1059,6 +1080,7 @@ const Body = struct {
         const kind: mir.Kind = switch (op) {
             .zero, .address, .bytes, .stack => .unmanaged,
             .load => .borrowed,
+            .take => .owned,
             else => kind: {
                 var uses: std.ArrayList(Value) = .empty;
                 try op.uses(body.scratch, &uses);
@@ -1205,6 +1227,25 @@ const Body = struct {
         const address = try body.stack(body.typed(v).type);
         try body.effect(.{ .store = .{ .value = v, .address = address } });
         return address;
+    }
+
+    /// The channel takes the value from memory.
+    fn send(body: *Body, o: gsir.Op.Send) Error!void {
+        const c = try body.value(o.chan);
+        const v = try body.value(o.value);
+        const address = try body.stack(body.typed(v).type);
+        try body.effect(if (body.typed(v).kind == .none) .{ .store = .{ .value = v, .address = address } } else .{ .put = .{ .value = v, .address = address } });
+        _ = try body.callRuntime(.zgo_send, &.{ c, address });
+    }
+
+    /// The value, and whether something has sent it.
+    fn receive(body: *Body, channel: Operand) Error![]const Value {
+        const file = body.l.file;
+        const t = try body.l.typeOf(file.typ(file.underlying(body.typeOf(channel))).chan.elem);
+        const address = try body.stack(t);
+        const was_sent = (try body.callRuntime(.zgo_receive, &.{ try body.value(channel), address }))[0];
+        const v = try body.add(if (body.l.module.hasReferences(t)) .{ .take = .{ .address = address } } else .{ .load = .{ .address = address } }, t);
+        return body.scratch.dupe(Value, &.{ v, try body.add(.{ .trunc = .{ .a = was_sent } }, .i1) });
     }
 
     /// Keeps the objects of a value alive until here.
@@ -2335,6 +2376,7 @@ const Body = struct {
                 .len, .cap => {
                     const file = body.l.file;
                     const t = file.underlying(body.typeOf(call.args[0]));
+                    if (file.typ(t).* == .chan) return body.callRuntime(if (builtin == .len) .zgo_chan_len else .zgo_chan_cap, &.{try body.value(call.args[0])});
                     if (t != .string and file.typ(t).* != .slice) return body.l.unsupported("the builtin {t} for a value of type {s}", .{ builtin, body.l.symbols.text(t) });
                     return body.one(try body.partOf(try body.value(call.args[0]), if (builtin == .len) 1 else 2));
                 },
@@ -2358,6 +2400,10 @@ const Body = struct {
                         .slice => |elem| try body.clear(elem, try body.value(call.args[0])),
                         else => return body.l.unsupported("the builtin clear for a value of type {s}", .{body.l.symbols.text(t)}),
                     }
+                    return &.{};
+                },
+                .close => {
+                    _ = try body.callRuntime(.zgo_close, &.{try body.value(call.args[0])});
                     return &.{};
                 },
                 .print, .println => {
@@ -2486,7 +2532,7 @@ test "operands, types and calls that are not supported yet give an error" {
     };
     for (cases) |case| try expectUnsupported(case[0], &.{.{ .pos = test_pos, .type = case[1], .op = case[2] }});
 
-    inline for (.{ .delete, .close, .panic, .recover }) |builtin| {
+    inline for (.{ .delete, .panic, .recover }) |builtin| {
         try expectUnsupported("the builtin " ++ @tagName(builtin), &.{.{
             .pos = test_pos,
             .op = .{ .call = .{ .callee = .{ .builtin = builtin }, .args = &.{} } },

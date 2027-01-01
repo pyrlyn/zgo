@@ -80,7 +80,7 @@ pub fn isSupported(op: std.meta.Tag(mir.Op)) bool {
         .select, .make, .extract, .insert, .unpack => true,
         .call, .call_indirect, .br, .cond_br, .@"switch", .ret, .@"unreachable" => true,
         .address, .bytes, .function, .stack, .local, .alloc, .offset, .load, .store, .move, .clear => true,
-        .retain, .retain_n, .transfer, .release, .ref_store, .ref_swap, .keep => true,
+        .retain, .retain_n, .transfer, .release, .ref_store, .ref_swap, .put, .take, .keep => true,
         .yield => true,
         .@"resume", .invoke, .invoke_indirect, .nil_check, .bounds_check => false,
     };
@@ -301,7 +301,7 @@ const Generator = struct {
                     body.values[@backingInt(in.results[0])] = body.b.alloca(g.typeOf(o.type), "");
                     try body.locals.put(arena, in.results[0], o.type);
                 },
-                .load, .zero, .make, .insert, .call, .call_indirect => for (in.results) |r| body.makeRoom(r),
+                .load, .take, .zero, .make, .insert, .call, .call_indirect => for (in.results) |r| body.makeRoom(r),
                 .ref_store => |o| if (body.isLarge(o.value)) try body.replaced.put(arena, in, body.b.alloca(body.typeOf(o.value), "")),
                 .ref_swap => |o| if (g.isLarge(o.type)) try body.replaced.put(arena, in, body.b.alloca(g.typeOf(o.type), "")),
                 else => {},
@@ -497,7 +497,7 @@ const Body = struct {
         const size = llvm.constInt(body.g.context.intType(64), layout.size);
         switch (in.op) {
             .zero => body.clear(memory, body.g.context.pointerType(), size),
-            .load => |o| body.b.copy(memory, body.value(o.address), layout, size),
+            inline .load, .take => |o| body.b.copy(memory, body.value(o.address), layout, size),
             .make => |o| for (o.parts, 0..) |part, i| body.store(part, body.partAddress(result, @intCast(i))),
             .insert => |o| {
                 body.store(o.aggregate, memory);
@@ -567,8 +567,8 @@ const Body = struct {
                 const function_type = try body.g.functionType(body.arena, o.signature);
                 return body.setCall(in.results, b.callAddress(function_type, body.value(o.callee), args, .fast));
             },
-            .zero, .load, .make, .insert => if (body.isLarge(in.results[0])) return body.largeInstruction(in),
-            .store => |o| return body.store(o.value, body.value(o.address)),
+            .zero, .load, .take, .make, .insert => if (body.isLarge(in.results[0])) return body.largeInstruction(in),
+            inline .store, .put => |o| return body.store(o.value, body.value(o.address)),
             .ref_store => |o| return body.replace(in, o.value, body.value(o.address)),
             .ref_swap => |o| return body.swap(in, o.type, body.value(o.a), body.value(o.b)),
             // Each new reference is the same value.
@@ -688,7 +688,7 @@ const Body = struct {
                 body.value(o.count),
             }),
             .offset => |o| b.offset(body.g.context.intType(8), body.value(o.base), body.value(o.bytes)),
-            .load => |o| b.load(t, body.value(o.address), ""),
+            inline .load, .take => |o| b.load(t, body.value(o.address), ""),
             else => unreachable,
         };
     }

@@ -1,4 +1,4 @@
-//! Goroutines that wake each other and pass objects on, in several threads. With
+//! Goroutines that pass objects through channels, in several threads. With
 //! `switch` it prints what some things cost instead.
 //! main PROCESSORS [switch]
 
@@ -26,72 +26,6 @@ pub fn main(init: std.process.Init) !void {
     }, function, null);
 }
 
-/// Like a channel for one object. Nil ends it.
-const Mailbox = struct {
-    /// The thread unlocks it for a goroutine that has parked, and that is not what a mutex
-    /// of the system is for.
-    mutex: std.atomic.Mutex = .unlocked,
-    object: ?*Object = null,
-    is_full: bool = false,
-    /// Those that wait for the change of `is_full`.
-    senders: List = .{},
-    receivers: List = .{},
-
-    const List = struct {
-        items: [waiters]*Goroutine = undefined,
-        len: usize = 0,
-
-        fn push(list: *List, g: *Goroutine) void {
-            list.items[list.len] = g;
-            list.len += 1;
-        }
-
-        fn pop(list: *List) ?*Goroutine {
-            if (list.len == 0) return null;
-            list.len -= 1;
-            return list.items[list.len];
-        }
-    };
-
-    fn lock(m: *Mailbox) void {
-        while (!m.mutex.tryLock()) std.atomic.spinLoopHint();
-    }
-
-    fn unlock(m: ?*anyopaque) void {
-        const mailbox: *Mailbox = @ptrCast(@alignCast(m));
-        mailbox.mutex.unlock();
-    }
-
-    fn send(m: *Mailbox, object: ?*Object) void {
-        m.lock();
-        while (m.is_full) {
-            m.senders.push(goroutine.current().?);
-            scheduler.park(.runnable, &unlock, m);
-            m.lock();
-        }
-        m.object = object;
-        m.is_full = true;
-        const other = m.receivers.pop();
-        unlock(m);
-        if (other) |g| scheduler.makeReady(g);
-    }
-
-    fn receive(m: *Mailbox) ?*Object {
-        m.lock();
-        while (!m.is_full) {
-            m.receivers.push(goroutine.current().?);
-            scheduler.park(.runnable, &unlock, m);
-            m.lock();
-        }
-        const object = m.object;
-        m.is_full = false;
-        const other = m.senders.pop();
-        unlock(m);
-        if (other) |g| scheduler.makeReady(g);
-        return object;
-    }
-};
-
 const Object = struct {
     next: ?*Object,
     value: u64,
@@ -113,35 +47,69 @@ const Object = struct {
     }
 };
 
+/// What the channels are for.
+const reference: abi.Type = descriptor: {
+    var t = Object.descriptor;
+    t.size = abi.word;
+    t.unit = abi.word;
+    break :descriptor t;
+};
+
+const Channel = opaque {
+    extern fn zgo_make_chan(elem: *const abi.Type, cap: i64) callconv(.c) *Channel;
+    extern fn zgo_send(c: *Channel, value: *?*Object) callconv(.c) void;
+    extern fn zgo_receive(c: *Channel, value: *?*Object) callconv(.c) u32;
+    extern fn zgo_close(c: *Channel) callconv(.c) void;
+
+    fn send(c: *Channel, object: ?*Object) void {
+        var value = object;
+        zgo_send(c, &value);
+    }
+
+    /// Null if the channel is closed.
+    fn receive(c: *Channel) ??*Object {
+        var value: ?*Object = undefined;
+        return if (zgo_receive(c, &value) != 0) value else null;
+    }
+};
+
 // For package runtime.
 extern fn zgo_lock_thread() callconv(.c) void;
 extern fn zgo_unlock_thread() callconv(.c) void;
 extern fn zgo_set_processors(n: i64) callconv(.c) i64;
 extern fn zgo_goroutine_count() callconv(.c) i64;
 
-const mailboxes = 16;
-/// Of each kind, for each mailbox.
 const waiters = 20;
 const rounds = 200;
 
-var boxes: [mailboxes]Mailbox = @splat(.{});
+/// With room for 0 to 3 objects. Each has `waiters` goroutines on both sides.
+var channels: [16]*Channel = undefined;
 var sent: std.atomic.Value(u64) = .init(0);
 var received: std.atomic.Value(u64) = .init(0);
 /// What is left to do. The last one wakes the first goroutine.
-var working: std.atomic.Value(u32) = .init(2 * mailboxes * waiters);
+var working: std.atomic.Value(u32) = .init(2 * channels.len * waiters);
 
 fn stress(first: ?*anyopaque) void {
     assert(first == null);
-    for (&boxes) |*box| for (0..waiters) |_| {
-        scheduler.spawn(&send, box, 0);
-        scheduler.spawn(&receive, box, 0);
-    };
+    for (&channels, 0..) |*c, i| {
+        c.* = .zgo_make_chan(&reference, @intCast(i % 4));
+        for (0..waiters) |_| {
+            scheduler.spawn(&send, c.*, 0);
+            scheduler.spawn(&receive, c.*, 0);
+        }
+    }
     scheduler.zgo_end_init();
     const processors = zgo_set_processors(0);
     var i: i64 = 0;
     while (working.load(.acquire) > 0) : (i += 1) {
         scheduler.yield();
         if (@rem(i, 50) == 0) _ = zgo_set_processors(1 + @rem(@divExact(i, 50), 2 * processors));
+    }
+    for (channels, 0..) |c, n| {
+        // What nobody receives.
+        for (0..n % 4) |_| c.send(.init(.init(null, 1), 2));
+        c.zgo_close();
+        memory.objects().release(@intFromPtr(c));
     }
     while (zgo_goroutine_count() > 1) scheduler.yield();
     assert(sent.load(.monotonic) == received.load(.monotonic));
@@ -151,7 +119,7 @@ fn stress(first: ?*anyopaque) void {
 }
 
 fn send(argument: ?*anyopaque) void {
-    const box: *Mailbox = @ptrCast(@alignCast(argument));
+    const c: *Channel = @ptrCast(argument);
     const id = goroutine.current().?.id;
     var random: std.Random.Xoroshiro128 = .init(id);
     // Some of these end with their thread.
@@ -164,7 +132,7 @@ fn send(argument: ?*anyopaque) void {
             _ = sent.fetchAdd(list.?.value, .monotonic);
         }
         if (random.random().uintLessThan(u32, 10) == 0) scheduler.yield();
-        box.send(list);
+        c.send(list);
         if (id % 8 == 0) assert(std.Thread.getCurrentId() == thread);
         if (id % 24 == 0) {
             zgo_unlock_thread();
@@ -175,9 +143,9 @@ fn send(argument: ?*anyopaque) void {
 }
 
 fn receive(argument: ?*anyopaque) void {
-    const box: *Mailbox = @ptrCast(@alignCast(argument));
+    const c: *Channel = @ptrCast(argument);
     for (0..rounds) |i| {
-        const list = box.receive();
+        const list = c.receive() orelse fail("the channel is closed", .{});
         var next = list;
         while (next) |object| : (next = object.next) _ = received.fetchAdd(object.value, .monotonic);
         if (list) |object| memory.objects().release(@intFromPtr(object));
@@ -209,10 +177,11 @@ fn measure(_: ?*anyopaque) void {
     std.debug.print("{d} ns to start a goroutine that ends\n", .{(now() - start) / count});
 
     start = now();
+    for (channels[0..2]) |*c| c.* = .zgo_make_chan(&reference, 0);
     scheduler.spawn(&answer, null, 0);
     for (0..count) |_| {
-        boxes[0].send(null);
-        _ = boxes[1].receive();
+        channels[0].send(null);
+        _ = channels[1].receive();
     }
     std.debug.print("{d} ns to wake a goroutine and wait for its answer\n", .{(now() - start) / count});
     std.process.exit(0);
@@ -224,10 +193,7 @@ fn end(argument: ?*anyopaque) void {
 }
 
 fn answer(_: ?*anyopaque) void {
-    while (true) {
-        _ = boxes[0].receive();
-        boxes[1].send(null);
-    }
+    while (channels[0].receive()) |object| channels[1].send(object);
 }
 
 fn now() u64 {

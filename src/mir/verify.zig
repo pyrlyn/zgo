@@ -286,7 +286,7 @@ const Verifier = struct {
     fn operation(v: *Verifier, in: *const mir.Instruction) Error!void {
         const single = switch (in.op) {
             .unpack, .retain_n, .call, .call_indirect => null,
-            .store, .ref_store, .ref_swap, .keep, .move, .clear, .release, .yield => false,
+            .store, .ref_store, .ref_swap, .put, .keep, .move, .clear, .release, .yield => false,
             else => |op| !op.isTerminator(),
         };
         if (single) |one| if (in.results.len != @intFromBool(one)) {
@@ -437,6 +437,16 @@ const Verifier = struct {
                 try v.address(o.a);
                 try v.address(o.b);
                 if (!v.m.hasReferences(o.type)) return v.fail("the type has no references", .{});
+            },
+            .put => |o| {
+                try v.address(o.address);
+                if (!v.m.hasReferences(v.of(o.value))) return v.fail("the value has no references", .{});
+                if (canCount(v.f.typeOf(o.address).kind)) return v.fail("the memory is in an object", .{});
+            },
+            .take => |o| {
+                try v.address(o.address);
+                if (result.kind != .owned) return v.fail("the result is not owned", .{});
+                if (canCount(v.f.typeOf(o.address).kind)) return v.fail("the memory is in an object", .{});
             },
             .ref_store => |o| {
                 try v.address(o.address);

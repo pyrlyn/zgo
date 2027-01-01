@@ -173,6 +173,8 @@ An address is a `ptr` or a `ref`. The operations borrow it, and it must not be n
 | `clear %a, %n` | sets `%n` bytes to 0. They have no references either | borrows `%a` |
 | `ref_store %v, %a` | writes the value, and then releases the one that was there | consumes `%v`, borrows `%a` |
 | `ref_swap %a, %b, T` | exchanges two values of type `T`, which has references. Both places can be the same, but not overlap otherwise. The counts stay | borrows both |
+| `put %v, %a` | writes the value to memory outside of objects, which has its counts from now on. A call has to take them | consumes `%v`, borrows `%a` |
+| `take %a` | the value at the address, which a call has put there. The memory has no counts any more | produces `owned` |
 | `keep %a` | nothing. The objects are alive until here, for a use that only memory shows, such as a value that a `store` has put there for a call | borrows the operand |
 
 ### Counts
@@ -320,7 +322,7 @@ What one can reach from an object that leaks does too.
 **Functions.** For each parameter there is a `Flow`, which says whether the address, or something behind it, can leak or be in
 a result, and what the function stores there. Functions that call each other begin with flows that say nothing, and go on until nothing
 changes. The flows of a package are there for those that import it. A table has those functions of the runtime that keep nothing.
-Any other function without code lets its arguments leak, which is the case for channels and goroutines.
+Any other function without code lets its arguments leak, which is the case for [[channels]] and goroutines.
 
 A closure has the address of its code in it. What the code does with the closure counts where that address is stored, so a call
 of an unknown function value lets everything leak but the closure itself.

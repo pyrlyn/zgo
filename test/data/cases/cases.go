@@ -804,6 +804,16 @@ func Counts(n, i int64) int64 {
 		if pairs[0].text != "last" {
 			copied = 255
 		}
+	case 9: // A channel gets them and gives them away.
+		c := make(chan *int64, i+1)
+		for k := range i + 1 {
+			p := new(int64)
+			*p = k
+			c <- p
+		}
+		for range i {
+			list = append(list, <-c)
+		}
 	}
 	return (sumPointers(list)*31+sumPointers(other))<<8 | copied
 }

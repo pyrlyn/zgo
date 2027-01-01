@@ -50,7 +50,7 @@ pub fn main(init: std.process.Init) !void {
     for (0..7) |n| for (0..8) |i| try show("Equal", zgo_test_Equal, .{ @as(i64, @intCast(n)), @as(i64, @intCast(i)) });
     try each("End", zgo_test_End, 8, 9, 9);
     for (0..6) |n| for (0..8) |i| try show("Large", zgo_test_Large, .{ @as(i64, @intCast(n)), @as(i64, @intCast(i)) });
-    for (0..9) |n| for (0..12) |i| try show("Counts", counts, .{ @as(i64, @intCast(n)), @as(i64, @intCast(i)) });
+    for (0..10) |n| for (0..12) |i| try show("Counts", counts, .{ @as(i64, @intCast(n)), @as(i64, @intCast(i)) });
 }
 
 /// The function says how many references have to be counted, and this shows how

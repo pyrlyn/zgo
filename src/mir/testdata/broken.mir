@@ -380,6 +380,14 @@ ref_store %0, %2
 ref_swap %2, %0, ref
 === @"f", b0, operation 0 (ref_swap): the type has no references
 ref_swap %2, %3, i64
+=== @"f", b0, operation 0 (put): the value has no references
+put %0, %4
+=== @"f", b0, operation 0 (put): the memory is in an object
+put %3, %2
+=== @"f", b0, operation 0 (take): the result is not owned
+%9: ref borrowed = take %4
+=== @"f", b0, operation 0 (take): the memory is in an object
+%9: ref owned = take %2
 === @"f", b0, operation 0 (transfer): only an owned value has a count
 %9: ref owned = transfer %2, %2
 === @"f", b0, operation 0 (transfer): the result is not an owned value of the same type

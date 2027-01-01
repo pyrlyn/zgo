@@ -218,6 +218,10 @@ pub const Op = union(enum) {
     store: struct { value: Value, address: Value },
     ref_store: struct { value: Value, address: Value },
     ref_swap: struct { a: Value, b: Value, type: Type },
+    /// For memory outside of objects that a call empties or fills: it has the counts of
+    /// its references between the two.
+    put: struct { value: Value, address: Value },
+    take: struct { address: Value },
     keep: Unary,
     move: struct { to: Value, from: Value, bytes: Value },
     clear: struct { address: Value, bytes: Value },
@@ -288,14 +292,14 @@ pub const Op = union(enum) {
         switch (op) {
             inline else => |payload, tag| {
                 var new = payload;
-                try put(T, arena, &rest, &new);
+                try fill(T, arena, &rest, &new);
                 std.debug.assert(rest.len == 0);
                 return @unionInit(Op, @tagName(tag), new);
             },
         }
     }
 
-    fn put(comptime T: type, arena: Allocator, rest: *[]const T, place: anytype) Allocator.Error!void {
+    fn fill(comptime T: type, arena: Allocator, rest: *[]const T, place: anytype) Allocator.Error!void {
         switch (@TypeOf(place.*)) {
             T => {
                 place.* = rest.*[0];
@@ -308,12 +312,12 @@ pub const Op = union(enum) {
             },
             []const Case => {
                 const cases = try arena.dupe(Case, place.*);
-                for (cases) |*case| try put(T, arena, rest, &case.to);
+                for (cases) |*case| try fill(T, arena, rest, &case.to);
                 place.* = cases;
             },
             Signature, Symbol, Bytes => {},
             else => |Payload| if (@typeInfo(Payload) == .@"struct") {
-                inline for (@typeInfo(Payload).@"struct".field_names) |name| try put(T, arena, rest, &@field(place, name));
+                inline for (@typeInfo(Payload).@"struct".field_names) |name| try fill(T, arena, rest, &@field(place, name));
             },
         }
     }

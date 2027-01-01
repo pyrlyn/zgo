@@ -53,11 +53,19 @@ pub const Goroutine = struct {
     pub const Reason = enum {
         runnable,
         select_without_cases,
+        send,
+        send_to_nil,
+        receive,
+        receive_from_nil,
 
         pub fn text(reason: Reason) []const u8 {
             return switch (reason) {
                 .runnable => "runnable",
                 .select_without_cases => "select (no cases)",
+                .send => "chan send",
+                .send_to_nil => "chan send (nil chan)",
+                .receive => "chan receive",
+                .receive_from_nil => "chan receive (nil chan)",
             };
         }
     };
