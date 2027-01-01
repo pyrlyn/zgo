@@ -25,7 +25,8 @@ func main() {
 	}
 	println(sum, chacha.Uint32N(50))
 
-	println(rand.Int63() != rand.Int63(), randv2.Uint64() != randv2.Uint64())
+	first, firstV2 := rand.Int63(), randv2.Uint64()
+	println(first != rand.Int63(), firstV2 != randv2.Uint64())
 	n, total := 0, 1000
 	for range total {
 		if x := rand.Intn(10); x < 0 || x > 9 || randv2.N(10) > 9 {
