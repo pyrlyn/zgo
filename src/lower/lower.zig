@@ -63,10 +63,9 @@ pub fn lower(arena: Allocator, gpa: Allocator, verified: *const gsir.File, probl
     }
 
     try l.wordFunctions();
-    const has_clear = try l.addClearFunction();
-
     const init_name = try std.fmt.allocPrint(arena, "{s}.init", .{file.string(file.packages[0].path)});
     var has_init = false;
+    var made: []const static.Made = &.{};
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
     for (file.functions, 0..) |*f, i| {
@@ -83,18 +82,22 @@ pub fn lower(arena: Allocator, gpa: Allocator, verified: *const gsir.File, probl
         try body.lower();
         if (std.mem.eql(u8, file.string(f.symbol), init_name)) {
             // It runs once, before everything else in the package.
-            var objects: static.Layouts = .empty;
+            var objects: static.Types = .empty;
             for (l.descriptors.keys()) |d| {
                 const of = l.layouts.of(d.type);
-                try objects.put(scratch.allocator(), try l.symbols.descriptor(scratch.allocator(), d), .{ .size = of.size, .alignment = of.alignment });
+                try objects.put(scratch.allocator(), try l.symbols.descriptor(scratch.allocator(), d), .{
+                    .layout = .{ .size = of.size, .alignment = of.alignment },
+                    .type = l.types[@backingInt(d.type)],
+                });
             }
-            try static.evaluate(gpa, &l.module, body.b.function, &objects);
+            made = try static.evaluate(gpa, &l.module, body.b.function, &objects);
             const blocks = &l.module.functionAt(body.b.function).blocks;
             has_init = blocks.items.len > 1 or blocks.items[0].instructions.items.len > 1;
             // Nothing calls it then.
             if (!has_init) blocks.* = .empty;
         }
     }
+    const has_clear = try l.addClearFunction(made);
     return .{
         .module = l.module,
         .types = .{ .file = file, .descriptors = l.descriptors.keys(), .itabs = l.itabs.keys() },
@@ -435,25 +438,27 @@ const Lowering = struct {
         return name;
     }
 
-    fn addClearFunction(l: *Lowering) Error!bool {
+    /// The function clears the variables of the package, and the data that
+    /// `static.zig` made of objects, as the program can store references there.
+    fn addClearFunction(l: *Lowering, made: []const static.Made) Error!bool {
         const m = &l.module;
-        var b: mir.Builder = .{ .module = m, .function = undefined };
-        var found = false;
+        var all: std.ArrayList(static.Made) = .empty;
         for (l.file.globals) |*g| {
             if (!g.defined) continue;
             const t = l.types[@backingInt(l.file.typ(g.type).pointer)] orelse continue;
-            if (!m.hasReferences(t)) continue;
-            if (!found) {
-                b.function = try m.addFunction(try clearFunction(m.arena, l.file.string(l.file.packages[0].path)), .{ .nounwind = true });
-                _ = try b.startBlock(&.{});
-                found = true;
-            }
-            const zero = try b.addOne(.zero, l.typed(t, .unmanaged));
-            const place = try b.addOne(.{ .address = .{ .symbol = .{ .name = try l.variable(g) } } }, .{ .type = .ref, .kind = .unmanaged });
+            if (m.hasReferences(t)) try all.append(m.arena, .{ .name = try l.variable(g), .type = t });
+        }
+        try all.appendSlice(m.arena, made);
+        if (all.items.len == 0) return false;
+        var b: mir.Builder = .{ .module = m, .function = try m.addFunction(try clearFunction(m.arena, l.file.string(l.file.packages[0].path)), .{ .nounwind = true }) };
+        _ = try b.startBlock(&.{});
+        for (all.items) |data| {
+            const zero = try b.addOne(.zero, l.typed(data.type, .unmanaged));
+            const place = try b.addOne(.{ .address = .{ .symbol = .{ .name = data.name } } }, .{ .type = .ref, .kind = .unmanaged });
             _ = try b.add(.{ .ref_store = .{ .value = zero, .address = place } }, &.{});
         }
-        if (found) try b.end(.{ .ret = .{ .values = &.{} } });
-        return found;
+        try b.end(.{ .ret = .{ .values = &.{} } });
+        return true;
     }
 
     /// Makes the functions that interfaces call for the methods whose receiver
