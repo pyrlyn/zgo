@@ -15,16 +15,11 @@ func init() {
 // count starts goroutines and waits for them without a channel.
 func count(n int) int {
 	before := runtime.NumGoroutine()
-	stop := false
 	for range n {
-		go func() {
-			for !stop {
-				runtime.Gosched()
-			}
-		}()
+		go func() { runtime.Gosched() }()
 	}
+	// There is one processor, so none of them has run yet.
 	during := runtime.NumGoroutine() - before
-	stop = true
 	for runtime.NumGoroutine() > before {
 		runtime.Gosched()
 	}
