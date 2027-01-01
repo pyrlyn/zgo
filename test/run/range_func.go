@@ -1,3 +1,5 @@
+// stderr
+
 // Loops over functions, with every way to leave the body.
 package main
 

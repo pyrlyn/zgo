@@ -1,4 +1,5 @@
 // processors: 1
+// stderr
 
 // Another goroutine runs while one is in a call of the system.
 package main

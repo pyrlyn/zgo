@@ -7,15 +7,18 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	standard "github.com/pyrlyn/zgo/overlay"
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa/ssautil"
 	"golang.org/x/tools/txtar"
@@ -754,6 +757,86 @@ func TestRuntime(t *testing.T) {
 	got, want := exported(program.Packages[0].Types), exported(stock[0].Types)
 	if got != want {
 		t.Errorf("the overlay has\n%s\nand stock Go has\n%s", got, want)
+	}
+}
+
+// TestManifest checks that the overlay has the files that its manifest gives reasons for,
+// and that Go has those that go away.
+func TestManifest(t *testing.T) {
+	t.Parallel()
+	m, err := readManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	goenv, err := readGoEnv(".", testEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []string
+	err = fs.WalkDir(standard.Files, goVersion, func(name string, _ fs.DirEntry, err error) error {
+		name = strings.TrimPrefix(name, goVersion+"/")
+		if path.Ext(name) == ".go" && m.Packages[path.Dir(name)] == "" {
+			files = append(files, name)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := slices.Sorted(maps.Keys(m.Files)); !slices.Equal(files, want) {
+		t.Errorf("the overlay has the files %q, and the manifest %q", files, want)
+	}
+	for name := range m.Deleted {
+		if _, err := os.Stat(filepath.Join(goenv.GOROOT, "src", name)); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, reasons := range []map[string]string{m.Packages, m.Files, m.Deleted} {
+		for name, reason := range reasons {
+			if reason == "" {
+				t.Errorf("there is no reason for %s", name)
+			}
+		}
+	}
+}
+
+// TestRuntimeNames checks that zgo's runtime has each function that the overlay declares.
+func TestRuntimeNames(t *testing.T) {
+	t.Parallel()
+	var exported strings.Builder
+	runtime := filepath.Join("..", "..", "runtime")
+	err := filepath.WalkDir(runtime, func(name string, _ fs.DirEntry, err error) error {
+		if err != nil || filepath.Ext(name) != ".zig" {
+			return err
+		}
+		text, err := os.ReadFile(name)
+		exported.Write(text)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One with a body is there for the runtime.
+	declaration := regexp.MustCompile(`(?m)^//go:linkname \w+ (zgo_\w+)\nfunc .*[^{}\n]$`)
+	count := 0
+	err = fs.WalkDir(standard.Files, goVersion, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		text, err := standard.Files.ReadFile(name)
+		for _, match := range declaration.FindAllSubmatch(text, -1) {
+			count++
+			if !strings.Contains(exported.String(), "export fn "+string(match[1])+"(") {
+				t.Errorf("%s: the runtime does not export %s", name, match[1])
+			}
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count < 20 {
+		t.Errorf("there are only %d declarations", count)
 	}
 }
 

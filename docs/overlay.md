@@ -9,10 +9,14 @@ tags:
 # The standard library overlay
 
 zgo compiles the standard library of the Go toolchain that is installed. Some of its packages belong to the runtime of `gc`.
-[overlay](../overlay) has the files that replace them.
+Others have functions in assembly. [overlay](../overlay) has the files that replace them.
 
 - There is a directory for each version of Go, such as `go1.27`, with the directories of the packages in it.
-- If the overlay has a package, **all** Go and assembly files of that package are replaced.
+- Its [manifest.json](../overlay/go1.27/manifest.json) has the reason for everything that zgo changes:
+  - `packages`: **all** Go and assembly files of these packages are replaced.
+  - `files`: single files of other packages, which are replaced or new.
+  - `deleted`: files of other packages that go away.
+- zgo builds no assembly. A file that only declares functions of assembly is replaced by one that has them in Go.
 - `zgo-front` contains the files, so an installed zgo needs no other directory. An overlay from `GOFLAGS` is applied after them.
 - `overlay` is a Go module of its own, because `zgo-front` can only embed files of a module. Its packages are compiled with the
   standard library, and not by themselves.
@@ -23,7 +27,17 @@ zgo compiles the standard library of the Go toolchain that is installed. Some of
   func gosched()
   ```
 
-  Only the package itself knows that name, so what it exports has to be a function with a body that calls this one.
+  Only the package itself knows that name, so what it exports has to be a function with a body that calls this one. A test
+  checks that the runtime has all of them. Generated code calls other functions of the runtime, as an overlay function with
+  the same name would give it a second signature.
+- A name that starts with `llvm.` is an intrinsic function of LLVM, and the call becomes an instruction where the
+  processor has one:
+
+  ```go
+  //go:linkname sqrt llvm.sqrt.f64
+  func sqrt(x float64) float64
+  ```
+- `zgo dump missing` lists the functions that have no code yet ([[Usage]]).
 - Files that have parts of Go's sources keep its copyright line, and the license is in
   [overlay/go1.27/LICENSE](../overlay/go1.27/LICENSE).
 
@@ -40,5 +54,16 @@ of `zgo-front` compares them. These work:
 - What the packages `os/signal` and `os` need for [[signals]].
 - `KeepAlive` and `Pinner`. The latter takes any value, and not only pointers.
 
-The others have no code yet. The linker reports the name of one that a program calls, such as
-`undefined symbol: _runtime.Caller`. Task T39 makes better errors of that.
+- The errors with which `math/bits` panics, and the memory that `internal/bytealg` needs.
+
+The others have no code yet, and a program that calls one cannot be built.
+
+## Other packages
+
+| Package | Difference |
+| --- | --- |
+| `internal/abi` | The new type `Descriptor` is what [[arc#Descriptors|zgo knows about a type]]. The types of `gc` are still there, because package `reflect` cannot be compiled without them. It does not work yet. |
+| `internal/bytealg` | `IndexByte` and `Compare` call zgo's runtime. The others are Go code. |
+| `internal/cpu` | Finds no features of the processor, because only assembly uses them. |
+| `internal/reflectlite` | Reads the descriptors of zgo. It has all functions that `errors`, `sort` and `context` use. If a program has this package, descriptors have the [[arc#Descriptors|data for reflection]]. |
+| `math` | `Sqrt`, `Floor`, `Ceil`, `Trunc` and `FMA` are instructions. `gc` makes one instruction of `x*y + z` on arm64, and zgo does not, so the last digit of other functions can differ. |

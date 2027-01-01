@@ -8,6 +8,7 @@ const memory = @import("memory.zig");
 const rc = @import("rc/objects.zig");
 const slices = @import("slice.zig");
 const Grown = slices.Grown;
+const fail = @import("panic.zig").fail;
 
 fn get(ptr: ?[*]const u8, len: u64) []const u8 {
     return memory.textOf(.{ .ptr = ptr, .len = len });
@@ -20,6 +21,18 @@ export fn zgo_compare_strings(a: ?[*]const u8, a_len: u64, b: ?[*]const u8, b_le
         .eq => 0,
         .gt => 1,
     };
+}
+
+/// The elements of a new `[]byte`, with the capacity that an `append` would give it.
+export fn zgo_make_bytes(len: i64) callconv(.c) Grown {
+    if (len < 0 or len > memory.max_size) fail("makeslice: len out of range", .{});
+    const cap = slices.roundUp(@intCast(len), false);
+    return .{ .ptr = memory.allocate(&memory.no_references, cap), .cap = cap };
+}
+
+/// The index of the first such byte, or -1.
+export fn zgo_index_byte(ptr: ?[*]const u8, len: u64, byte: u64) callconv(.c) i64 {
+    return if (std.mem.findScalar(u8, get(ptr, len), @intCast(byte))) |i| @intCast(i) else -1;
 }
 
 export fn zgo_concat(parts: [*]const abi.String, count: u64) callconv(.c) abi.String {

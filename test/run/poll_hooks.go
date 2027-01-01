@@ -1,3 +1,5 @@
+// stderr
+
 // What package internal/poll needs of package runtime. test/network has sockets.
 package main
 

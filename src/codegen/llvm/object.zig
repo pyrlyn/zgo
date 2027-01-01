@@ -21,6 +21,8 @@ pub const Options = struct {
     debug: bool = false,
     /// Check the address of each access to memory. Only the runtime of `-rcdebug` can do that.
     checks: bool = false,
+    /// Write what only reflection reads in the descriptors of types.
+    reflection: bool = false,
 };
 
 pub const Object = struct {
@@ -69,7 +71,7 @@ fn generate(
     defer module.deinit();
     var descriptors: ?Descriptors = null;
     if (types) |t| {
-        descriptors = try .init(arena, module, t.file, .{ .reflection = false }, bad_type);
+        descriptors = try .init(arena, module, t.file, .{ .reflection = options.reflection }, bad_type);
         for (t.descriptors) |used| _ = try descriptors.?.get(used);
         for (t.itabs) |itab| try descriptors.?.addItab(itab);
     }

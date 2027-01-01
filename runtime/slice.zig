@@ -85,7 +85,7 @@ const size_classes = [_]u16{
 };
 
 /// For elements with references. Both can be in one array and overlap.
-export fn zgo_copy(elem: *const Type, to: ?[*]usize, from: ?[*]const usize, count: u64) callconv(.c) void {
+pub export fn zgo_copy(elem: *const Type, to: ?[*]usize, from: ?[*]const usize, count: u64) callconv(.c) void {
     if (count == 0 or to.? == from.?) return;
     rc.check(@intFromPtr(to), count * elem.size);
     rc.check(@intFromPtr(from), count * elem.size);

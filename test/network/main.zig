@@ -241,6 +241,11 @@ const Connection = struct {
             connection.client.write(buffer[0..len]) catch |e| return connection.mustBeClosed(e);
             sent += len;
             if (random.random().uintLessThan(u32, 4) == 0) zgo_sleep(random.random().intRangeAtMost(i64, 1, 2 * ms));
+            // On a slow machine there can be something to read each time that a deadline is over.
+            if (sent < bytes and bytes - sent <= buffer.len) switch (connection.kind) {
+                .short_deadlines, .changed_deadlines => while (connection.timeouts.load(.monotonic) == 0) zgo_sleep(ms),
+                .plain, .closed => {},
+            };
         }
     }
 

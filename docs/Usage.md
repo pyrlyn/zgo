@@ -8,7 +8,7 @@ tags:
 # Usage
 
 > [!warning]
-> zgo compiles a small part of Go so far, and never frees memory. The commands below are all that exist. The planned
+> zgo compiles a small part of Go so far. The commands below are all that exist. The planned
 > command line (`zgo run`, `zgo test`, `zgo env`, more of `zgo build` and `zgo dump`) is in
 > [PLAN.md, section 12.1](../PLAN.md#121-driver).
 
@@ -32,6 +32,9 @@ Commands:
   dump gsir [packages]
            print what the frontend makes of the packages, as text;
            GOOS and GOARCH select the target, as for the go command
+  dump missing [packages]
+           print the functions and variables that the packages and their
+           imports declare, and that zgo does not have
   dump mir [packages or file]
            print the MIR of the packages with the counts of references;
            a file with the text of MIR, which ends in .mir, is checked
@@ -49,6 +52,13 @@ everything. What zgo does not support yet is an error with the position in the s
 
 ```
 example.com/hello/main.go:9:2: makemap is not supported yet
+```
+
+The linker finds out which functions a program needs that stock Go has in assembly or in its runtime. Those that zgo does
+not have are errors, too:
+
+```
+runtime/missing.go:45:6: runtime.Caller has no implementation in zgo
 ```
 
 That includes everything that needs `os` or `fmt`, so a program can only write to stderr, with `print` and `println`.
@@ -113,6 +123,9 @@ of CPUs.
 `zgo dump gsir` runs the `zgo-front` next to it on the packages, checks the [[gsir|GSIR]] files and
 prints their text form. Without packages it takes the one in the current directory, as the go
 command does. Build tags and an overlay come from `GOFLAGS`.
+
+`zgo dump missing` prints the lines of these errors for all packages that the given ones import, whether a program would need
+the functions or not. [[overlay]] is where zgo gets new ones.
 
 `zgo dump mir` prints the text form of [[mir|MIR]] of the packages for the host, as the backend gets it: with all counts. If it
 gets a file whose name ends in `.mir` instead, it reads the text, checks it and prints it.

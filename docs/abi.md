@@ -228,6 +228,17 @@ These two are in [runtime/print.zig](../runtime/print.zig) and [runtime/entry.zi
 | `zgo_print(ref items, i64 count, i32 line)` | the builtins `print` and, if `line` is 1, `println`. An item is a `PrintItem` of [runtime/abi.zig](../runtime/abi.zig): what the value is, and up to three words with its parts. Statements of several threads do not mix |
 | `zgo_argument_count() -> i64`, `zgo_argument(i64 index, ref to)` | the arguments of the program, the first one with its name. The second one writes a string to `to`, whose bytes the system keeps |
 
+Only the [[overlay]] calls these, as a function of generated code has no `ptr` in its Go type. They are in
+[runtime/reflection.zig](../runtime/reflection.zig) and [runtime/string.zig](../runtime/string.zig):
+
+| Function | What it does |
+| --- | --- |
+| `zgo_new_value(ref type) -> ref` | a new object with a zero value |
+| `zgo_assign(ref type, ref to, ref from)` | copies a value, with its references |
+| `zgo_methods(ref interface, ref type) -> ref` | the `Itab` of a type that has the methods |
+| `zgo_make_bytes(i64 len) -> (ref, i64)` | the elements of a new `[]byte` and the capacity that an `append` would give it |
+| `zgo_index_byte(ref, i64, i64 byte) -> i64` | the index of the first such byte, or -1 |
+
 ## The start of a program
 
 `libzgort.a` has the function `main` of C. It keeps the arguments and calls `zgo_main`, which the driver makes for each

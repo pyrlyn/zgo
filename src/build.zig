@@ -11,6 +11,7 @@ const object = @import("codegen/llvm/object.zig");
 const table = @import("codegen/llvm/table.zig");
 const Types = @import("lower/symbol.zig").Types;
 const front_end = @import("front.zig");
+const Symbols = @import("missing.zig").Symbols;
 const Front = front_end.Front;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -90,6 +91,7 @@ pub fn run(init: std.process.Init, args: []const []const u8, err: *Io.Writer) !u
         .program = .{ .arena = arena },
         .flows = .{ .arena = arena },
         .unwinds = .{ .arena = arena },
+        .symbols = .{ .arena = arena },
         .front = &front,
         .prints_places = options.places,
         .options = .{ .level = options.level, .directories = &directories, .debug = options.debug, .checks = options.checks },
@@ -106,7 +108,7 @@ pub fn dumpMir(init: std.process.Init, packages: []const []const u8, out: *Io.Wr
     const front = try Front.run(init, packages, .{}, err) orelse return 1;
     defer front.deinit();
     for (front.names) |name| {
-        var build: Build = .{ .arena = arena, .gpa = init.gpa, .program = .{ .arena = arena }, .flows = .{ .arena = arena }, .unwinds = .{ .arena = arena }, .front = &front, .options = .{}, .dump = out };
+        var build: Build = .{ .arena = arena, .gpa = init.gpa, .program = .{ .arena = arena }, .flows = .{ .arena = arena }, .unwinds = .{ .arena = arena }, .symbols = .{ .arena = arena }, .front = &front, .options = .{}, .dump = out };
         if (!try build.compile(name)) return 1;
     }
     return 0;
@@ -143,6 +145,8 @@ const Build = struct {
     program: mir.borrow.Program,
     flows: mir.escape.Program,
     unwinds: mir.unwind.Program,
+    /// To say what is missing if the linker fails.
+    symbols: Symbols,
     /// Whether to print where the objects of the first package are.
     prints_places: bool = false,
     objects: std.ArrayList([]const u8) = .empty,
@@ -154,6 +158,8 @@ const Build = struct {
     fn compile(build: *Build, main: []const u8) !bool {
         defer for (build.packages.values()) |package| if (!package.is_done) package.arena.deinit();
         if (!try build.lower(main)) return false;
+        // Package reflect needs it, too.
+        build.options.reflection = build.packages.contains("internal/reflectlite");
         for (build.packages.values()) |*package| {
             try build.program.addAddresses(&package.lowered.module);
             // Descriptors have the addresses of methods, which interfaces call.
@@ -177,6 +183,7 @@ const Build = struct {
             defer if (!is_kept) arena.deinit();
             const file = try arena.allocator().create(gsir.File);
             file.* = try build.front.read(arena.allocator(), names.items[next]) orelse return false;
+            try build.symbols.add(file);
             const path = file.string(file.packages[0].path);
             if (next == 0 and build.dump == null and !try build.checkMain(file)) return false;
 
@@ -368,7 +375,11 @@ const Build = struct {
             return false;
         };
         const ok = result.term == .exited and result.term.exited == 0;
-        if (!ok) try err.print("zgo: zig cc cannot link the program\n{s}", .{result.stderr});
+        if (!ok) {
+            if (try build.symbols.write(result.stderr, err) == 0) try err.print("zgo: zig cc cannot link the program\n{s}", .{result.stderr});
+            // The linker leaves an empty one.
+            std.Io.Dir.cwd().deleteFile(build.front.io, output) catch {};
+        }
         return ok and (builtin.os.tag != .macos or !build.options.debug or try build.collectDebug(output));
     }
 

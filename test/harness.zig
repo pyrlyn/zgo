@@ -576,6 +576,15 @@ const Checker = struct {
             });
             return null;
         }
+        // `println` writes to stderr, and nobody would notice that it is wrong.
+        if (!c.directives.stderr and !differs and ran.stderr.len > 0 and c.directives.exit == 0) {
+            c.fail(.{
+                .kind = .@"bad test",
+                .detail = h.print("the program prints to stderr, which only `// stderr` compares", .{}),
+                .command = command,
+            });
+            return null;
+        }
         return .{
             .exit = ran.end.term.exited,
             .stdout = ran.stdout,
@@ -880,8 +889,8 @@ test "a program that behaves like Go passes" {
         .go = "echo out; echo err >&2; exit 3",
         .zgo = Case.builds("echo out; echo err >&2; exit 3"),
     }, "");
-    // Without `stderr`, a difference there is allowed.
-    try Case.expect(.{ .zgo = Case.builds("echo hello; echo warning >&2") }, "");
+    // Without `stderr`, a difference there is allowed if the program has failed.
+    try Case.expect(.{ .source = "// exit: 3\n\npackage main\n", .go = "echo a >&2; exit 3", .zgo = Case.builds("echo b >&2; exit 3") }, "");
 }
 
 test "each kind of failure is distinct" {
@@ -924,15 +933,15 @@ test "every optimization level is checked" {
 test "a program must not leak unless it is cyclic" {
     const leak = Case.builds("echo hello; if [ \"$ZGODEBUG\" = leakcheck=1 ]; then exit 2; fi");
     try Case.expect(.{ .source = "// opt: 0\n\npackage main\n", .zgo = leak }, "-O0 wrong exit code: the program exited with code 2, with nothing on stderr\n");
-    const cyclic = "// opt: 0\n// cyclic\n\npackage main\n";
+    const cyclic = "// opt: 0\n// stderr\n// cyclic\n\npackage main\n";
     try Case.expect(.{ .source = cyclic, .zgo = leak }, "-O0 -rcdebug stale marker: the program leaves no cycles now; remove `cyclic`\n");
 
     // The report of `-rcdebug` is not what the program prints.
-    const report_cycle = "if [ \"$5\" = -rcdebug ]; then report='rcdebug: 2 objects are kept alive by cycles'; fi\n" ++
-        "printf '#!/bin/sh\\necho hello; echo err >&2; echo \"%s\" >&2\\n' \"$report\" > \"$out\"; chmod +x \"$out\"";
+    const report_cycle = "if [ \"$5\" = -rcdebug ]; then report='echo \"rcdebug: 2 objects are kept alive by cycles\" >&2'; fi\n" ++
+        "printf '#!/bin/sh\\necho hello; echo err >&2; %s\\n' \"$report\" > \"$out\"; chmod +x \"$out\"";
     const go = "echo hello; echo err >&2";
     try Case.expect(.{ .source = cyclic, .go = go, .zgo = report_cycle }, "");
-    try Case.expect(.{ .source = "// opt: 1\n\npackage main\n", .go = go, .zgo = report_cycle }, "-O1 -rcdebug leak: the program exited with code 0\n");
+    try Case.expect(.{ .source = "// opt: 1\n// stderr\n\npackage main\n", .go = go, .zgo = report_cycle }, "-O1 -rcdebug leak: the program exited with code 0\n");
 }
 
 test cutReport {
@@ -973,6 +982,7 @@ test "a program that differs is compared with its own output" {
 }
 
 test "a test that stock Go contradicts is bad" {
+    try Case.expect(.{ .go = "echo hello >&2", .zgo = Case.builds("") }, "bad test: the program prints to stderr, which only `// stderr` compares\n");
     try Case.expect(.{ .go = "exit 2", .zgo = Case.builds("exit 2") }, "bad test: with stock Go, the program exited with code 2, with nothing on stderr\n");
     try Case.expect(.{ .go = "sleep 60; :", .zgo = Case.builds(""), .run_timeout = .fromSeconds(2) }, "bad test: with stock Go, the program did not end before the timeout, with nothing on stderr\n");
 }
@@ -1081,7 +1091,7 @@ test "relative work and zgo paths work for directory programs" {
     try tmp.dir.createDirPath(io, "programs/pkg");
     try tmp.dir.createDirPath(io, "work");
     try tmp.dir.writeFile(io, .{ .sub_path = "programs/pkg/go.mod", .data = "module example.com/pkg\n\ngo 1.27\n" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "programs/pkg/main.go", .data = "// opt: 0\n\npackage main\n\nfunc main() { println(\"hello\") }\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "programs/pkg/main.go", .data = "// opt: 0\n// stderr\n\npackage main\n\nfunc main() { println(\"hello\") }\n" });
     try tmp.dir.writeFile(io, .{
         .sub_path = "fake-zgo",
         .data = "#!/bin/sh\nout=$4\ncat > \"$out\" <<'EOF'\n#!/bin/sh\necho hello >&2\nEOF\nchmod +x \"$out\"\n",

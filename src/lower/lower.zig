@@ -56,7 +56,7 @@ pub fn lower(arena: Allocator, gpa: Allocator, verified: *const gsir.File, probl
     for (l.layouts.order) |t| l.types[@backingInt(t)] = try l.computeType(t);
     for (file.files) |name| try l.module.files.append(arena, file.string(name));
     for (file.globals) |*g| {
-        if (!g.defined) continue;
+        if (!l.isOwn(g)) continue;
         l.pos = g.pos;
         const of = l.layouts.of(file.typ(g.type).pointer);
         try l.module.data.append(arena, .{ .name = try l.variable(g), .size = of.size, .alignment = of.alignment });
@@ -371,14 +371,15 @@ const Lowering = struct {
         if (l.functions[i]) |known| return known;
         const f = &l.file.functions[i];
         const name = l.file.string(if (f.link_name != .empty) f.link_name else f.symbol);
+        // It is an instruction, like `llvm.sqrt.f64`.
+        const is_intrinsic = f.link_name != .empty and std.mem.startsWith(u8, name, "llvm.");
         // The runtime has it or calls it, with C's calling convention.
-        const is_runtime = f.link_name != .empty and std.mem.startsWith(u8, name, "zgo_");
-        // Another package can have it if there is a link name.
-        if (f.kind == .external and f.link_name == .empty) return l.unsupported("{s}, a function without a body,", .{name});
+        const is_runtime = is_intrinsic or (f.link_name != .empty and std.mem.startsWith(u8, name, "zgo_"));
         const func = l.file.typ(f.type).func;
         // Only a call of its value gets to a function that captures something.
         var signature = if (f.free.len > 0) try l.closureSignature(func) else try l.goSignature(func);
         signature.c_abi = is_runtime;
+        signature.nounwind = is_intrinsic;
         const entry = try l.names.getOrPut(l.module.arena, name);
         if (!entry.found_existing) {
             entry.value_ptr.* = try l.module.addFunction(name, signature);
@@ -445,7 +446,7 @@ const Lowering = struct {
         const m = &l.module;
         var all: std.ArrayList(static.Made) = .empty;
         for (l.file.globals) |*g| {
-            if (!g.defined) continue;
+            if (!l.isOwn(g)) continue;
             const t = l.types[@backingInt(l.file.typ(g.type).pointer)] orelse continue;
             if (m.hasReferences(t)) try all.append(m.arena, .{ .name = try l.variable(g), .type = t });
         }
@@ -548,10 +549,14 @@ const Lowering = struct {
 
     /// The symbol of a package-level variable.
     fn variable(l: *Lowering, g: *const gsir.Global) Error![]const u8 {
-        const name = l.file.string(g.symbol);
-        if (g.link_name != .empty) return l.unsupported("the variable {s} with the link name {s}", .{ name, l.file.string(g.link_name) });
+        const name = l.file.string(if (g.link_name != .empty) g.link_name else g.symbol);
         if (g.embeds.len > 0) return l.unsupported("the variable {s} with embedded files", .{name});
         return name;
+    }
+
+    /// Whether this package has the variable. With a link name, it can be that of another package.
+    fn isOwn(l: *const Lowering, g: *const gsir.Global) bool {
+        return g.defined and (g.link_name == .empty or l.file.isIn(0, g.link_name));
     }
 
     fn eqlTypes(a: []const mir.Typed, b: []const mir.Typed) bool {
@@ -2752,7 +2757,7 @@ fn expectUnsupportedWith(global: gsir.Global, expected: []const u8, body: []cons
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const file: gsir.File = .{
-        .strings = &.{ "", "p.f", "f.go", "p.external", "", "p.variable", "p" },
+        .strings = &.{ "", "p.f", "f.go", "", "", "p.variable", "p" },
         .packages = &.{.{ .path = @fromBackingInt(6), .name = @fromBackingInt(6), .direct = false }},
         .files = &.{@fromBackingInt(2)},
         .types = &(@as([TypeIndex.first]gsir.Type, @splat(.predeclared)) ++ [_]gsir.Type{
@@ -2770,7 +2775,7 @@ fn expectUnsupportedWith(global: gsir.Global, expected: []const u8, body: []cons
             .{ .type = .unsafe_pointer, .value = .{ .uint = 1 } },
         },
         .globals = &.{global},
-        .functions = &.{ testFunction(1, .defined, &.{body}), testFunction(3, .external, &.{}) },
+        .functions = &.{testFunction(1, .defined, &.{body})},
     };
     var problem: gsir.Problem = .{};
     try testing.expectError(error.Unsupported, lower(arena.allocator(), testing.allocator, &file, &problem));
@@ -2796,10 +2801,7 @@ fn testFunction(name: u32, kind: gsir.Function.Kind, blocks: []const []const gsi
 
 const test_pos: gsir.Position = .{ .file = @fromBackingInt(1), .line = 7, .column = 9 };
 
-test "a variable that is somewhere else or has files is not supported yet" {
-    var linked = test_global;
-    linked.link_name = @fromBackingInt(3);
-    try expectUnsupportedWith(linked, "the variable p.variable with the link name p.external", &.{});
+test "a variable that has files is not supported yet" {
     var embedded = test_global;
     embedded.embeds = &.{undefined};
     try expectUnsupportedWith(embedded, "the variable p.variable with embedded files", &.{});
@@ -2818,7 +2820,6 @@ test "operands, types and calls that are not supported yet give an error" {
     const Case = struct { []const u8, TypeIndex, gsir.Op };
     const cases: []const Case = &.{
         .{ "an address as a constant", .unsafe_pointer, .{ .changetype = .init(.constant, 5) } },
-        .{ "p.external, a function without a body,", .none, .{ .call = .{ .callee = .{ .value = .init(.function, 1) }, .args = &.{} } } },
     };
     for (cases) |case| try expectUnsupported(case[0], &.{.{ .pos = test_pos, .type = case[1], .op = case[2] }});
 }

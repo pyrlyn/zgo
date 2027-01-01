@@ -1,6 +1,6 @@
 // exit: 2
 
-// Otherwise the new goroutine fails.
+// Otherwise the new goroutine fails. Stock Go calls the value in a wrapper, which its stack trace has.
 package main
 
 var none func(int)

@@ -234,33 +234,51 @@ func checkVersion(v string) error {
 // one, but a file that no build selects has the same effect.
 var deleted = []byte("//go:build ignore\n\npackage ignore\n")
 
-// standardOverlay returns the files of the standard library that zgo replaces. All
-// Go and assembly files of such a package are replaced.
+// A manifest says what the overlay replaces, and has the reason for each.
+type manifest struct {
+	Packages map[string]string // All Go and assembly files of these go away.
+	Files    map[string]string // of other packages
+	Deleted  map[string]string
+}
+
+func readManifest() (m manifest, err error) {
+	data, err := standard.Files.ReadFile(goVersion + "/manifest.json")
+	if err == nil {
+		err = json.Unmarshal(data, &m)
+	}
+	return m, err
+}
+
+// standardOverlay returns the files of the standard library that zgo replaces.
 func standardOverlay(goenv goEnv) (map[string][]byte, error) {
+	m, err := readManifest()
+	if err != nil {
+		return nil, err
+	}
 	files := make(map[string][]byte)
-	err := fs.WalkDir(standard.Files, goVersion, func(name string, entry fs.DirEntry, err error) error {
+	source := func(name string) string { return filepath.Join(goenv.GOROOT, "src", filepath.FromSlash(name)) }
+	for name := range m.Deleted {
+		files[source(name)] = deleted
+	}
+	for pkg := range m.Packages {
+		old, err := os.ReadDir(source(pkg))
 		if err != nil {
-			return err
-		}
-		if path.Ext(name) != ".go" {
-			return nil
-		}
-		dir := filepath.Join(goenv.GOROOT, "src", filepath.FromSlash(strings.TrimPrefix(path.Dir(name), goVersion)))
-		old, err := os.ReadDir(dir)
-		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, file := range old {
-			ext := filepath.Ext(file.Name())
-			if old := filepath.Join(dir, file.Name()); files[old] == nil && (ext == ".go" || ext == ".s") {
-				files[old] = deleted
+			if ext := filepath.Ext(file.Name()); ext == ".go" || ext == ".s" {
+				files[source(path.Join(pkg, file.Name()))] = deleted
 			}
 		}
-		files[filepath.Join(dir, path.Base(name))], err = standard.Files.ReadFile(name)
+	}
+	err = fs.WalkDir(standard.Files, goVersion, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || path.Ext(name) != ".go" {
+			return err
+		}
+		files[source(strings.TrimPrefix(name, goVersion+"/"))], err = standard.Files.ReadFile(name)
 		return err
 	})
-	version := filepath.Join(goenv.GOROOT, "src", "runtime", "version.go")
-	files[version] = fmt.Appendf(nil, "package runtime\n\nconst version = %q\n", goenv.GOVERSION)
+	files[source("runtime/version.go")] = fmt.Appendf(nil, "package runtime\n\nconst version = %q\n", goenv.GOVERSION)
 	return files, err
 }
 

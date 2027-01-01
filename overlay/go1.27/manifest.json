@@ -1,0 +1,35 @@
+{
+  "packages": {
+    "internal/reflectlite": "reads the descriptors of types that zgo makes, which are not those of gc",
+    "runtime": "is what programs see of zgo's own runtime"
+  },
+  "files": {
+    "internal/abi/descriptor.go": "describes types as zgo does, and is a new file, because reflect still uses the types of gc",
+    "internal/bytealg/compare_native.go": "has no assembly, and calls zgo's runtime",
+    "internal/bytealg/count_native.go": "has no assembly",
+    "internal/bytealg/equal_native.go": "has no assembly, and declares functions that only the assembly of gc has",
+    "internal/bytealg/index_native.go": "has no assembly",
+    "internal/bytealg/indexbyte_native.go": "has no assembly, and calls zgo's runtime",
+    "internal/cpu/cpu_arm64.go": "finds no features of the processor, as only assembly would use them",
+    "internal/cpu/cpu_x86.go": "finds no features of the processor, as only assembly would use them",
+    "internal/cpu/datacache_x86.go": "finds no features of the processor, as only assembly would use them",
+    "math/dim_asm.go": "has no assembly",
+    "math/exp2_asm.go": "has no assembly",
+    "math/exp_asm.go": "has no assembly",
+    "math/floor_asm.go": "has no assembly, and uses instructions of LLVM",
+    "math/fma.go": "gc replaces the function by an instruction, and zgo uses that of LLVM",
+    "math/hypot_asm.go": "has no assembly",
+    "math/log_asm.go": "has no assembly",
+    "math/sqrt.go": "gc replaces the function by an instruction, and zgo uses that of LLVM"
+  },
+  "deleted": {
+    "internal/bytealg/index_amd64.go": "describes the assembly for amd64",
+    "internal/bytealg/index_arm64.go": "describes the assembly for arm64",
+    "internal/cpu/cpu_arm64_darwin.go": "finds the features of a processor, as only assembly would use them",
+    "internal/cpu/cpu_arm64_hwcap.go": "finds the features of a processor, as only assembly would use them",
+    "internal/cpu/cpu_arm64_linux.go": "finds the features of a processor, as only assembly would use them",
+    "internal/cpu/cpu_darwin.go": "finds the features of a processor, as only assembly would use them",
+    "internal/cpu/cpu_x86_darwin.go": "finds the features of a processor, as only assembly would use them",
+    "internal/cpu/cpu_x86_other.go": "finds the features of a processor, as only assembly would use them"
+  }
+}

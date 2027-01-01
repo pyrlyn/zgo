@@ -1,3 +1,5 @@
+// stderr
+
 // Stop and Reset while a timer is due: it either does what it has to, or one of them returns
 // true.
 package main

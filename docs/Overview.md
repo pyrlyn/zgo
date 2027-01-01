@@ -21,7 +21,8 @@ It is licensed under the Apache License 2.0.
 > [!warning]
 > zgo compiles a small part of Go so far: `zgo build` works for programs of numbers, strings, slices, structs,
 > closures, interfaces, maps, channels, `select`, `defer`, `recover` and `go` that print with `println`.
-> `fmt`, `os` and most of the standard library are missing. Reference counts free the memory,
+> Of the standard library, `cmp`, `errors`, `math`, `math/bits`, `slices`, `sort`, `unicode` and a few others work.
+> `fmt`, `os`, `sync` and the rest are missing ([[overlay]]). Reference counts free the memory,
 > except that of cycles.
 
 Thirty-four tasks of the plan are done (T01 to T25, T30 to T36, T38 and T58 in

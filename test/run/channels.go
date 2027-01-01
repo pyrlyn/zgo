@@ -1,3 +1,5 @@
+// stderr
+
 // Values that go through channels, in the order that Go defines.
 package main
 
