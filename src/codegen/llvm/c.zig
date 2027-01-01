@@ -39,6 +39,7 @@ pub const DiagnosticSeverity = enum(c_int) { @"error", warning, remark, note, _ 
 pub const CallConv = enum(c_uint) { c = 0, fast = 8 };
 pub const UnnamedAddr = enum(c_int) { none, local, global };
 pub const IntPredicate = enum(c_int) { eq = 32, ne, ugt, uge, ult, ule, sgt, sge, slt, sle };
+pub const TailCallKind = enum(c_int) { none, tail, must_tail, no_tail };
 pub const Linkage = enum(c_int) { external, available_externally, link_once_any, link_once_odr, private = 9, _ };
 pub const Opcode = enum(c_int) {
     add = 8,
@@ -120,6 +121,8 @@ pub extern fn LLVMCreateEnumAttribute(context: *Context, kind: c_uint, value: u6
 pub extern fn LLVMAddAttributeAtIndex(function: *Value, index: c_uint, attribute: *Attribute) void;
 pub const attribute_function: c_uint = 0xffff_ffff;
 pub extern fn LLVMAddCallSiteAttribute(call: *Value, index: c_uint, attribute: *Attribute) void;
+/// Not for an invoke.
+pub extern fn LLVMSetTailCallKind(call: *Value, kind: TailCallKind) void;
 pub extern fn LLVMCreateStringAttribute(context: *Context, key: [*]const u8, key_len: c_uint, value: [*]const u8, value_len: c_uint) *Attribute;
 pub extern fn LLVMLookupIntrinsicID(name: [*]const u8, len: usize) c_uint;
 pub extern fn LLVMGetIntrinsicDeclaration(module: *Module, id: c_uint, types: [*]const *Type, count: usize) *Value;

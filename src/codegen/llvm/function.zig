@@ -608,6 +608,8 @@ const Body = struct {
     fn restrict(body: *const Body, call: *llvm.Value) void {
         // A stack trace shows the line of each call.
         body.g.context.restrict(call, .nomerge);
+        // The attribute of the function is not enough when LLVM inlines that into a wrapper.
+        if (body.f.title.len > 0) llvm.setNoTail(call);
         // `recover` looks for the frame of the deferred function, and this code is rare.
         if (!body.is_usual[body.number]) body.g.context.restrict(call, .@"noinline");
     }

@@ -441,14 +441,23 @@ fn cutReport(stderr: []const u8) struct { []const u8, []const u8 } {
 
 /// Removes the arguments and code offsets from the stack trace in `stderr`, if
 /// there is one, because they depend on the compiler. So do the numbers of goroutines
-/// other than the first.
+/// other than the first, where `panic` and `runtime.Goexit` are, and whether a signal
+/// has found a nil pointer.
 fn withoutValues(arena: Allocator, stderr: []const u8) Allocator.Error![]const u8 {
     const start = 1 + (std.mem.find(u8, stderr, "\ngoroutine ") orelse return stderr);
     var result: std.ArrayList(u8) = .empty;
-    try result.appendSlice(arena, stderr[0..start]);
+    const before = stderr[0..start];
+    if (std.mem.find(u8, before, "\n[signal ")) |at| {
+        try result.appendSlice(arena, before[0..at]);
+        try result.appendSlice(arena, before[std.mem.findScalarPos(u8, before, at + 1, '\n').?..]);
+    } else try result.appendSlice(arena, before);
+    const trace = result.items.len;
+    var in_runtime = false;
     var lines = std.mem.splitScalar(u8, stderr[start..], '\n');
     while (lines.next()) |line| {
-        if (result.items.len > start) try result.append(arena, '\n');
+        if (in_runtime and std.mem.startsWith(u8, line, "\t")) continue;
+        in_runtime = std.mem.startsWith(u8, line, "panic(") or std.mem.startsWith(u8, line, "runtime.Goexit(");
+        if (result.items.len > trace) try result.append(arena, '\n');
         if (std.mem.find(u8, line, "goroutine ")) |at| if (at == 0 or std.mem.startsWith(u8, line, "created by ")) {
             const number = at + "goroutine ".len;
             const end = std.mem.findNonePos(u8, line, number, "0123456789") orelse line.len;
@@ -474,6 +483,10 @@ test withoutValues {
     try std.testing.expectEqualStrings(
         "x\n\ngoroutine 1 [select (no cases)]:\nmain.f\ngoroutine  [running]:\nmain.g\ncreated by main.f in goroutine \n",
         try withoutValues(arena.allocator(), "x\n\ngoroutine 1 [select (no cases)]:\nmain.f(...)\ngoroutine 18 [running]:\nmain.g(0x1)\ncreated by main.f in goroutine 7\n"),
+    );
+    try std.testing.expectEqualStrings(
+        "panic: x\n\ngoroutine 1 [running]:\nmain.f\n\t/a/main.go:3\npanic\nmain.g\n\t/a/main.go:5\n",
+        try withoutValues(arena.allocator(), "panic: x\n[signal SIGSEGV: code=0x2]\n\ngoroutine 1 [running]:\nmain.f()\n\t/a/main.go:3 +0x1\npanic({0x1, 0x2})\n\t/go/panic.go:7 +0x1\nmain.g(...)\n\t/a/main.go:5\n"),
     );
 }
 

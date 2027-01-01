@@ -1,13 +1,10 @@
-// unsupported: zgo has no recover yet
+// stderr
 
 // Iterators that break the rules of range-over-func loops. go/ssa panics with
 // strings of its own, and gc with runtime errors (docs/go-ssa-audit.md).
 package main
 
-import (
-	"os"
-	"runtime"
-)
+import "runtime"
 
 func try(name string, f func()) {
 	defer func() {
@@ -18,7 +15,7 @@ func try(name string, f func()) {
 		case string:
 			result = err
 		}
-		os.Stdout.WriteString(name + ": " + result + "\n")
+		println(name + ": " + result)
 	}()
 	f()
 }

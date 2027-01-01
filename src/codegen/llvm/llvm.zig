@@ -423,6 +423,12 @@ pub fn locationOf(instruction: *Value) ?Location {
     return .{ .handle = c.LLVMInstructionGetDebugLoc(instruction) orelse return null };
 }
 
+/// Keeps LLVM from making a jump of a call, also after it has inlined the function that
+/// makes it. An invoke is never a jump.
+pub fn setNoTail(call: *Value) void {
+    if (c.LLVMIsACallInst(call)) |real| c.LLVMSetTailCallKind(real, .no_tail);
+}
+
 pub fn setLocation(instruction: *Value, location: Location) void {
     c.LLVMInstructionSetDebugLoc(instruction, location.handle);
 }

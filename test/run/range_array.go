@@ -1,11 +1,9 @@
-// unsupported: zgo has no recover yet
+// stderr
 
 // A range over an array with at most one variable does not evaluate its
 // operand if the length is a constant, so nil pointers and bad indices do not
 // panic. go/ssa evaluates it (docs/go-ssa-audit.md).
 package main
-
-import "os"
 
 func try(name string, f func(add func(int))) {
 	sum := 0
@@ -14,7 +12,7 @@ func try(name string, f func(add func(int))) {
 		if recover() != nil {
 			result = "panic"
 		}
-		os.Stdout.WriteString(name + ": " + result + "\n")
+		println(name + ": " + result)
 	}()
 	f(func(i int) { sum += i })
 }
