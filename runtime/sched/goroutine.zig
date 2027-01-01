@@ -152,6 +152,13 @@ comptime {
 }
 
 fn run() callconv(.c) noreturn {
+    // Nothing has called this. GDB would show the zero that is there as one more call. On
+    // macOS the zero is enough.
+    if (builtin.os.tag == .linux) switch (builtin.cpu.arch) {
+        .aarch64 => asm volatile (".cfi_undefined lr"),
+        .x86_64 => asm volatile (".cfi_undefined %%rip"),
+        else => comptime unreachable,
+    };
     const g = current.?;
     g.function(g.argument);
     g.state = .ended;
