@@ -76,7 +76,7 @@ func main() {
 			try("Large", func(out *cases.Text) int64 { return cases.Large(out, n, i) }, n, i)
 		}
 	}
-	for n := range int64(9) {
+	for n := range int64(10) {
 		for i := range int64(12) {
 			try("Counts", func(out *cases.Text) int64 {
 				result := cases.Counts(n, i)
