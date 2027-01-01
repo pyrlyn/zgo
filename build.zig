@@ -151,15 +151,15 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     }) })).step);
-    // The same tests of the heap, with ThreadSanitizer.
-    const heap_tsan_test = b.addTest(.{ .name = "heap-tsan", .root_module = b.createModule(.{
-        .root_source_file = b.path("runtime/alloc/heap.zig"),
+    // The same tests with ThreadSanitizer.
+    const runtime_tsan_test = b.addTest(.{ .name = "runtime-tsan", .root_module = b.createModule(.{
+        .root_source_file = b.path("runtime/runtime.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
         .sanitize_thread = true,
     }) });
-    test_step.dependOn(&b.addRunArtifact(heap_tsan_test).step);
+    test_step.dependOn(&b.addRunArtifact(runtime_tsan_test).step);
 
     const harness_module = b.createModule(.{
         .root_source_file = b.path("test/harness.zig"),

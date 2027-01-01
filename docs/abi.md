@@ -146,6 +146,7 @@ return is `owned`. One without any bytes behind it can be null.
 | Function | What it does |
 | --- | --- |
 | `zgo_alloc(ptr type, i64 count) -> ref` | a new object with zero values. The operation `alloc` calls it |
+| `zgo_retain(ref, i64 count)`, `zgo_release(ref)` | adds and removes references to the object that the address is in ([[arc#Counts]]). Nothing calls them yet |
 | `zgo_make_slice(ptr type, i64 len, i64 cap) -> ref` | `make([]T, len, cap)`. It panics if a number is out of range |
 | `zgo_grow(ptr type, ref, i64 len, i64 cap, i64 count) -> (ref, i64)` | the elements in a larger array and its capacity, for an `append` of `count` more |
 | `zgo_copy(ptr type, ref to, ref from, i64 count)` | copies elements with references. They can overlap |

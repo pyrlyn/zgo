@@ -2,6 +2,7 @@
 
 pub const abi = @import("abi.zig");
 pub const trace = @import("trace.zig");
+pub const Objects = @import("rc/objects.zig").Objects;
 
 comptime {
     _ = @import("arithmetic.zig");
@@ -17,7 +18,9 @@ comptime {
 test {
     _ = abi;
     _ = trace;
+    _ = @import("memory.zig");
     _ = @import("alloc/heap.zig");
     _ = @import("interface.zig");
     _ = @import("print.zig");
+    _ = Objects;
 }

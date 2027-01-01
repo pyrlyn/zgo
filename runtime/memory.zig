@@ -1,15 +1,15 @@
-//! Objects on the heap. Nothing is freed until T20.
+//! Objects on the heap, for the rest of the runtime and for generated code.
 
 const std = @import("std");
 const abi = @import("abi.zig");
-const heap = @import("alloc/heap.zig");
+const rc = @import("rc/objects.zig");
 const Type = abi.Type;
 
 /// What a program can address. No object is larger.
 pub const max_size = 1 << 48;
 
 /// The scheduler (T31) will give each P one. Until then a program has one thread.
-var cache: heap.Cache = .{};
+pub var objects: rc.Objects = .{};
 
 /// Every object without a size has this address.
 var nothing: u8 = 0;
@@ -37,13 +37,19 @@ pub const no_references: Type = .{
 pub fn allocate(t: *const Type, size: u64) [*]u8 {
     if (size == 0) return @ptrCast(&nothing);
     if (size > max_size) outOfMemory();
-    const len = @sizeOf(abi.Header) + size;
-    const memory = cache.allocate(len) orelse outOfMemory();
-    const bytes: [*]u8 = @ptrFromInt(memory.address);
-    if (!memory.is_zero) @memset(bytes[0..len], 0);
-    const header: *abi.Header = @ptrCast(@alignCast(bytes));
-    header.* = .{ .count = 1, .type = t };
-    return bytes + @sizeOf(abi.Header);
+    return objects.allocate(t, size) orelse outOfMemory();
+}
+
+/// Takes the settings of the heap from `name=value,...`. What it does not know is
+/// for others, or a mistake that changes nothing, as in GODEBUG of stock Go.
+pub fn configure(settings: []const u8) void {
+    var all = std.mem.splitScalar(u8, settings, ',');
+    while (all.next()) |setting| {
+        const name, const value = std.mem.cutScalar(u8, setting, '=') orelse continue;
+        if (!std.mem.eql(u8, name, "releasebudget")) continue;
+        const budget = std.fmt.parseInt(u64, value, 10) catch continue;
+        objects.budget = if (budget == 0) std.math.maxInt(u64) else budget;
+    }
 }
 
 pub fn outOfMemory() noreturn {
@@ -51,8 +57,25 @@ pub fn outOfMemory() noreturn {
     std.process.exit(2);
 }
 
-// Generated code calls the following function.
+// Generated code calls the following functions. An address can be anywhere in an
+// object, or outside of the heap, where nothing is counted.
 
 export fn zgo_alloc(t: *const Type, count: u64) callconv(.c) [*]u8 {
     return allocate(t, std.math.mul(u64, t.size, count) catch outOfMemory());
+}
+
+export fn zgo_retain(address: usize, n: u64) callconv(.c) void {
+    rc.retain(address, n);
+}
+
+export fn zgo_release(address: usize) callconv(.c) void {
+    objects.release(address);
+}
+
+test configure {
+    defer objects.budget = rc.Objects.default_budget;
+    configure("other=1,releasebudget=5,releasebudget=x,releasebudget,=,");
+    try std.testing.expectEqual(5, objects.budget);
+    configure("releasebudget=0");
+    try std.testing.expectEqual(std.math.maxInt(u64), objects.budget);
 }

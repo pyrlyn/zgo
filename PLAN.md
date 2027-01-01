@@ -424,13 +424,15 @@ panic?) feed the interprocedural parts and are cached per package.
 
 ### 6.6 Deallocation
 
-- On `release` to zero: run the drop function, which releases managed
-  fields and then frees. Drops are **iterative** (a per-thread work list),
-  so freeing a million-node linked list does not overflow the stack.
+- On `release` to zero: release the managed fields, which the bitmap of the
+  type descriptor has, and then free. This is **iterative** (a per-P work
+  list), so freeing a million-node linked list does not overflow the stack.
 - **Bounded release cascades:** if a cascade exceeds a budget (default
-  10k objects), the remainder moves to a background *release queue* drained
-  by the scheduler in slices, so a single `release` never causes an
-  unbounded pause on a latency-sensitive goroutine. Configurable
+  10k references and objects), the remainder stays in the work list. Later
+  releases and allocations of the P go on with it in slices, and so does the
+  scheduler for an idle P, so a single `release` never causes an unbounded
+  pause on a latency-sensitive goroutine
+  ([docs/arc.md](docs/arc.md#counts)). Configurable
   (`ZGODEBUG=releasebudget=N`, `0` = always synchronous).
 - Allocator: per-P (processor) caches of size-class pages with free lists.
   An object freed on another P goes to a list of the page's owner. Pages go
@@ -1136,7 +1138,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 **Phase 3: ARC memory model**
 
 - [x] [T19](#t19-heap-allocator-with-interior-pointer-lookup) Heap allocator with interior-pointer lookup ([#19](https://github.com/pyrlyn/zgo/issues/19)). Depends on: T04, T14
-- [ ] [T20](#t20-retain-release-and-typed-destruction) Retain, release and typed destruction ([#20](https://github.com/pyrlyn/zgo/issues/20)). Depends on: T10, T19
+- [x] [T20](#t20-retain-release-and-typed-destruction) Retain, release and typed destruction ([#20](https://github.com/pyrlyn/zgo/issues/20)). Depends on: T10, T19
 - [ ] [T21](#t21-ownership-pass-insert-retains-and-releases-in-mir) Ownership pass: insert retains and releases in MIR ([#21](https://github.com/pyrlyn/zgo/issues/21)). Depends on: T20, T58
 - [ ] [T22](#t22-counted-memory-operations-for-aggregates-and-globals) Counted memory operations for aggregates and globals ([#22](https://github.com/pyrlyn/zgo/issues/22)). Depends on: T21
 - [ ] [T23](#t23-rc-debug-mode-leaks-double-frees-and-use-after-free) RC debug mode: leaks, double frees and use-after-free ([#23](https://github.com/pyrlyn/zgo/issues/23)). Depends on: T20
