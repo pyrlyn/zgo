@@ -24,7 +24,7 @@ It is licensed under the Apache License 2.0.
 > `fmt`, `os` and most of the standard library. Reference counts free the memory,
 > except that of cycles, and a panic ends the program without the deferred calls.
 
-Twenty-two tasks of the plan are done (T01 to T21 and T58 in
+Twenty-three tasks of the plan are done (T01 to T22 and T58 in
 [PLAN.md, section 17](../PLAN.md#17-task-index)). They produced:
 
 | Part | Where | What it does today |

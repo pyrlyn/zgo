@@ -211,6 +211,7 @@ pub const Op = union(enum) {
     load: struct { address: Value },
     store: struct { value: Value, address: Value },
     ref_store: struct { value: Value, address: Value },
+    ref_swap: struct { a: Value, b: Value, type: Type },
     keep: Unary,
     move: struct { to: Value, from: Value, bytes: Value },
     clear: struct { address: Value, bytes: Value },
@@ -218,6 +219,7 @@ pub const Op = union(enum) {
     // Counts
     retain: Unary,
     retain_n: Unary,
+    transfer: struct { to: Value, from: Value },
     release: Unary,
 
     // Calls

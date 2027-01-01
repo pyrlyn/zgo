@@ -4,6 +4,7 @@
 const std = @import("std");
 const abi = @import("abi.zig");
 const memory = @import("memory.zig");
+const rc = @import("rc/objects.zig");
 const fail = @import("panic.zig").fail;
 const Type = abi.Type;
 
@@ -26,17 +27,23 @@ fn bytesOf(elem: *const Type, count: i64) ?u64 {
 /// Returned in two registers on every target.
 pub const Grown = extern struct { ptr: [*]const u8, cap: u64 };
 
-/// The elements of a slice, with room for `count` more than its length.
-export fn zgo_grow(elem: *const Type, old: ?[*]const u8, len: u64, cap: u64, count: u64) callconv(.c) Grown {
+/// The elements of a slice, with room for `count` more than its length. This
+/// takes over the caller's reference to the old ones.
+export fn zgo_grow(elem: *const Type, old: ?[*]u8, len: u64, cap: u64, count: u64) callconv(.c) Grown {
     // Both lengths are below 2^63, so the sum fits.
     const new_len = std.math.cast(i64, len + count) orelse tooLong();
+    defer memory.objects.release(@intFromPtr(old));
     if (elem.size == 0) return .{ .ptr = memory.allocate(elem, 0), .cap = @intCast(new_len) };
     const wanted = bytesOf(elem, newCapacity(new_len, @intCast(cap))) orelse tooLong();
     const new_cap = roundUp(wanted, elem.pointer_bytes > 0) / elem.size;
     const new = memory.allocate(elem, new_cap * elem.size);
     if (len > 0) {
-        @memcpy(new, old.?[0 .. len * elem.size]);
-        memory.retainAll(elem, new, len * elem.size);
+        const elements = old.?[0 .. len * elem.size];
+        @memcpy(new, elements);
+        if (elem.pointer_bytes > 0) {
+            // The new array takes the references if nobody else has the old one.
+            if (rc.isUnique(@intFromPtr(old))) @memset(elements, 0) else memory.retainAll(elem, new, elements.len);
+        }
     }
     return .{ .ptr = new, .cap = new_cap };
 }
@@ -89,6 +96,19 @@ export fn zgo_copy(elem: *const Type, to: ?[*]usize, from: ?[*]const usize, coun
             to.?[i] = new;
             memory.objects.release(old);
         } else to.?[i] = new;
+    }
+}
+
+/// The same for a source to which the caller gives up its reference. If that was
+/// the only one, the elements move.
+export fn zgo_move(elem: *const Type, to: ?[*]usize, from: ?[*]usize, count: u64) callconv(.c) void {
+    defer memory.objects.release(@intFromPtr(from));
+    if (!rc.isUnique(@intFromPtr(from))) return zgo_copy(elem, to, from, count);
+    for (0..count * elem.size / abi.word) |i| {
+        const old = to.?[i];
+        to.?[i] = from.?[i];
+        from.?[i] = 0;
+        if (elem.isReference(i)) memory.objects.release(old);
     }
 }
 

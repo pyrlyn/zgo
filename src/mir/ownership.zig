@@ -125,7 +125,7 @@ pub fn owners(arena: Allocator, f: *const Function, graph: Graph, from: Table, p
 /// `load` is good behind it.
 pub fn canRelease(m: *const Module, op: Op) bool {
     return switch (op) {
-        .ref_store, .keep, .yield => true,
+        .ref_store, .ref_swap, .keep, .yield => true,
         else => if (signatureOf(m, op)) |signature| !signature.preserves else false,
     };
 }
@@ -140,6 +140,48 @@ pub fn signatureOf(m: *const Module, op: Op) ?mir.Signature {
     };
 }
 
+/// What defines each value. Null for parameters.
+pub fn definitionsOf(arena: Allocator, f: *const Function) Allocator.Error![]const ?*const Op {
+    const result = try arena.alloc(?*const Op, f.values.items.len);
+    @memset(result, null);
+    for (f.blocks.items) |block| for (block.instructions.items) |*in| {
+        for (in.results) |value| result[@backingInt(value)] = &in.op;
+    };
+    return result;
+}
+
+/// Whether both values have one reference each, and those are to the same object,
+/// as in a slice of an object and one of its part.
+pub fn haveSameObject(m: *const Module, f: *const Function, definitions: []const ?*const Op, value: Value, owned: Value) bool {
+    var v = value;
+    while (true) {
+        if (!hasOneReference(m, f.typeOf(v).type)) return false;
+        if (v == owned) return true;
+        const op = definitions[@backingInt(v)] orelse return false;
+        v = switch (op.*) {
+            .offset => |o| o.base,
+            .extract => |o| o.aggregate,
+            .make => |o| for (o.parts) |part| {
+                if (m.hasReferences(f.typeOf(part).type)) break part;
+            } else return false,
+            else => return false,
+        };
+    }
+}
+
+fn hasOneReference(m: *const Module, t: mir.Type) bool {
+    if (t == .ref) return true;
+    var found = false;
+    switch (m.aggregateOf(t) orelse return false) {
+        .@"struct" => |parts| for (parts) |part| if (m.hasReferences(part)) {
+            if (found or !hasOneReference(m, part)) return false;
+            found = true;
+        },
+        .array => |array| return array.len == 1 and hasOneReference(m, array.elem),
+    }
+    return found;
+}
+
 /// For each operand, without the ones for other blocks, whether the operation
 /// consumes it.
 pub fn consumed(arena: Allocator, m: *const Module, f: *const Function, in: *const Instruction, operands: []const Value) Allocator.Error![]const bool {
@@ -150,6 +192,7 @@ pub fn consumed(arena: Allocator, m: *const Module, f: *const Function, in: *con
             if (f.typeOf(value).kind == .owned) break true;
         } else false),
         .release => @memset(result, true),
+        .transfer => result[0..2].* = .{ false, true },
         .ref_store => result[0..2].* = .{ true, false },
         .ret => for (result, f.signature.results) |*r, typed| {
             r.* = typed.kind == .owned;
@@ -258,6 +301,7 @@ pub fn insert(gpa: Allocator, m: *Module) Allocator.Error!void {
             .owners = all,
             .live = try .init(arena, f, graph, all),
             .promoted = promoted,
+            .definitions = try definitionsOf(arena, f),
             .doomed = try findDoomed(arena, f, graph),
             .starts = try arena.alloc([]const Instruction, f.blocks.items.len),
             .marked = try .initEmpty(arena, f.values.items.len),
@@ -276,6 +320,7 @@ const Inserter = struct {
     /// Of the owned values.
     live: Liveness,
     promoted: BitSet,
+    definitions: []const ?*const Op,
     doomed: []const bool,
     /// The new operations of the block.
     list: std.ArrayList(Instruction) = .empty,
@@ -454,11 +499,11 @@ const Inserter = struct {
     }
 
     /// The values that an operation gets instead of its operands. It takes over what
-    /// nothing uses behind it, and otherwise gets another count. Some of `unused` are
-    /// in `taken` then.
+    /// nothing uses behind it, or the count of what the operand comes from, and
+    /// otherwise gets another count. Some of `unused` are in `taken` then.
     fn consume(s: *Inserter, operands: []const Value, modes: []const bool, unused: []const Value, taken: *std.ArrayList(Value), pos: mir.Position) Allocator.Error![]const Value {
         const result = try s.arena.dupe(Value, operands);
-        for (result, modes) |*value, mode| {
+        for (result, modes, 0..) |*value, mode, i| {
             if (!mode) continue;
             switch (s.f.typeOf(value.*).kind) {
                 .none, .unmanaged => continue,
@@ -472,8 +517,16 @@ const Inserter = struct {
                 try taken.append(s.arena, value.*);
                 continue;
             }
+            const all = s.owners[@backingInt(value.*)];
+            const can_transfer = all.len == 1 and contains(unused, all[0]) and !contains(taken.items, all[0]) and
+                for (operands, modes, 0..) |other, other_mode, j| {
+                    // Those before have their own counts.
+                    if ((!other_mode or j > i) and contains(s.owners[@backingInt(other)], all[0])) break false;
+                } else haveSameObject(s.m, s.f, s.definitions, value.*, all[0]);
+            if (can_transfer) try taken.append(s.arena, all[0]);
             const new = try s.newValue(.{ .type = s.f.typeOf(value.*).type, .kind = .owned });
-            try s.list.append(s.m.arena, .{ .op = .{ .retain = .{ .a = value.* } }, .results = try s.m.arena.dupe(Value, &.{new}), .pos = pos });
+            const op: Op = if (can_transfer) .{ .transfer = .{ .to = value.*, .from = all[0] } } else .{ .retain = .{ .a = value.* } };
+            try s.list.append(s.m.arena, .{ .op = op, .results = try s.m.arena.dupe(Value, &.{new}), .pos = pos });
             value.* = new;
         }
         return result;

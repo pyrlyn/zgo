@@ -191,6 +191,49 @@ func slices() {
 	println((*element).name)
 }
 
+// Values that go to their own place, or change places with others.
+func moves() {
+	a, b := made("a"), made("b")
+	a.next, b.next = b, made("c")
+	sameA, sameB := a, b
+	a.next = sameA.next
+	*b = *sameB
+	a.list = []*node{b, nil, a.next.next}
+	a.list[0] = sameA.list[0]
+	copy(a.list, a.list)
+	spoil()
+	println(a.next.name, b.next.name, a.list[0].name, a.list[2].name)
+
+	// One of them keeps the other, and the last one itself.
+	a.next, b.next = b.next, a.next
+	spoil()
+	println(a.next.name, b.next.name, b.next == b)
+	b.next = nil
+	a.name, a.next.name = a.next.name, a.name
+	i := len(trash)
+	list := a.list
+	list[i], list[i+1] = list[i+1], list[i]
+	list[i], list[i] = list[i+2], list[i]
+	x := list[1]
+	list[1] = list[2]
+	list[2] = x
+	spoil()
+	println(a.name, a.next.name, list[0] == nil, list[1].name, list[2].name)
+
+	big := []large{{last: a, any: a}, {any: square{number(5)}}}
+	a = nil
+	big[0], big[1] = big[1], big[0]
+	sameBig := big
+	big[1], big[1] = sameBig[1], sameBig[1]
+	spoil()
+	println(big[0].any.area(), big[1].last.name, big[1].any.area(), big[0].last == nil)
+	big[0].any, big[1].any = big[1].any, big[0].any
+	spoil()
+	println(big[0].any.area(), big[1].any.area())
+	globals[0], globals[1] = globals[1], globals[0]
+	globals[1], globals[0] = globals[0], globals[1]
+}
+
 func closures() {
 	n := made("captured")
 	get := func() string { return n.name }
@@ -265,6 +308,7 @@ func main() {
 	loops()
 	aggregates()
 	slices()
+	moves()
 	closures()
 	r := deferred()
 	spoil()
