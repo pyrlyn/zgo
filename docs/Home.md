@@ -15,6 +15,7 @@ repository as it is today; the design and the task list live in the plan.
 - [[Overview]]: what zgo is, what exists today and what is planned.
 - [[Architecture]]: the pipeline and the parts of it that exist.
 - [[Modules]]: every source directory, its entry points and its dependencies.
+- [[remaining-work|Remaining work]]: what is still open, by priority, with links to the issues.
 
 - [[gsir|GSIR version 1]]: the file between the frontend and the backend. `zgo-front` writes it, `zgo dump gsir` reads it.
 - [[arc|Memory layout and type descriptors]]: what the compiler and the runtime have to agree on.
