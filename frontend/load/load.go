@@ -13,14 +13,18 @@ import (
 	"go/token"
 	"go/version"
 	"io"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 
+	standard "github.com/pyrlyn/zgo/overlay"
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
 	"golang.org/x/tools/go/ssa/ssautil"
@@ -112,10 +116,15 @@ func Load(cfg Config, patterns ...string) (*Program, []Diagnostic, error) {
 			return nil, nil, err
 		}
 	}
-	overlay, err := readOverlay(dir, overlayFile)
+	overlay, err := standardOverlay(goenv)
 	if err != nil {
 		return nil, nil, err
 	}
+	files, err := readOverlay(dir, overlayFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	maps.Copy(overlay, files)
 
 	pkgs, err := packages.Load(&packages.Config{
 		Mode: packages.LoadAllSyntax | packages.NeedModule |
@@ -221,6 +230,40 @@ func checkVersion(v string) error {
 	return nil
 }
 
+// deleted is the content of a file that is not there. go/packages cannot delete
+// one, but a file that no build selects has the same effect.
+var deleted = []byte("//go:build ignore\n\npackage ignore\n")
+
+// standardOverlay returns the files of the standard library that zgo replaces. All
+// Go and assembly files of such a package are replaced.
+func standardOverlay(goenv goEnv) (map[string][]byte, error) {
+	files := make(map[string][]byte)
+	err := fs.WalkDir(standard.Files, goVersion, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if path.Ext(name) != ".go" {
+			return nil
+		}
+		dir := filepath.Join(goenv.GOROOT, "src", filepath.FromSlash(strings.TrimPrefix(path.Dir(name), goVersion)))
+		old, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		for _, file := range old {
+			ext := filepath.Ext(file.Name())
+			if old := filepath.Join(dir, file.Name()); files[old] == nil && (ext == ".go" || ext == ".s") {
+				files[old] = deleted
+			}
+		}
+		files[filepath.Join(dir, path.Base(name))], err = standard.Files.ReadFile(name)
+		return err
+	})
+	version := filepath.Join(goenv.GOROOT, "src", "runtime", "version.go")
+	files[version] = fmt.Appendf(nil, "package runtime\n\nconst version = %q\n", goenv.GOVERSION)
+	return files, err
+}
+
 // readOverlay returns the contents that replace the files named in an overlay
 // file, or nil if there is none.
 func readOverlay(dir, name string) (map[string][]byte, error) {
@@ -249,12 +292,11 @@ func readOverlay(dir, name string) (map[string][]byte, error) {
 			}
 			continue
 		}
-		// An empty replacement deletes the file. go/packages cannot do
-		// that, but a file that no build selects has the same effect.
+		// An empty replacement deletes the file.
 		if ext := filepath.Ext(from); ext != ".go" && ext != ".s" {
 			return nil, fmt.Errorf("overlay %s: cannot delete %s: only .go and .s files", name, from)
 		}
-		overlay[abs(from)] = []byte("//go:build ignore\n\npackage ignore\n")
+		overlay[abs(from)] = deleted
 	}
 	return overlay, nil
 }

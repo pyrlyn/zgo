@@ -16,6 +16,11 @@ pub fn useStack(memory: *align(16) SignalStack) void {
     _ = std.c.sigaltstack(&stack, null);
 }
 
+/// Before the memory of the handler's stack is gone.
+pub fn leaveStack() void {
+    _ = std.c.sigaltstack(&.{ .sp = undefined, .flags = std.c.SS.DISABLE, .size = @sizeOf(SignalStack) }, null);
+}
+
 /// Finds when a goroutine uses the guard of its stack.
 pub fn watch() void {
     const action: posix.Sigaction = .{

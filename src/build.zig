@@ -315,6 +315,8 @@ const Build = struct {
         var b: mir.Builder = .{ .module = &m, .function = try m.addFunction("zgo_main", .{ .nounwind = true, .c_abi = true }) };
         _ = try b.startBlock(&.{});
         for (try initOrder(build.arena, &build.packages)) |path| try build.addCall(&b, path, "init");
+        const end_init = try m.addFunction("zgo_end_init", .{ .nounwind = true, .c_abi = true });
+        _ = try b.add(.{ .call = .{ .function = end_init, .args = &.{} } }, &.{});
         try build.addCall(&b, build.packages.keys()[0], "main");
         try b.end(.{ .ret = .{ .values = &.{} } });
         b.function = try m.addFunction("zgo_clear_variables", .{ .nounwind = true, .c_abi = true });

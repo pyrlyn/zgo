@@ -5,6 +5,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const stacks = @import("stack.zig");
 const Stack = stacks.Stack;
+const Thread = @import("scheduler.zig").Thread;
 const assert = std.debug.assert;
 
 /// It is at the highest addresses of its stack.
@@ -36,6 +37,13 @@ pub const Goroutine = struct {
     /// goroutine of `main` has none.
     parent: u64 = 0,
     created_at: usize = 0,
+
+    /// The only thread that can run it, if there is one.
+    thread: ?*Thread = null,
+    /// How many calls of `LockOSThread` it has to undo.
+    locks: u32 = 0,
+    /// Whether it keeps its thread without them, as the one of `main` does during `init`.
+    is_pinned: bool = false,
 
     /// Its own and the one of the thread that runs it.
     fiber: Fiber = undefined,

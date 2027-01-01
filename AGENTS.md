@@ -26,7 +26,7 @@ exist; maps, goroutines and most of the standard library do not work yet. `PLAN.
 | `src/` | The `zgo` driver and backend (Zig) |
 | `frontend/` | `zgo-front`, the Go module that loads and type-checks packages and writes them as GSIR |
 | `runtime/` | The Zig runtime: so far what it shares with the compiler, the entry point, `print`, new objects, slices, strings, comparisons of values, complex division and the messages of panics |
-| `overlay/` | Placeholder for the standard library overlays |
+| `overlay/` | Go files that replace packages of the standard library ([docs/overlay.md](docs/overlay.md)) |
 | `test/` | Run-pass harness, its programs, programs for parts of zgo, and the ARC cost benchmark |
 | `docs/` | Documentation vault |
 

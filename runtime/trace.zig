@@ -34,7 +34,7 @@ pub fn printParked(w: *Writer, g: *const Goroutine) Writer.Error!void {
 }
 
 fn printCalls(w: *Writer, g: *const Goroutine, state: []const u8, calls: Calls) Writer.Error!void {
-    try w.print("\ngoroutine {d} [{s}]:\n", .{ g.id, state });
+    try w.print("\ngoroutine {d} [{s}{s}]:\n", .{ g.id, state, if (g.locks > 0) ", locked to thread" else "" });
     var all = calls;
     var count: usize = 0;
     while (all.next()) |_| count += 1;
