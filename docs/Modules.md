@@ -157,17 +157,18 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 ## Runtime
 
 - **Path:** [runtime](../runtime)
-- **Purpose:** the part of a compiled program that is not Go. It has no scheduler yet.
+- **Purpose:** the part of a compiled program that is not Go.
 - **Files:** `entry.zig` is the root of the static library `libzgort.a`, with the function `main` and the arguments of the
   program. `runtime.zig` has everything else, and is the root of the tests. `abi.zig` declares what the compiler and the runtime share, and is also a module
   of the compiler. `compare.zig` has the comparisons and hashes to which type descriptors refer, `interface.zig` finds and keeps itabs, `arithmetic.zig` has the
   division of complex numbers, `memory.zig` new objects, `rc/objects.zig` [[arc#Counts|their counts]], `rcdebug.zig` and `rc/debug.zig` [[arc#Debugging|the checks of them]], and
   `alloc/heap.zig` the memory for them, which [[heap]] describes, `slice.zig` and `string.zig` what Go does with slices
   and strings, `print.zig` the builtins `print` and `println`, `panic.zig` the end of a program after a panic, and
-  `trace.zig` its stack trace. `sched/` has the stacks of [[goroutines]] and the switch between them.
+  `trace.zig` its stack trace. `sched/` has the stacks of [[goroutines]], the switch between them and the scheduler.
 - **Depends on:** the Zig standard library, and libc for the start of the program.
 - **Tests:** in the files, and the programs of [test/run](../test/run) and [test/entry](../test/entry).
-  [test/stack](../test/stack) overflows stacks, and [test/goroutines](../test/goroutines) parks 100,000 goroutines.
+  [test/stack](../test/stack) overflows stacks, [test/goroutines](../test/goroutines) parks 100,000 goroutines, and
+  [test/scheduler](../test/scheduler) lets many of them wake each other in several threads.
 
 ## MIR
 

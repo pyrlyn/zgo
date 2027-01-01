@@ -181,6 +181,12 @@ pub fn build(b: *std.Build) void {
             run.has_side_effects = true;
             scheduler_step.dependOn(&run.step);
         }
+        if (!sanitize) {
+            const run = b.addRunArtifact(scheduler);
+            run.addArgs(&.{ "8", "switch" });
+            run.has_side_effects = true;
+            b.step("scheduler-cost", "Print what the scheduler needs for a goroutine").dependOn(&run.step);
+        }
     }
     test_step.dependOn(scheduler_step);
 

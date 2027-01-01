@@ -20,11 +20,11 @@ It is licensed under the Apache License 2.0.
 
 > [!warning]
 > zgo compiles a small part of Go so far: `zgo build` works for programs of numbers, strings, slices, structs,
-> closures, interfaces and `defer` that print with `println`. Maps, `recover` and goroutines are missing, and with them
+> closures, interfaces, `defer` and `go` that print with `println`. Maps, `recover` and channels are missing, and with them
 > `fmt`, `os` and most of the standard library. Reference counts free the memory,
 > except that of cycles, and a panic ends the program without the deferred calls.
 
-Twenty-five tasks of the plan are done (T01 to T24 and T58 in
+Twenty-seven tasks of the plan are done (T01 to T25, T30 and T58 in
 [PLAN.md, section 17](../PLAN.md#17-task-index)). They produced:
 
 | Part | Where | What it does today |
@@ -39,6 +39,7 @@ Twenty-five tasks of the plan are done (T01 to T24 and T58 in
 | MIR | [src/mir](../src/mir), [[mir]] | The form in which references are counted: data structures, text form, verifier, analyses, and the pass that places the counts. |
 | Code generation | [src/lower/lower.zig](../src/lower/lower.zig), [src/codegen/llvm/function.zig](../src/codegen/llvm/function.zig), [[abi]] | Compiles functions with numbers, control flow, calls, closures, memory, strings, slices, interfaces and `defer`, by way of MIR, the checks that panic, and package-level variables. |
 | Runtime | [runtime](../runtime), [[abi]] | `libzgort.a`: the start of a program, `print`, new objects, slices, strings, method tables, comparisons and the messages of panics. |
+| Goroutines | [runtime/sched](../runtime/sched), [[goroutines]] | Gives each goroutine a stack of a fixed size, and runs them on threads with work stealing and preemption. |
 | ARC cost spike | [test/bench/arc-cost](../test/bench/arc-cost), [[arc-cost]] | Measures what reference counting costs on Go-shaped workloads, with a go/no-go recommendation. |
 
 The directories `src/analysis`, `src/arc`, `src/link`,

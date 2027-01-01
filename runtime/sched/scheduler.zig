@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const goroutine = @import("goroutine.zig");
+const heap = @import("../alloc/heap.zig");
 const memory = @import("../memory.zig");
 const overflow = @import("overflow.zig");
 const queue = @import("queue.zig");
@@ -317,12 +318,14 @@ fn startThread(comptime function: anytype, args: anytype) void {
     thread.detach();
 }
 
-/// Finds goroutines that run for too long.
+/// Finds goroutines that run for too long, and memory that nothing uses.
 fn monitor() void {
     const seen = std.heap.page_allocator.alloc(u32, processors.len) catch memory.outOfMemory();
     @memset(seen, 0);
-    while (true) {
+    var ticks: u32 = 1;
+    while (true) : (ticks +%= 1) {
         sleepFor(time_slice);
+        if (ticks % 100 == 0) freeUnused();
         for (processors, seen) |*p, *turns| {
             const now = p.turns.load(.monotonic);
             const has_others = !p.isEmpty() or ready.len.load(.monotonic) > 0;
@@ -330,6 +333,17 @@ fn monitor() void {
             turns.* = now;
         }
     }
+}
+
+/// The heap does the same by itself, but only for a processor that allocates or frees.
+fn freeUnused() void {
+    {
+        lock();
+        defer unlock();
+        var next = idle_processors;
+        while (next) |p| : (next = p.next_idle) p.objects.cache.collect();
+    }
+    heap.trim();
 }
 
 fn sleepFor(nanoseconds: u32) void {

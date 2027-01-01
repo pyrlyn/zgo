@@ -6,10 +6,87 @@ tags:
   - runtime
 ---
 
-# Goroutines and their stacks
+# Goroutines
 
-[runtime/sched](../runtime/sched) gives each goroutine a stack and switches between them. There is no scheduler yet
-(T31), and the `go` statement is not supported, so a program has one goroutine: the one of `main`.
+[runtime/sched](../runtime/sched) gives each goroutine a stack and runs many of them on few threads. Programs can start
+goroutines, and wait forever with `select {}`. Channels come with T32, and the functions of `runtime` for the scheduler with the
+second part of T31.
+
+## Scheduler
+
+[scheduler.zig](../runtime/sched/scheduler.zig) has the model of stock Go: goroutines, threads, and `GOMAXPROCS`
+**processors**. A thread needs a processor to run goroutines, so no more than that many run at the same time. The environment variable
+`GOMAXPROCS` sets their number. The default is the number of CPUs.
+
+- Each processor has a queue for 256 goroutines, a place for the one that got ready last, which runs next, and
+  [[arc#Counts|what allocates and frees objects]]. The queue needs no lock.
+- A queue that is full moves half of its goroutines to a list that all share. Every 61st turn of a processor is for that list.
+- A thread without work takes half of the queue of another processor. If there is nothing anywhere, it gives its processor back and
+  sleeps. At most half of the busy threads look for work at the same time.
+- A goroutine that gets ready wakes one thread if a processor is idle and no thread looks for work. That one wakes the next
+  if it finds something.
+- `park` takes a function that the thread calls after the goroutine has stopped, such as one that unlocks a channel. So
+  nothing can wake the goroutine before its registers are stored.
+
+**The end.** When `main` returns, the program ends, and the other goroutines with it. When no goroutine can run, nothing can
+wake one: the program prints the error of stock Go with the calls of each goroutine, and exits with code 2.
+
+```
+fatal error: all goroutines are asleep - deadlock!
+
+goroutine 1 [select (no cases)]:
+main.main(...)
+	/home/me/hello/main.go:9 +0x64
+```
+
+Numbers of goroutines differ from those in stock Go, which has some of its own. The first one is 1 in both.
+
+**The `go` statement** makes a [[closures|record]] like that of a `defer`, with the function and the values of its operands.
+The record belongs to the new goroutine, which makes the call and releases it. `go` of a nil function ends the program at
+the statement if the call has no arguments and no results. Otherwise the new goroutine panics. gc does the same.
+
+## Preemption
+
+A goroutine that never waits must not keep the others waiting. Compiled code polls one variable, `zgo_late_processors`:
+
+- where a loop begins again, and
+- at the start of a function that can call itself. It is enough that one function in each cycle of calls polls. Those that
+  call a function value or a method of an interface do, and those that call a function whose name is not behind their own.
+
+[polls.zig](../src/mir/polls.zig) adds a `yield` to these places after the [[mir#Counting|counts]]. Every 10 ms a thread looks for
+processors whose goroutine was the same one the last time, while others wait. It marks them, and the next poll lets the others
+run. So a goroutine runs for 10 to 20 ms.
+
+No count is placed for a `yield`: what a function has borrowed can only change if another goroutine writes to it without
+synchronization, which is a data race. What synchronizes is a call, and the counts are right for those.
+
+**The cost** is a load and a branch for each poll. In a function that polls, LLVM also keeps its values in other registers, so a frame
+can be larger. The table has the best of five runs in seconds on a Mac with an M3 Max, which did other work too, so only large
+differences mean something:
+
+| Program | No polls | Polls | Go 1.27.1 |
+| --- | --- | --- | --- |
+| `fib`, a function that calls itself | 0.68 | 0.57 | 0.50 |
+| collatz, a loop with a loop in it | 0.38 | 0.37 | 0.55 |
+| sieve | 0.21 | 0.22 | 0.18 |
+| sum over a slice | 0.23 | 0.95 | 0.94 |
+| product of matrices | 0.11 | 0.42 | 0.32 |
+
+LLVM cannot use vector instructions for a loop with a poll. Such loops, like the last two, take as long as those of stock Go, which
+has no vector instructions for them either.
+
+## Cost of goroutines
+
+`zig build scheduler-cost` prints it:
+
+| What | Time |
+| --- | --- |
+| to let others run | 35 ns |
+| to start a goroutine that ends | 432 ns |
+| to wake a goroutine and wait for its answer | 170 ns |
+
+Those are from the same Mac with 8 processors, on 1 January 2027, while it did other work. The second one was between 67 ns and
+432 ns in different runs.
 
 ## Stacks
 
@@ -21,7 +98,7 @@ tags:
   64 KiB to 1 GiB, such as `512KiB`. The goroutine of `main` has at least 8 MiB.
 - A variable of more than 16 KiB is on the heap, so that it does not fill a small stack. Values that are not variables, such as
   an array that a function returns, stay in the stack at any size.
-- `Pool` keeps the stacks of goroutines that have ended, and uses the last one first. All but 16 of the free ones
+- `Pool` keeps the stacks of goroutines that have ended, and uses the last one first. All but 256 of the free ones
   give their memory back.
 
 ## Overflow
