@@ -71,7 +71,7 @@ func keys() {
 	}
 	sum := 0
 	for k, v := range floats {
-		if k != k {
+		if k != 0 { // All but the first one are not a number.
 			sum += v
 		}
 	}
