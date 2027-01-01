@@ -143,7 +143,8 @@ pub fn build(b: *std.Build) void {
     stack_test.has_side_effects = true;
     test_step.dependOn(&stack_test.step);
 
-    const goroutines = b.addExecutable(.{ .name = "goroutines", .root_module = b.createModule(.{
+    // GDB does not find the lines in what Zig's own backend writes.
+    const goroutines = b.addExecutable(.{ .name = "goroutines", .use_llvm = true, .root_module = b.createModule(.{
         .root_source_file = b.path("test/goroutines/main.zig"),
         .target = target,
         .optimize = optimize,
