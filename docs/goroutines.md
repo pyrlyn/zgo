@@ -9,14 +9,14 @@ tags:
 # Goroutines
 
 [runtime/sched](../runtime/sched) gives each goroutine a stack and runs many of them on few threads. Programs can start
-goroutines, and wait forever with `select {}`. Channels come with T32, and the functions of `runtime` for the scheduler with the
-second part of T31.
+goroutines, wait forever with `select {}`, and use the functions of [[overlay#Package runtime|package runtime]] for the scheduler.
+Channels come with T32.
 
 ## Scheduler
 
 [scheduler.zig](../runtime/sched/scheduler.zig) has the model of stock Go: goroutines, threads, and `GOMAXPROCS`
 **processors**. A thread needs a processor to run goroutines, so no more than that many run at the same time. The environment variable
-`GOMAXPROCS` sets their number. The default is the number of CPUs.
+`GOMAXPROCS` sets their number, and so does the function. The default is the number of CPUs. More than 1024 never run.
 
 - Each processor has a queue for 256 goroutines, a place for the one that got ready last, which runs next, and
   [[arc#Counts|what allocates and frees objects]]. The queue needs no lock.
@@ -27,6 +27,15 @@ second part of T31.
   if it finds something.
 - `park` takes a function that the thread calls after the goroutine has stopped, such as one that unlocks a channel. So
   nothing can wake the goroutine before its registers are stored.
+
+**Locked threads.** After `LockOSThread` only one thread runs the goroutine, and it runs no other. When the goroutine stops, the thread gives
+its processor to another thread and waits. Who finds the goroutine in a queue gives the processor back to it, so each switch needs two
+changes of the thread. The thread ends with the goroutine. Functions `init` run in the first thread of the process, and `main` does too if one of
+them has called `LockOSThread`. A new thread can inherit what a locked one has changed, such as its namespace on Linux. Stock Go has
+a thread for that which starts the others, and zgo has not.
+
+**Fewer processors.** `GOMAXPROCS` returns when no more threads have a processor than it allows. The others move their goroutines to the shared
+list at the next poll.
 
 **The end.** When `main` returns, the program ends, and the other goroutines with it. When no goroutine can run, nothing can
 wake one: the program prints the error of stock Go with the calls of each goroutine, and exits with code 2.

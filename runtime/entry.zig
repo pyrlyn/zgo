@@ -65,7 +65,12 @@ fn processorCount() usize {
         const text = std.c.getenv("GOMAXPROCS") orelse break :count 0;
         break :count std.fmt.parseInt(u31, std.mem.span(text), 10) catch 0;
     };
-    return @min(if (count > 0) count else std.Thread.getCpuCount() catch 1, scheduler.max_processors);
+    return if (count > 0) count else @intCast(zgo_cpu_count());
+}
+
+/// For package runtime.
+export fn zgo_cpu_count() callconv(.c) i64 {
+    return @intCast(std.Thread.getCpuCount() catch 1);
 }
 
 fn stackSize() usize {

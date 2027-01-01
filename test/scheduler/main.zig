@@ -113,6 +113,12 @@ const Object = struct {
     }
 };
 
+// For package runtime.
+extern fn zgo_lock_thread() callconv(.c) void;
+extern fn zgo_unlock_thread() callconv(.c) void;
+extern fn zgo_set_processors(n: i64) callconv(.c) i64;
+extern fn zgo_goroutine_count() callconv(.c) i64;
+
 const mailboxes = 16;
 /// Of each kind, for each mailbox.
 const waiters = 20;
@@ -130,7 +136,14 @@ fn stress(first: ?*anyopaque) void {
         scheduler.spawn(&send, box, 0);
         scheduler.spawn(&receive, box, 0);
     };
-    while (working.load(.acquire) > 0) scheduler.yield();
+    scheduler.zgo_end_init();
+    const processors = zgo_set_processors(0);
+    var i: i64 = 0;
+    while (working.load(.acquire) > 0) : (i += 1) {
+        scheduler.yield();
+        if (@rem(i, 50) == 0) _ = zgo_set_processors(1 + @rem(@divExact(i, 50), 2 * processors));
+    }
+    while (zgo_goroutine_count() > 1) scheduler.yield();
     assert(sent.load(.monotonic) == received.load(.monotonic));
     const left = scheduler.finishObjects() orelse fail("there are other goroutines", .{});
     if (left != 0) fail("{d} objects are left", .{left});
@@ -139,7 +152,11 @@ fn stress(first: ?*anyopaque) void {
 
 fn send(argument: ?*anyopaque) void {
     const box: *Mailbox = @ptrCast(@alignCast(argument));
-    var random: std.Random.Xoroshiro128 = .init(goroutine.current().?.id);
+    const id = goroutine.current().?.id;
+    var random: std.Random.Xoroshiro128 = .init(id);
+    // Some of these end with their thread.
+    if (id % 8 == 0) zgo_lock_thread();
+    const thread = std.Thread.getCurrentId();
     for (0..rounds) |_| {
         var list: ?*Object = null;
         for (0..random.random().uintLessThan(u32, 20)) |_| {
@@ -148,6 +165,11 @@ fn send(argument: ?*anyopaque) void {
         }
         if (random.random().uintLessThan(u32, 10) == 0) scheduler.yield();
         box.send(list);
+        if (id % 8 == 0) assert(std.Thread.getCurrentId() == thread);
+        if (id % 24 == 0) {
+            zgo_unlock_thread();
+            zgo_lock_thread();
+        }
     }
     _ = working.fetchSub(1, .release);
 }
@@ -170,6 +192,7 @@ fn shortLived(_: ?*anyopaque) void {
 }
 
 fn measure(_: ?*anyopaque) void {
+    scheduler.zgo_end_init();
     const count = 1_000_000;
     var start = now();
     for (0..count) |_| scheduler.yield();

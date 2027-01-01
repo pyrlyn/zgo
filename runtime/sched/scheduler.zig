@@ -13,13 +13,13 @@ const Objects = @import("../rc/objects.zig").Objects;
 const Atomic = std.atomic.Value;
 const assert = std.debug.assert;
 
-/// As in stock Go.
-pub const max_processors = 1 << 10;
+/// More would only need memory. Programs can ask for more.
+const max_processors = 1 << 10;
 
 /// So long a goroutine can run while others wait, and twice as long at most.
 const time_slice = 10 * std.time.ns_per_ms;
 
-/// What a thread needs to run goroutines. There are GOMAXPROCS of them.
+/// What a thread needs to run goroutines. At most GOMAXPROCS of them have a thread.
 const Processor = struct {
     /// Only the thread that has the processor allocates and frees with it.
     objects: Objects = .{},
@@ -68,15 +68,22 @@ const Processor = struct {
     }
 };
 
-/// Threads stay until the program ends.
-const Thread = struct {
+pub const Thread = struct {
     processor: ?*Processor,
+    /// The goroutine that only this thread can run, and it runs no other. That goroutine
+    /// has changed it, or it has ended.
+    locked: ?*Goroutine = null,
+    /// From the thread that has found the locked goroutine.
+    handed: ?*Processor = null,
     /// Whether it looks for work of other processors. `spinning` counts it.
     is_spinning: bool,
     next_idle: ?*Thread = null,
     random: std.Random.Xoroshiro128,
     sleep: Sleep = .{},
     signal_stack: overflow.SignalStack align(16) = undefined,
+    /// Whether the goroutine that it has run last has ended.
+    has_ended: bool = false,
+    is_first: bool = false,
 
     fn create(p: *Processor, is_spinning: bool) *Thread {
         const t = std.heap.page_allocator.create(Thread) catch memory.outOfMemory();
@@ -88,31 +95,64 @@ const Thread = struct {
         overflow.useStack(&t.signal_stack);
         own = t;
         memory.use(&t.processor.?.objects);
-        while (true) t.execute(t.find());
+        while (true) {
+            const g = t.find();
+            if (t.is_spinning) {
+                t.stopSpinning();
+                // There can be work for more than this thread.
+                wake();
+            }
+            if (g.thread) |other| if (other != t) {
+                // Which has no processor, as it waits for this.
+                const p = t.processor.?;
+                t.processor = null;
+                other.handed = p;
+                other.sleep.post();
+                t.waitIdle();
+                continue;
+            };
+            t.execute(g);
+            while (t.locked) |locked| {
+                const has_ended = t.has_ended;
+                const p = t.processor.?;
+                t.processor = null;
+                startWith(p, false);
+                // Stock Go does the same: the goroutine can have changed its thread.
+                if (has_ended) return t.end();
+                t.sleep.wait();
+                t.processor = t.handed.?;
+                memory.use(&t.processor.?.objects);
+                t.execute(locked);
+            }
+        }
+    }
+
+    fn end(t: *Thread) void {
+        // The first thread is the one of the process.
+        if (t.is_first) while (true) t.sleep.wait();
+        overflow.leaveStack();
+        std.heap.page_allocator.destroy(t);
     }
 
     /// Runs the goroutine until it stops.
     fn execute(t: *Thread, g: *Goroutine) void {
-        if (t.is_spinning) {
-            t.stopSpinning();
-            // There can be work for more than this thread.
-            wake();
-        }
         const p = t.processor.?;
         p.is_running.store(true, .monotonic);
         g.@"resume"();
         p.is_running.store(false, .monotonic);
         // Another thread can run the goroutine after this.
-        if (g.state == .ended) remove(g) else g.unlock.?(g.unlock_argument);
+        t.has_ended = g.state == .ended;
+        if (t.has_ended) remove(g) else g.unlock.?(g.unlock_argument);
     }
 
     /// Waits until there is a goroutine to run.
     fn find(t: *Thread) *Goroutine {
         while (true) {
             const p = t.processor.?;
+            if (busy.load(.monotonic) > limit.load(.monotonic) and t.leave()) continue;
             if (p.take()) |g| return g;
             // Half of the threads at work are enough to look for more.
-            if (t.is_spinning or 2 * spinning.load(.monotonic) < processors.len - idle_count.load(.monotonic)) {
+            if (t.is_spinning or 2 * spinning.load(.monotonic) < busy.load(.monotonic)) {
                 t.startSpinning();
                 if (t.steal()) |g| return g;
             }
@@ -125,11 +165,12 @@ const Thread = struct {
 
     fn steal(t: *Thread) ?*Goroutine {
         const p = t.processor.?;
+        const processors = allProcessors();
         const rounds = 4;
         for (1..rounds + 1) |round| {
             const first = t.random.random().uintLessThan(usize, processors.len);
             for (0..processors.len) |i| {
-                const other = &processors[(first + i) % processors.len];
+                const other = processors[(first + i) % processors.len];
                 if (other == p) continue;
                 if (other.queue.steal(&p.queue)) |g| return g;
                 // Its own thread probably runs this one in a moment.
@@ -146,12 +187,9 @@ const Thread = struct {
             lock();
             defer unlock();
             if (ready.len.raw > 0) return;
-            const p = t.processor.?;
-            t.processor = null;
-            p.next_idle = idle_processors;
-            idle_processors = p;
+            t.giveBack();
             // Only a goroutine can wake another one.
-            if (idle_count.fetchAdd(1, .seq_cst) + 1 == processors.len) reportDeadlock();
+            if (busy.raw == 0) reportDeadlock();
         }
         // While a thread looks for work, `wake` does not start others. So this one has to
         // look again at what got ready until now.
@@ -166,6 +204,40 @@ const Thread = struct {
             }
             stopSpinningOnce();
         };
+        t.waitIdle();
+    }
+
+    /// Gives the processor away because GOMAXPROCS is less now, and waits until there is
+    /// one for it. False if others have done so.
+    fn leave(t: *Thread) bool {
+        while (t.processor.?.objects.doSome()) {}
+        {
+            lock();
+            defer unlock();
+            if (busy.raw <= limit.raw) return false;
+            const p = t.processor.?;
+            // The other threads look there before they wait.
+            if (p.next.swap(null, .acquire)) |g| ready.push(g);
+            while (p.queue.pop()) |g| ready.push(g);
+            p.setLate(false);
+            t.giveBack();
+        }
+        t.stopSpinning();
+        t.waitIdle();
+        return true;
+    }
+
+    /// With the lock.
+    fn giveBack(t: *Thread) void {
+        const p = t.processor.?;
+        t.processor = null;
+        p.next_idle = idle_processors;
+        idle_processors = p;
+        _ = busy.fetchSub(1, .seq_cst);
+    }
+
+    /// Waits until it gets a processor.
+    fn waitIdle(t: *Thread) void {
         lock();
         t.next_idle = idle_threads;
         idle_threads = t;
@@ -224,7 +296,13 @@ noinline fn ownThread() *Thread {
     return own;
 }
 
-var processors: []Processor = &.{};
+/// They stay when GOMAXPROCS gets less. `created` of them exist.
+var all_processors: [max_processors]*Processor = undefined;
+var created: Atomic(usize) = .init(0);
+
+fn allProcessors() []const *Processor {
+    return all_processors[0..created.load(.acquire)];
+}
 
 var mutex: std.c.pthread_mutex_t = .{};
 
@@ -247,8 +325,14 @@ var newest: ?*Goroutine = null;
 var last_id: u64 = 0;
 var pool: stacks.Pool = undefined;
 
-/// How many `idle_processors` there are. It only changes with the lock.
-var idle_count: Atomic(usize) = .init(0);
+/// What GOMAXPROCS returns.
+var wanted: usize = 0;
+
+/// How many processors have a thread, and how many can. They only change with the lock.
+var busy: Atomic(usize) = .init(0);
+var limit: Atomic(usize) = .init(0);
+/// How many goroutines have not ended.
+var count: Atomic(i64) = .init(0);
 var has_monitor: Atomic(bool) = .init(false);
 /// How many threads look for work.
 var spinning: Atomic(usize) = .init(0);
@@ -266,16 +350,23 @@ fn stopSpinningOnce() void {
 
 fn hasWork() bool {
     if (ready.len.load(.seq_cst) > 0) return true;
-    return for (processors) |*p| {
+    return for (allProcessors()) |p| {
         if (!p.isEmpty()) break true;
     } else false;
 }
 
 /// With the lock.
 fn takeIdle() ?*Processor {
-    const p = idle_processors orelse return null;
-    idle_processors = p.next_idle;
-    _ = idle_count.fetchSub(1, .seq_cst);
+    if (busy.raw >= limit.raw) return null;
+    _ = busy.fetchAdd(1, .seq_cst);
+    if (idle_processors) |p| {
+        idle_processors = p.next_idle;
+        return p;
+    }
+    const p = std.heap.page_allocator.create(Processor) catch memory.outOfMemory();
+    p.* = .{ .objects = .{ .budget = memory.budget } };
+    all_processors[created.raw] = p;
+    _ = created.fetchAdd(1, .release);
     return p;
 }
 
@@ -286,7 +377,7 @@ fn takeReady(to: ?*Processor) ?*Goroutine {
     lock();
     defer unlock();
     const g = ready.pop() orelse return null;
-    if (to) |p| for (0..@min(ready.len.raw / processors.len, queue.Queue.capacity / 2)) |_| {
+    if (to) |p| for (0..@min(ready.len.raw / limit.raw, queue.Queue.capacity / 2)) |_| {
         assert(p.queue.push(ready.pop().?));
     };
     return g;
@@ -294,19 +385,23 @@ fn takeReady(to: ?*Processor) ?*Goroutine {
 
 /// Lets a thread look for work if none does and a processor has nothing to do.
 fn wake() void {
-    if (idle_count.load(.seq_cst) == 0 or spinning.load(.seq_cst) > 0 or !startSpinningOnce()) return;
+    if (busy.load(.seq_cst) >= limit.load(.monotonic) or spinning.load(.seq_cst) > 0 or !startSpinningOnce()) return;
     lock();
     const idle = takeIdle();
-    const waiting = if (idle != null) idle_threads else null;
+    unlock();
+    startWith(idle orelse return stopSpinningOnce(), true);
+}
+
+/// Lets another thread go on with the processor.
+fn startWith(p: *Processor, is_spinning: bool) void {
+    lock();
+    const waiting = idle_threads;
     if (waiting) |t| idle_threads = t.next_idle;
     unlock();
-    const p = idle orelse return stopSpinningOnce();
-    if (waiting) |t| {
-        t.processor = p;
-        t.is_spinning = true;
-        return t.sleep.post();
-    }
-    startThread(Thread.run, .{Thread.create(p, true)});
+    const t = waiting orelse return startThread(Thread.run, .{Thread.create(p, is_spinning)});
+    t.processor = p;
+    t.is_spinning = is_spinning;
+    t.sleep.post();
 }
 
 fn startThread(comptime function: anytype, args: anytype) void {
@@ -320,13 +415,13 @@ fn startThread(comptime function: anytype, args: anytype) void {
 
 /// Finds goroutines that run for too long, and memory that nothing uses.
 fn monitor() void {
-    const seen = std.heap.page_allocator.alloc(u32, processors.len) catch memory.outOfMemory();
-    @memset(seen, 0);
+    var seen: [max_processors]u32 = @splat(0);
     var ticks: u32 = 1;
     while (true) : (ticks +%= 1) {
         sleepFor(time_slice);
         if (ticks % 100 == 0) freeUnused();
-        for (processors, seen) |*p, *turns| {
+        const processors = allProcessors();
+        for (processors, seen[0..processors.len]) |p, *turns| {
             const now = p.turns.load(.monotonic);
             const has_others = !p.isEmpty() or ready.len.load(.monotonic) > 0;
             p.setLate(has_others and now == turns.* and p.is_running.load(.monotonic));
@@ -362,17 +457,19 @@ pub const Options = struct {
 /// Runs the function in the first goroutine, and others that it starts. It has to end the
 /// program.
 pub fn start(options: Options, function: *const fn (argument: ?*anyopaque) void, argument: ?*anyopaque) noreturn {
-    processors = std.heap.page_allocator.alloc(Processor, options.processors) catch memory.outOfMemory();
-    for (processors) |*p| p.* = .{ .objects = .{ .budget = memory.budget } };
-    for (processors[1..]) |*p| {
-        p.next_idle = idle_processors;
-        idle_processors = p;
-    }
-    idle_count = .init(processors.len - 1);
+    wanted = options.processors;
+    limit = .init(@min(wanted, max_processors));
+    const t = Thread.create(takeIdle().?, false);
+    t.is_first = true;
     pool = .init(options.first_stack_size);
-    processors[0].next = .init(add(function, argument, 0));
+    const g = add(function, argument, 0);
     pool = .init(options.stack_size);
-    Thread.create(&processors[0], false).run();
+    // Functions `init` run in the thread of the process.
+    t.locked = g;
+    g.thread = t;
+    g.is_pinned = true;
+    t.processor.?.next = .init(g);
+    t.run();
     unreachable;
 }
 
@@ -402,6 +499,7 @@ fn add(function: *const fn (argument: ?*anyopaque) void, argument: ?*anyopaque, 
     g.older = newest;
     if (newest) |older| older.newer = g;
     newest = g;
+    _ = count.fetchAdd(1, .monotonic);
     return g;
 }
 
@@ -413,6 +511,7 @@ fn remove(g: *Goroutine) void {
     if (g.newer) |newer| newer.older = g.older else newest = g.older;
     g.deinit();
     pool.give(stack);
+    _ = count.fetchSub(1, .monotonic);
 }
 
 /// Lets a goroutine go on after `park`. Each `park` needs one call.
@@ -448,15 +547,15 @@ fn addReady(g: ?*anyopaque) void {
 pub fn finishObjects() ?i64 {
     // Those that end now are not gone yet.
     for (0..1000) |_| {
-        if (idle_count.load(.seq_cst) + 1 == processors.len) break;
+        if (busy.load(.seq_cst) == 1) break;
         sleepFor(std.time.ns_per_ms);
     } else return null;
     lock();
     defer unlock();
     if (newest.?.older != null) return null;
     var left: i64 = 0;
-    for (processors) |*p| p.objects.finish();
-    for (processors) |*p| left += p.objects.live;
+    for (allProcessors()) |p| p.objects.finish();
+    for (allProcessors()) |p| left += p.objects.live;
     return left;
 }
 
@@ -475,6 +574,61 @@ fn printDeadlock(w: *std.Io.Writer) std.Io.Writer.Error!void {
     var next: ?*Goroutine = oldest;
     while (next) |g| : (next = g.newer) try trace.printParked(w, g);
     try w.flush();
+}
+
+/// The goroutine of `main` can use any thread from now on, unless it has locked one.
+pub export fn zgo_end_init() callconv(.c) void {
+    const g = goroutine.current().?;
+    g.is_pinned = false;
+    if (g.locks == 0) releaseThread(g);
+}
+
+fn releaseThread(g: *Goroutine) void {
+    g.thread = null;
+    ownThread().locked = null;
+}
+
+// Package runtime calls the following functions.
+
+export fn zgo_lock_thread() callconv(.c) void {
+    const g = goroutine.current().?;
+    const t = ownThread();
+    g.locks += 1;
+    g.thread = t;
+    t.locked = g;
+}
+
+export fn zgo_unlock_thread() callconv(.c) void {
+    const g = goroutine.current().?;
+    if (g.locks == 0) return;
+    g.locks -= 1;
+    if (g.locks == 0 and !g.is_pinned) releaseThread(g);
+}
+
+export fn zgo_goroutine_count() callconv(.c) i64 {
+    return count.load(.monotonic);
+}
+
+/// Returns the number before. Less than 1 changes nothing.
+export fn zgo_set_processors(n: i64) callconv(.c) i64 {
+    lock();
+    const before = wanted;
+    if (n > 0) {
+        wanted = @intCast(n);
+        limit.store(@min(wanted, max_processors), .seq_cst);
+    }
+    unlock();
+    if (n > before) wake();
+    // Then no more than that many run when this returns.
+    while (busy.load(.monotonic) > limit.load(.monotonic)) {
+        for (allProcessors()) |p| if (p.is_running.load(.monotonic)) p.setLate(true);
+        yield();
+    }
+    return @intCast(before);
+}
+
+export fn zgo_gosched() callconv(.c) void {
+    yield();
 }
 
 // Generated code calls the following functions.

@@ -742,3 +742,48 @@ func G() {
 	}
 	prog.SSA()
 }
+
+// TestRuntime compares what package runtime of the overlay exports with stock Go.
+func TestRuntime(t *testing.T) {
+	t.Parallel()
+	program := mustLoad(t, Config{Env: testEnv()}, "runtime")
+	stock, err := packages.Load(&packages.Config{Mode: packages.LoadTypes, Env: testEnv()}, "runtime")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, want := exported(program.Packages[0].Types), exported(stock[0].Types)
+	if got != want {
+		t.Errorf("the overlay has\n%s\nand stock Go has\n%s", got, want)
+	}
+}
+
+// exported describes what other packages can use of a package, a line for each.
+func exported(p *types.Package) string {
+	var lines []string
+	qualifier := types.RelativeTo(p)
+	for _, name := range p.Scope().Names() {
+		object := p.Scope().Lookup(name)
+		if !object.Exported() {
+			continue
+		}
+		named, ok := object.(*types.TypeName)
+		if !ok {
+			lines = append(lines, types.ObjectString(object, qualifier))
+			continue
+		}
+		lines = append(lines, "type "+name)
+		if fields, ok := named.Type().Underlying().(*types.Struct); ok {
+			for field := range fields.Fields() {
+				if field.Exported() {
+					lines = append(lines, "  "+types.ObjectString(field, qualifier))
+				}
+			}
+		}
+		for selection := range types.NewMethodSet(types.NewPointer(named.Type())).Methods() {
+			if method := selection.Obj(); method.Exported() {
+				lines = append(lines, "  "+types.ObjectString(method, qualifier))
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}

@@ -70,6 +70,7 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 - **Behaviour worth knowing:**
   - Type errors are reported only in a package that was found and parsed and whose imports have
     no errors, as `go build` does. One syntax error is reported for each file.
+  - The files of [[overlay]] replace those of the standard library.
   - The overlay file has the format of `go build -overlay`. An empty replacement deletes a file,
     which is supported for `.go` and `.s` files only.
   - Tags and the overlay come from `GOFLAGS` when the configuration does not set them. Quotes in
@@ -226,6 +227,5 @@ These directories hold only a `.gitkeep` file. Their intended contents are in
 | `src/arc` | Retain and release insertion, optimizer, balance checker |
 | `src/link` | Linking, which `src/build.zig` leaves to `zig cc` so far |
 | `runtime/{cycle,chan,select,map,iface,reflect,netpoll,timer,os}` | The Zig runtime |
-| `overlay` | Go sources that replace `GOROOT` packages |
 | `third_party/goroot` | A pinned `GOROOT/src` snapshot, or a fetched one |
 | `test/{golden,diff,gotest,fuzz}` | Further test suites |
