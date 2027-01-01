@@ -5,11 +5,12 @@ const std = @import("std");
 const unicode = std.unicode;
 const abi = @import("abi.zig");
 const memory = @import("memory.zig");
+const rc = @import("rc/objects.zig");
 const slices = @import("slice.zig");
 const Grown = slices.Grown;
 
 fn get(ptr: ?[*]const u8, len: u64) []const u8 {
-    return (abi.String{ .ptr = ptr, .len = len }).get();
+    return memory.textOf(.{ .ptr = ptr, .len = len });
 }
 
 /// Below 0, 0 or above 0, like the order of the strings.
@@ -36,7 +37,7 @@ export fn zgo_concat(parts: [*]const abi.String, count: u64) callconv(.c) abi.St
     const all = memory.allocate(&memory.no_references, len);
     var at: u64 = 0;
     for (parts[0..count]) |part| {
-        @memcpy(all[at..], part.get());
+        @memcpy(all[at..], memory.textOf(part));
         at += part.len;
     }
     return .{ .ptr = all, .len = len };
@@ -104,6 +105,7 @@ export fn zgo_string_to_runes(ptr: ?[*]const u8, len: u64, count: u64) callconv(
 
 export fn zgo_runes_to_string(ptr: ?[*]const i32, len: u64) callconv(.c) abi.String {
     const runes = (abi.Slice(i32){ .ptr = ptr, .len = len }).get();
+    rc.check(@intFromPtr(ptr), len * @sizeOf(i32));
     var buffer: [4]u8 = undefined;
     var size: u64 = 0;
     for (runes) |rune| size += encode(rune, &buffer);

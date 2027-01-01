@@ -124,7 +124,7 @@ a large object, and keeps the rest:
 **Leaks.** With `ZGODEBUG=leakcheck=1` a program that comes to its end releases what the variables of its packages refer to,
 frees everything without a budget, and exits with code 2 if objects are left. Only objects in reference cycles may be, until
 there is a collector for those. The variables are cleared by a function that the driver makes, `zgo_clear_variables`. All
-programs in `test/run` run like that, unless they say that they are `cyclic`.
+programs in `test/run` run like that, unless they say that they are `cyclic`. [[#Debugging|`-rcdebug`]] says which objects are left.
 
 **Threads.** `Objects` has the cache of the heap, the list and a counter of the objects that exist. Only one thread can use it at
 a time, and the scheduler will give one to each P. Objects can be released by any of them. A pointer that two threads read and write
@@ -152,6 +152,29 @@ For everything else, a new reference is counted before the old one in its place 
 
 The function `Counts` in [test/data/cases/cases.go](../test/data/cases/cases.go) says for each such case how many references it
 copies, and the test compares that with the number that the runtime added.
+
+## Debugging
+
+A wrong count is noticed far from its cause, or not at all. `zgo build -rcdebug` links `libzgort-rcdebug.a` instead of
+`libzgort.a`: the same runtime with the checks of [runtime/rc/debug.zig](../runtime/rc/debug.zig). They are compiled into that
+library only, so the normal one does not even ask whether they are on. Its test fails if it has any of them.
+
+- **A record** in front of the header of each object has its size, a second count, and the calls that led to its allocation
+  and to the release of its last reference.
+- **Each retain and release** checks that the address is inside of a live object, and that both counts are the same.
+- **Each load, store, move, clear and swap** calls `zgo_check` before, which the compiler adds with this option. The runtime does it for
+  the strings and arrays that it reads. So a use of a freed object, or behind the end of one, is found where it happens.
+- **Freed objects** are filled with the byte `0xdb`. They stay in a quarantine until it has 64 MB, so their addresses are not used again soon.
+  What the program does not check, such as a write by C, is found when the object leaves the quarantine: then a byte has changed.
+- **Leaks.** At the end, the runtime counts the references that the objects which are left have to each other. An object with
+  more than those is a leak: something had a reference and did not release it. What is only reachable from leaks is not reported
+  one by one. The rest is kept alive by cycles. Both have a report with the places of the allocations, and only leaks change
+  the exit code to 2. A program that a panic or an exit ends has no report.
+- **AddressSanitizer.** If a part of the program is built with it, such as C code, the memory of freed objects and behind
+  the end of each object is poisoned for it.
+
+A clean program prints nothing. The harness runs every program of `test/run` like this, and
+[test/rcdebug](../test/rcdebug/test.sh) has a program with each mistake.
 
 ## Symbols
 

@@ -2,7 +2,9 @@
 
 `test/run` holds Go programs that stock Go and zgo must run alike. The harness,
 `test/harness.zig`, builds each one with `go` and with zgo at every optimization
-level, runs the results, and compares the exit code and stdout.
+level, runs the results, and compares the exit code and stdout. At the highest
+level it does so again with `zgo build -rcdebug`, which finds wrong counts of
+references.
 
 ```
 mise run test                 # all tests
@@ -29,7 +31,7 @@ directive per line:
 | `// exit: 2` | The expected exit code. The default is 0. |
 | `// opt: 0 2` | The optimization levels, from 0 to 3. The default is `0 2`. |
 | `// stderr` | Compare stderr too. In a stack trace, only the functions, files and lines count. |
-| `// cyclic` | The program leaks reference cycles. All others fail if objects are left when they end, which `ZGODEBUG=leakcheck=1` finds. |
+| `// cyclic` | The program leaks reference cycles, and `-rcdebug` must report them. All others fail if objects are left when they end, which `ZGODEBUG=leakcheck=1` finds too. |
 | `// unsupported: <reason>` | `zgo build` must refuse the program with a message. |
 | `// differs: <reason>` | zgo behaves differently on purpose (`PLAN.md`, section 10). Its output must match `<program>.stdout` and, with `// stderr`, `<program>.stderr`; for example, `map.go.stdout`. |
 
@@ -45,5 +47,6 @@ with the name of a directive.
 | wrong output, wrong stderr, wrong exit code | The program ended, but not as it does with Go. |
 | hang | zgo or the program did not end before the timeout. |
 | crash | A signal ended zgo or the program. |
-| stale marker | An `unsupported` program builds, or a `differs` program behaves like Go. Remove the marker. |
+| leak | `-rcdebug` has a report about objects that are left. |
+| stale marker | An `unsupported` program builds, a `differs` program behaves like Go, or a `cyclic` one leaves no cycles. Remove the marker. |
 | bad test | The directives are wrong, or stock Go does not do what they say. |

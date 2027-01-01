@@ -3,6 +3,7 @@
 const std = @import("std");
 const memory = @import("memory.zig");
 const abi = @import("runtime.zig").abi;
+const rc = @import("runtime.zig").rc;
 const trace = @import("runtime.zig").trace;
 const Goroutine = @import("sched/goroutine.zig").Goroutine;
 const Pool = @import("sched/stack.zig").Pool;
@@ -27,7 +28,7 @@ export fn main(argc: c_int, argv: [*]const [*:0]const u8) callconv(.c) c_int {
     var pool: Pool = .init(@max(stackSize(), 8 << 20));
     const stack = pool.take() catch memory.outOfMemory();
     Goroutine.init(stack, 1, &runMain, null).@"resume"();
-    return if (memory.finds_leaks) findLeaks() else 0;
+    return if (memory.finds_leaks or rc.has_checks) findLeaks() else 0;
 }
 
 fn runMain(_: ?*anyopaque) void {
@@ -41,6 +42,7 @@ extern fn zgo_clear_variables() callconv(.c) void;
 fn findLeaks() c_int {
     zgo_clear_variables();
     memory.objects.finish();
+    if (rc.has_checks) return if (rc.debug.reportLeaks()) 2 else 0;
     if (memory.objects.live == 0) return 0;
     std.debug.print("fatal error: {d} objects are not freed\n", .{memory.objects.live});
     return 2;

@@ -16,7 +16,7 @@ pub const Error = Allocator.Error || error{Unsupported};
 /// Adds the functions and data of a verified MIR module to `module`, which has none of
 /// them yet. If something is not supported yet, `problem` says what. Its text
 /// is in the arena of `m`.
-pub fn generate(module: llvm.Module, gpa: Allocator, m: *const mir.Module, debug: ?*Debug, problem: *mir.Problem) Error!void {
+pub fn generate(module: llvm.Module, gpa: Allocator, m: *const mir.Module, debug: ?*Debug, checks: bool, problem: *mir.Problem) Error!void {
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
     var g: Generator = .{
@@ -24,6 +24,7 @@ pub fn generate(module: llvm.Module, gpa: Allocator, m: *const mir.Module, debug
         .context = module.context,
         .m = m,
         .debug = debug,
+        .checks = checks,
         .problem = problem,
         .aggregates = try gpa.alloc(*llvm.Type, m.aggregates.items.len),
         .sizes = &.{},
@@ -90,6 +91,8 @@ const Generator = struct {
     context: *llvm.Context,
     m: *const mir.Module,
     debug: ?*Debug,
+    /// Whether the code calls the runtime before each access to memory.
+    checks: bool,
     problem: *mir.Problem,
     /// By the number of the type from `mir.Type.first` on.
     aggregates: []*llvm.Type,
@@ -137,13 +140,13 @@ const Generator = struct {
     }
 
     /// A function of the runtime for objects.
-    fn runtimeFunction(g: *Generator, which: enum { zgo_alloc, zgo_retain, zgo_release }) *llvm.Value {
+    fn runtimeFunction(g: *Generator, which: enum { zgo_alloc, zgo_retain, zgo_release, zgo_check }) *llvm.Value {
         const pointer = g.context.pointerType();
         const size = g.context.intType(64);
         const name = @tagName(which);
         const function = g.module.findFunction(name) orelse g.module.addFunction(name, switch (which) {
             .zgo_alloc => llvm.functionType(pointer, &.{ pointer, size }),
-            .zgo_retain => llvm.functionType(g.context.voidType(), &.{ pointer, size }),
+            .zgo_retain, .zgo_check => llvm.functionType(g.context.voidType(), &.{ pointer, size }),
             .zgo_release => llvm.functionType(g.context.voidType(), &.{pointer}),
         });
         // `zgo_alloc` ends the program if there is no memory, and none of them
@@ -503,8 +506,27 @@ const Body = struct {
         return body.setResults(results, call);
     }
 
+    /// Calls the check of `-rcdebug` for what the operation reads and writes.
+    fn checkAccess(body: *Body, in: *const mir.Instruction) void {
+        const g = body.g;
+        const word = g.context.intType(64);
+        const addresses: [2]?mir.Value, const size = switch (in.op) {
+            .load => |o| .{ .{ o.address, null }, llvm.constInt(word, g.module.layoutOf(body.typeOf(in.results[0])).size) },
+            inline .store, .ref_store => |o| .{ .{ o.address, null }, llvm.constInt(word, g.module.layoutOf(body.typeOf(o.value)).size) },
+            .ref_swap => |o| .{ .{ o.a, o.b }, llvm.constInt(word, g.module.layoutOf(g.typeOf(o.type)).size) },
+            .move => |o| .{ .{ o.to, o.from }, body.value(o.bytes) },
+            .clear => |o| .{ .{ o.address, null }, body.value(o.bytes) },
+            else => return,
+        };
+        const function = g.runtimeFunction(.zgo_check);
+        for (addresses) |address| if (address) |a| {
+            _ = body.b.call(function, &.{ body.value(a), size });
+        };
+    }
+
     fn instruction(body: *Body, in: *const mir.Instruction) Error!void {
         const b = body.b;
+        if (body.g.checks) body.checkAccess(in);
         switch (in.op) {
             .unpack => |o| {
                 for (in.results, 0..) |r, i| body.values[@backingInt(r)] = body.extract(r, o.aggregate, @intCast(i));

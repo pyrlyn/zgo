@@ -21,10 +21,11 @@ programs are then in `zig-out/bin`.
 Usage: zgo <command>
 
 Commands:
-  build [-o file] [-O0|-O1|-O2|-O3] [-g] [-stack=size] [package or files]
+  build [-o file] [-O0|-O1|-O2|-O3] [-g] [-rcdebug] [-stack=size] [package or files]
            make an executable from a main package and what it imports;
            the default is -O2 and the package in the current directory
            -g keeps what a debugger needs
+           -rcdebug finds wrong counts of references while the program runs
            -stack sets the size of the stacks of goroutines
   dump gsir [packages]
            print what the frontend makes of the packages, as text;
@@ -64,6 +65,17 @@ zgo build -O0 -g -o hello .
 lldb -o 'breakpoint set -f main.go -l 9' -o run -o 'frame variable' hello
 gdb -ex 'break main.go:9' -ex run -ex 'info locals' hello
 ```
+
+With `-rcdebug` the program checks the counts of references, and every address before it uses it. It ends with exit code 2
+at the first use of an object that is freed, and prints where that happens, where the object was made and where it lost its
+last reference. When it comes to its end, it reports the objects that are left. Reference cycles are among them, which zgo does
+not free yet, but they do not change the exit code. This is for mistakes of zgo, of `unsafe` and of C, and the program is a lot slower and needs more memory:
+
+```
+fatal error: rcdebug: release of a freed object
+```
+
+[[arc#Debugging]] says what it finds.
 
 A program that a panic ends prints the stack trace that stock Go prints, also without `-g` and after LLVM has inlined calls.
 The arguments of functions are not in it, only `(...)`:

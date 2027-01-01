@@ -44,7 +44,7 @@ The mise tasks call steps of `build.zig`, so `mise run ci` and `zig build ci` ar
 
 | mise task | zig build step | What it does |
 | --- | --- | --- |
-| `mise run build` | `zig build` | Builds `zgo` and `zgo-front` into `zig-out/bin`, and the runtime `libzgort.a` into `zig-out/lib`. |
+| `mise run build` | `zig build` | Builds `zgo` and `zgo-front` into `zig-out/bin`, and the runtime into `zig-out/lib`: `libzgort.a`, and `libzgort-rcdebug.a` for `zgo build -rcdebug`. |
 | `mise run test` | `zig build test` | Runs all tests. |
 | `mise run test -- <filter>` | `zig build test-run -- <filter>` | Runs only the matching programs of `test/run`. |
 | `mise run fmt` | `zig build fmt` | Formats the Zig and Go sources in place. |

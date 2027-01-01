@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const abi = @import("abi.zig");
+const memory = @import("memory.zig");
 const Writer = std.Io.Writer;
 
 /// Writes the values of one statement, which those of others do not
@@ -25,7 +26,7 @@ fn write(w: *Writer, items: []const abi.PrintItem, line: bool) Writer.Error!void
             .float64 => try writeFloat(w, @as(f64, @bitCast(word))),
             .complex64 => try writeComplex(w, float32(word), float32(item.words[1])),
             .complex128 => try writeComplex(w, @as(f64, @bitCast(word)), @as(f64, @bitCast(item.words[1]))),
-            .string => if (item.words[1] > 0) try w.writeAll(@as([*]const u8, @ptrFromInt(word))[0..item.words[1]]),
+            .string => try w.writeAll(memory.textOf(.{ .ptr = @ptrFromInt(word), .len = item.words[1] })),
             .pointer => try w.print("0x{x}", .{word}),
             .slice => try w.print("[{d}/{d}]0x{x}", .{ item.words[1], item.words[2], word }),
             .interface => try w.print("(0x{x},0x{x})", .{ word, item.words[1] }),

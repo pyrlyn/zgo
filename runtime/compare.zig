@@ -2,6 +2,8 @@
 
 const std = @import("std");
 const abi = @import("abi.zig");
+const memory = @import("memory.zig");
+const rc = @import("rc/objects.zig");
 const Comparison = abi.Comparison;
 const Type = abi.Type;
 const Wyhash = std.hash.Wyhash;
@@ -25,6 +27,8 @@ comptime {
 /// 1 if the values are equal. Panics if they have interfaces with values that
 /// cannot be compared.
 export fn zgo_equal(t: *const Type, a: *const anyopaque, b: *const anyopaque) callconv(.c) i32 {
+    rc.check(@intFromPtr(a), t.size);
+    rc.check(@intFromPtr(b), t.size);
     return @intFromBool(t.comparison.?.equal(t, a, b));
 }
 
@@ -48,7 +52,7 @@ const String = struct {
     }
 
     fn get(value: *const anyopaque) []const u8 {
-        return as(abi.String, value).get();
+        return memory.textOf(as(abi.String, value).*);
     }
 };
 
