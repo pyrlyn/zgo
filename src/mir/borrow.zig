@@ -90,7 +90,8 @@ pub const Program = struct {
         while (changed) {
             changed = false;
             for (m.functions.items) |*f| {
-                if (f.blocks.items.len == 0 or program.fixed.contains(f.name)) continue;
+                // The runtime does not know what this finds out.
+                if (f.blocks.items.len == 0 or f.signature.c_abi or program.fixed.contains(f.name)) continue;
                 _ = scratch.reset(.retain_capacity);
                 var before: ?Counts = null;
                 for (f.signature.params, 0..) |param, i| {
@@ -146,7 +147,7 @@ fn canConsume(arena: Allocator, m: *const Module, f: *const Function, i: usize) 
 const Counts = struct { retains: u64 = 0, releases: u64 = 0 };
 
 /// What `insert` adds to the function, where a count in a loop weighs more. The release of a
-/// parameter that is null is none.
+/// parameter that is null is none, and neither is what only a panic leads to.
 fn countsOf(arena: Allocator, m: *const Module, f: *const Function) Allocator.Error!Counts {
     var copy = f.*;
     copy.values = try f.values.clone(arena);
@@ -160,7 +161,9 @@ fn countsOf(arena: Allocator, m: *const Module, f: *const Function) Allocator.Er
     const loops: graphs.Loops = try .init(arena, graph);
     const definitions = try ownership.definitionsOf(arena, &copy);
     var counts: Counts = .{};
+    const is_usual = try mir.unwind.reachedBlocks(arena, &copy, .usual);
     for (graph.order) |b| {
+        if (!is_usual[b]) continue;
         const weight = weightIn(loops, b);
         for (copy.blocks.items[b].instructions.items) |in| switch (in.op) {
             .retain, .retain_n => counts.retains += weight,

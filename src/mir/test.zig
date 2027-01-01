@@ -75,6 +75,7 @@ fn expectSameModule(a: *const mir.Module, b: *const mir.Module) !void {
         try expectSame(a, b, f.signature, g.signature);
         try testing.expectEqual(f.shared, g.shared);
         try testing.expectEqualStrings(f.title, g.title);
+        try testing.expectEqual(f.framed, g.framed);
         try testing.expectEqual(f.pos, g.pos);
         try expectSame(a, b, f.values.items, g.values.items);
         try expectSame(a, b, f.variables.items, g.variables.items);
@@ -150,6 +151,7 @@ test "the text of any operation gives the same operation" {
             m.functionAt(f).signature = try r.any(mir.Signature);
             m.functionAt(f).shared = random.boolean();
             m.functionAt(f).title = try r.any([]const u8);
+            m.functionAt(f).framed = random.boolean();
             m.functionAt(f).pos = try r.any(mir.Position);
         }
         for (0..3) |_| try m.files.append(arena, try (Random{ .b = .{ .module = &m, .function = @fromBackingInt(0) }, .random = random }).any([]const u8));

@@ -79,7 +79,7 @@ pub const Context = struct {
 
     /// Promises something about a function. The caller has to know that it
     /// holds, because LLVM relies on it.
-    pub fn promise(context: *Context, function: *Value, what: enum { nounwind, noreturn, cold }) void {
+    pub fn promise(context: *Context, function: *Value, what: enum { nounwind, noreturn, cold, @"noinline" }) void {
         const name = @tagName(what);
         const kind = c.LLVMGetEnumAttributeKindForName(name.ptr, name.len);
         c.LLVMAddAttributeAtIndex(function, c.attribute_function, c.LLVMCreateEnumAttribute(context.handle, kind, 0));
@@ -90,9 +90,11 @@ pub const Context = struct {
         c.LLVMAddAttributeAtIndex(function, c.attribute_function, c.LLVMCreateStringAttribute(context.handle, name.ptr, @intCast(name.len), value.ptr, @intCast(value.len)));
     }
 
-    /// Keeps LLVM from making one call of this one and others like it.
-    pub fn setNoMerge(context: *Context, call: *Value) void {
-        const kind = c.LLVMGetEnumAttributeKindForName("nomerge", "nomerge".len);
+    /// Keeps LLVM from making one call of this one and others like it, or from replacing the
+    /// call with the code of the function.
+    pub fn restrict(context: *Context, call: *Value, what: enum { nomerge, @"noinline" }) void {
+        const name = @tagName(what);
+        const kind = c.LLVMGetEnumAttributeKindForName(name.ptr, name.len);
         c.LLVMAddCallSiteAttribute(call, c.attribute_function, c.LLVMCreateEnumAttribute(context.handle, kind, 0));
     }
 

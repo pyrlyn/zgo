@@ -37,14 +37,14 @@ pub fn insert(gpa: Allocator, m: *mir.Module) Allocator.Error!void {
 /// Whether the function is the one that polls in some cycle of calls.
 fn canRecurse(m: *const mir.Module, f: *const mir.Function) bool {
     for (f.blocks.items) |block| for (block.instructions.items) |in| switch (in.op) {
-        .call => |call| {
+        inline .call, .invoke => |call| {
             const callee = m.functionAt(call.function);
             // Packages do not import each other in a cycle, so a cycle through several
             // has a call of a function value or a method of an interface. The order of the
             // names is the same in all packages with a copy of a function.
             if (callee.blocks.items.len > 0 and std.mem.order(u8, callee.name, f.name) != .gt) return true;
         },
-        .call_indirect => return true,
+        .call_indirect, .invoke_indirect => return true,
         else => {},
     };
     return false;

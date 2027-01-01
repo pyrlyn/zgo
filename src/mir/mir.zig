@@ -15,6 +15,7 @@ pub const ownership = @import("ownership.zig");
 pub const borrow = @import("borrow.zig");
 pub const escape = @import("escape.zig");
 pub const polls = @import("polls.zig");
+pub const unwind = @import("unwind.zig");
 
 pub const Error = Allocator.Error || error{BadMir};
 
@@ -347,6 +348,8 @@ pub const Function = struct {
     /// not in the source.
     title: []const u8 = "",
     pos: Position = .{},
+    /// The function always has a frame of its own, which the runtime looks for.
+    framed: bool = false,
     /// Those of the source that debuggers show.
     variables: std.ArrayList(Variable) = .empty,
     /// Other modules can have the function too, and the linker keeps one.
@@ -569,6 +572,11 @@ pub const Builder = struct {
     block: BlockIndex = .entry,
     /// For the operations that follow.
     pos: Position = .{},
+    /// Where panics go on. `call` makes the block when it needs one, and whoever builds the
+    /// function has to end it then.
+    handler: ?BlockIndex = null,
+    /// Behind calls that do not return.
+    nowhere: ?BlockIndex = null,
 
     /// Adds a block, and goes on at its end.
     pub fn startBlock(b: *Builder, params: []const Typed) Allocator.Error!BlockIndex {
@@ -597,6 +605,51 @@ pub const Builder = struct {
 
     pub fn addOne(b: *Builder, op: Op, result: Typed) Allocator.Error!Value {
         return (try b.add(op, &.{result}))[0];
+    }
+
+    /// Adds a `call` or `call_indirect`. If it can panic it ends the block, and the next
+    /// operation is in a new one.
+    pub fn call(b: *Builder, op: Op, results: []const Typed) Allocator.Error![]const Value {
+        if (ownership.signatureOf(b.module, op).?.nounwind) return b.add(op, results);
+        const next = try b.addBlock(results);
+        try b.invoke(op, next);
+        b.block = next;
+        return b.module.functionAt(b.function).blocks.items[@backingInt(next)].params;
+    }
+
+    /// Ends the block with such an operation whose function does not return.
+    pub fn leave(b: *Builder, op: Op) Allocator.Error!void {
+        if (ownership.signatureOf(b.module, op).?.nounwind) {
+            _ = try b.add(op, &.{});
+            return b.end(.@"unreachable");
+        }
+        const nowhere = b.nowhere orelse new: {
+            const here = b.block;
+            const new = try b.startBlock(&.{});
+            try b.end(.@"unreachable");
+            b.block = here;
+            b.nowhere = new;
+            break :new new;
+        };
+        return b.invoke(op, nowhere);
+    }
+
+    fn invoke(b: *Builder, op: Op, next: BlockIndex) Allocator.Error!void {
+        const handler = b.handler orelse try b.addBlock(&.{});
+        b.handler = handler;
+        const to: Edge = .{ .block = next };
+        const unwinding: Edge = .{ .block = handler };
+        return b.end(switch (op) {
+            .call => |o| .{ .invoke = .{ .function = o.function, .args = o.args, .to = to, .unwind = unwinding } },
+            .call_indirect => |o| .{ .invoke_indirect = .{ .callee = o.callee, .args = o.args, .signature = o.signature, .to = to, .unwind = unwinding } },
+            else => unreachable,
+        });
+    }
+
+    /// Ends the function, if panics do nothing else in it than to leave it.
+    pub fn finish(b: *Builder) Allocator.Error!void {
+        b.block = b.handler orelse return;
+        return b.end(.@"resume");
     }
 
     pub fn end(b: *Builder, terminator: Op) Allocator.Error!void {

@@ -86,6 +86,13 @@ pub fn retainAll(t: *const Type, values: [*]const u8, size: u64) void {
     while (references.next()) |offset| retain(words[offset / abi.word]);
 }
 
+/// Releases all that values of the type refer to.
+pub fn releaseAll(t: *const Type, values: [*]const u8, size: u64) void {
+    const words: [*]const usize = @ptrCast(@alignCast(values));
+    var references = t.references(size);
+    while (references.next()) |offset| objects().release(words[offset / abi.word]);
+}
+
 /// The bytes of a string of the program.
 pub fn textOf(string: abi.String) []const u8 {
     rc.check(@intFromPtr(string.ptr), string.len);

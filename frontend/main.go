@@ -8,10 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/pyrlyn/zgo/frontend/emit"
 	"github.com/pyrlyn/zgo/frontend/load"
+	"golang.org/x/tools/go/packages"
 )
 
 const usage = `usage: zgo-front <command>
@@ -75,7 +77,7 @@ func runLoad(command string, args []string, stdout, stderr io.Writer) int {
 	prog, diags, err := load.Load(cfg, flags.Args()...)
 	if err == nil && len(diags) == 0 {
 		if command == "encode" {
-			diags, err = encode(prog, out, text, stdout)
+			diags, err = encode(cfg, prog, out, text, stdout)
 		} else {
 			prog.SSA()
 		}
@@ -99,17 +101,38 @@ const directoriesFile = ":directories"
 
 // encode writes the packages of a program to a directory, or nothing if
 // there are diagnostics. It prints the files of the packages that were asked for.
-func encode(prog *load.Program, dir string, text bool, stdout io.Writer) ([]load.Diagnostic, error) {
+//
+// A main package also needs package runtime, which has what the runtime of zgo calls.
+// If nothing imports that, it is loaded on its own, as the go command accepts no
+// other package next to the files of one.
+func encode(cfg load.Config, prog *load.Program, dir string, text bool, stdout io.Writer) ([]load.Diagnostic, error) {
 	files := make(map[string][]byte)
 	var diags []load.Diagnostic
-	p := emit.NewProgram(prog)
-	for _, pkg := range p.Packages() {
-		file, found := p.Encode(pkg)
-		diags = append(diags, found...)
-		files[fileName(pkg.PkgPath)+".gsir"] = file.Encode()
-		if text {
-			files[fileName(pkg.PkgPath)+".txt"] = []byte(file.Text())
+	var dirs []byte
+	add := func(prog *load.Program) {
+		p := emit.NewProgram(prog)
+		for _, pkg := range p.Packages() {
+			name := fileName(pkg.PkgPath)
+			if files[name+".gsir"] != nil {
+				continue
+			}
+			file, found := p.Encode(pkg)
+			diags = append(diags, found...)
+			files[name+".gsir"] = file.Encode()
+			if text {
+				files[name+".txt"] = []byte(file.Text())
+			}
 		}
+		dirs = append(dirs, p.Directories()...)
+	}
+	add(prog)
+	isMain := func(pkg *packages.Package) bool { return pkg.Name == "main" }
+	if len(diags) == 0 && files["runtime.gsir"] == nil && slices.ContainsFunc(prog.Packages, isMain) {
+		lib, found, err := load.Load(load.Config{Dir: cfg.Dir, Env: cfg.Env, Debug: cfg.Debug}, "runtime")
+		if err != nil || len(found) > 0 {
+			return found, err
+		}
+		add(lib)
 	}
 	if len(diags) > 0 {
 		return diags, nil
@@ -123,7 +146,7 @@ func encode(prog *load.Program, dir string, text bool, stdout io.Writer) ([]load
 			return nil, err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, directoriesFile), p.Directories(), 0o666); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, directoriesFile), dirs, 0o666); err != nil {
 		return nil, err
 	}
 	for _, pkg := range prog.Packages {

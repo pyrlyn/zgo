@@ -89,6 +89,7 @@ pub fn run(init: std.process.Init, args: []const []const u8, err: *Io.Writer) !u
         .gpa = init.gpa,
         .program = .{ .arena = arena },
         .flows = .{ .arena = arena },
+        .unwinds = .{ .arena = arena },
         .front = &front,
         .prints_places = options.places,
         .options = .{ .level = options.level, .directories = &directories, .debug = options.debug, .checks = options.checks },
@@ -105,7 +106,7 @@ pub fn dumpMir(init: std.process.Init, packages: []const []const u8, out: *Io.Wr
     const front = try Front.run(init, packages, .{}, err) orelse return 1;
     defer front.deinit();
     for (front.names) |name| {
-        var build: Build = .{ .arena = arena, .gpa = init.gpa, .program = .{ .arena = arena }, .flows = .{ .arena = arena }, .front = &front, .options = .{}, .dump = out };
+        var build: Build = .{ .arena = arena, .gpa = init.gpa, .program = .{ .arena = arena }, .flows = .{ .arena = arena }, .unwinds = .{ .arena = arena }, .front = &front, .options = .{}, .dump = out };
         if (!try build.compile(name)) return 1;
     }
     return 0;
@@ -141,6 +142,7 @@ const Build = struct {
     /// What the packages so far have for others.
     program: mir.borrow.Program,
     flows: mir.escape.Program,
+    unwinds: mir.unwind.Program,
     /// Whether to print where the objects of the first package are.
     prints_places: bool = false,
     objects: std.ArrayList([]const u8) = .empty,
@@ -182,6 +184,10 @@ const Build = struct {
             for (file.packages) |package| if (package.direct) {
                 try imports.append(build.arena, try build.arena.dupe(u8, file.string(package.path)));
             };
+            // The runtime calls it, also if the program does not.
+            if (next == 0 and build.dump == null) for (imports.items) |import| {
+                if (std.mem.eql(u8, import, "runtime")) break;
+            } else try imports.append(build.arena, "runtime");
             for (imports.items) |import| {
                 const name = try front_end.fileName(build.arena, import);
                 for (names.items) |known| {
@@ -246,6 +252,7 @@ const Build = struct {
 
     /// Places the objects and the counts of the module.
     fn count(build: *Build, m: *mir.Module, prints: bool) !void {
+        try mir.unwind.run(build.gpa, &build.unwinds, m);
         try build.program.infer(build.gpa, m);
         var decisions: std.ArrayList(mir.escape.Decision) = .empty;
         try mir.escape.run(build.gpa, &build.flows, m, if (prints) &decisions else null);
@@ -319,6 +326,12 @@ const Build = struct {
         _ = try b.add(.{ .call = .{ .function = end_init, .args = &.{} } }, &.{});
         try build.addCall(&b, build.packages.keys()[0], "main");
         try b.end(.{ .ret = .{ .values = &.{} } });
+        if (b.handler) |handler| {
+            b.block = handler;
+            const end_panic = try m.addFunction("zgo_end_panic", .{ .nounwind = true, .c_abi = true });
+            _ = try b.add(.{ .call = .{ .function = end_panic, .args = &.{} } }, &.{});
+            try b.end(.{ .ret = .{ .values = &.{} } });
+        }
         b.function = try m.addFunction("zgo_clear_variables", .{ .nounwind = true, .c_abi = true });
         _ = try b.startBlock(&.{});
         for (build.packages.keys(), build.packages.values()) |path, package| if (package.lowered.has_clear) {
@@ -333,8 +346,8 @@ const Build = struct {
 
     fn addCall(build: *Build, b: *mir.Builder, path: []const u8, name: []const u8) !void {
         const symbol = try std.fmt.allocPrint(build.arena, "{s}.{s}", .{ path, name });
-        const function = try b.module.addFunction(symbol, .{ .nounwind = true });
-        _ = try b.add(.{ .call = .{ .function = function, .args = &.{} } }, &.{});
+        const function = try b.module.addFunction(symbol, .{});
+        _ = try b.call(.{ .call = .{ .function = function, .args = &.{} } }, &.{});
     }
 
     fn link(build: *Build, output: []const u8) !bool {

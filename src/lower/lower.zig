@@ -49,6 +49,7 @@ pub fn lower(arena: Allocator, gpa: Allocator, verified: *const gsir.File, probl
         .types = try arena.alloc(?mir.Type, file.types.len),
         .functions = try arena.alloc(?mir.FunctionIndex, file.functions.len),
         .titles = try title.all(arena, file),
+        .framed = try framedFunctions(arena, file),
         .problem = problem,
     };
     @memset(l.functions, null);
@@ -102,6 +103,19 @@ pub fn lower(arena: Allocator, gpa: Allocator, verified: *const gsir.File, probl
     };
 }
 
+/// Those with deferred calls, and those that call `recover`.
+fn framedFunctions(arena: Allocator, file: *const gsir.File) Allocator.Error!std.DynamicBitSetUnmanaged {
+    var result: std.DynamicBitSetUnmanaged = try .initEmpty(arena, file.functions.len);
+    for (file.functions, 0..) |*f, number| {
+        if (f.recover != .entry) result.set(number);
+        for (f.blocks) |block| for (block) |in| {
+            if (in.op != .call or in.op.call.callee != .builtin or in.op.call.callee.builtin != .recover) continue;
+            result.set(number);
+        };
+    }
+    return result;
+}
+
 /// Whether there is code for an instruction, for some types at least.
 fn isSupported(code: Code) bool {
     return switch (code) {
@@ -117,7 +131,7 @@ fn isSupported(code: Code) bool {
         .lookup, .lookupok, .mapupdate => false,
         .makechan, .recv, .recvok, .send, .select, .trysel => true,
         .go => true,
-        .panic => false,
+        .panic => true,
     };
 }
 
@@ -129,6 +143,7 @@ fn mirPosition(pos: gsir.Position) mir.Position {
 /// Functions of runtime/ that lowering calls, and one of C.
 const Runtime = enum {
     zgo_complex_div,
+    zgo_panic,
     zgo_panic_divide,
     zgo_panic_shift,
     zgo_panic_nil,
@@ -136,6 +151,9 @@ const Runtime = enum {
     zgo_panic_range,
     zgo_panic_bounds,
     zgo_panic_assertion,
+    zgo_recover,
+    zgo_recovered,
+    zgo_end_panic,
     zgo_itab,
     zgo_make_slice,
     zgo_grow,
@@ -175,20 +193,24 @@ const Runtime = enum {
         const descriptor: mir.Typed = .{ .type = .ptr };
         return switch (f) {
             .zgo_complex_div => .{ .params = f64s, .results = f64s[0..2], .nounwind = true, .c_abi = true },
+            .zgo_panic => panic(&.{ descriptor, object }),
             .zgo_panic_divide, .zgo_panic_shift, .zgo_panic_nil => panic(&.{}),
             .zgo_panic_bounds => panic(&.{ .{ .type = .i64 }, .{ .type = .i64 }, .{ .type = .i32 } }),
             .zgo_panic_text => panic(&.{ address, size }),
             .zgo_panic_range => panic(&.{.{ .type = .i64 }}),
             .zgo_panic_assertion => panic(&.{ descriptor, descriptor, descriptor }),
+            .zgo_recover => known(&.{}, &.{ descriptor, object }),
+            .zgo_recovered => known(&.{address}, &.{}),
+            .zgo_end_panic => known(&.{}, &.{}),
             .zgo_itab => known(&.{ descriptor, descriptor }, &.{descriptor}),
-            .zgo_make_slice => known(&.{ descriptor, size, size }, &.{object}),
-            .zgo_grow => known(&.{ descriptor, object, size, size, size }, &.{ object, size }),
+            .zgo_make_slice => failing(&.{ descriptor, size, size }, &.{object}),
+            .zgo_grow => failing(&.{ descriptor, object, size, size, size }, &.{ object, size }),
             .zgo_copy => changing(&.{ descriptor, address, address, size }),
             .zgo_move => changing(&.{ descriptor, address, object, size }),
             .zgo_clear => changing(&.{ descriptor, address, size }),
-            .zgo_check_unsafe => known(&.{ size, size, size, int }, &.{}),
+            .zgo_check_unsafe => failing(&.{ size, size, size, int }, &.{}),
             .memcmp => known(&.{ address, address, size }, &.{int}),
-            .zgo_equal => known(&.{ descriptor, address, address }, &.{int}),
+            .zgo_equal => failing(&.{ descriptor, address, address }, &.{int}),
             .zgo_compare_strings => known(&.{ address, size, address, size }, &.{int}),
             .zgo_concat => known(&.{ address, size }, &.{ object, size }),
             .zgo_decode_rune => known(&.{ address, size, size }, &.{ int, size }),
@@ -200,18 +222,23 @@ const Runtime = enum {
             .zgo_rune_to_string => known(&.{size}, &.{ object, size }),
             .zgo_print => known(&.{ address, size, int }, &.{}),
             .zgo_go => changing(&.{object}),
-            .zgo_go_of_nil, .zgo_block => panic(&.{}),
-            .zgo_make_chan => known(&.{ descriptor, size }, &.{object}),
-            .zgo_send => changing(&.{ address, address }),
-            // These cannot use `changing`, as they have results.
+            .zgo_go_of_nil, .zgo_block => .{ .nounwind = true, .noreturn = true, .c_abi = true, .preserves = true },
+            .zgo_make_chan => failing(&.{ descriptor, size }, &.{object}),
+            // These can panic, and let other goroutines change memory.
+            .zgo_send => .{ .params = &.{ address, address }, .c_abi = true },
+            .zgo_select => .{ .params = &.{ address, size, int }, .results = &.{ size, int }, .c_abi = true },
+            .zgo_close => .{ .params = &.{address}, .c_abi = true },
+            // It has a result, unlike those of `changing`.
             .zgo_receive => .{ .params = &.{ address, address }, .results = &.{int}, .nounwind = true, .c_abi = true },
-            .zgo_select => .{ .params = &.{ address, size, int }, .results = &.{ size, int }, .nounwind = true, .c_abi = true },
-            .zgo_close => changing(&.{address}),
             .zgo_chan_len, .zgo_chan_cap => known(&.{address}, &.{size}),
         };
     }
 
-    /// A panic in one ends the program until T34.
+    /// One that can panic instead.
+    fn failing(params: []const mir.Typed, results: []const mir.Typed) mir.Signature {
+        return .{ .params = params, .results = results, .c_abi = true, .preserves = true };
+    }
+
     fn known(params: []const mir.Typed, results: []const mir.Typed) mir.Signature {
         return .{ .params = params, .results = results, .nounwind = true, .c_abi = true, .preserves = true };
     }
@@ -222,7 +249,7 @@ const Runtime = enum {
     }
 
     fn panic(params: []const mir.Typed) mir.Signature {
-        return .{ .params = params, .nounwind = true, .noreturn = true, .c_abi = true, .preserves = true };
+        return .{ .params = params, .noreturn = true, .c_abi = true, .preserves = true };
     }
 };
 
@@ -240,6 +267,8 @@ const Lowering = struct {
     functions: []?mir.FunctionIndex,
     /// The same for the names that debuggers show.
     titles: []const []const u8,
+    /// The same for those whose frames the runtime looks for.
+    framed: std.DynamicBitSetUnmanaged,
     /// The same by name. A program can have two names for one function.
     names: std.StringHashMapUnmanaged(mir.FunctionIndex) = .empty,
     /// The shared data of the module.
@@ -324,8 +353,8 @@ const Lowering = struct {
         if (l.functions[i]) |known| return known;
         const f = &l.file.functions[i];
         const name = l.file.string(if (f.link_name != .empty) f.link_name else f.symbol);
-        // Of the runtime, which has C's calling convention.
-        const is_runtime = f.kind == .external and std.mem.startsWith(u8, name, "zgo_");
+        // The runtime has it or calls it, with C's calling convention.
+        const is_runtime = f.link_name != .empty and std.mem.startsWith(u8, name, "zgo_");
         if (f.kind == .external and !is_runtime) return l.unsupported("{s}, a function without a body,", .{name});
         const func = l.file.typ(f.type).func;
         // Only a call of its value gets to a function that captures something.
@@ -339,6 +368,7 @@ const Lowering = struct {
             if (f.kind.hasBody()) {
                 added.title = l.titles[i];
                 added.pos = mirPosition(f.pos);
+                added.framed = l.framed.isSet(i);
             }
         } else {
             const other = l.module.functionAt(entry.value_ptr.*).signature;
@@ -354,8 +384,6 @@ const Lowering = struct {
         return .{
             .params = try l.typesOf(func.params, .borrowed),
             .results = try l.typesOf(func.results, .owned),
-            // A panic ends the program until T34.
-            .nounwind = true,
         };
     }
 
@@ -379,8 +407,9 @@ const Lowering = struct {
         l.module.functionAt(code).shared = true;
         var b: mir.Builder = .{ .module = &l.module, .function = code };
         const params = l.module.functionAt(code).blocks.items[@backingInt(try b.startBlock(signature.params))].params;
-        const results = try b.add(.{ .call = .{ .function = f, .args = params[1..] } }, signature.results);
+        const results = try b.call(.{ .call = .{ .function = f, .args = params[1..] } }, signature.results);
         try b.end(.{ .ret = .{ .values = results } });
+        try b.finish();
         try l.module.data.append(arena, .{
             .name = name,
             .shared = true,
@@ -438,8 +467,9 @@ const Lowering = struct {
                 const params = l.module.functionAt(code).blocks.items[@backingInt(try body.b.startBlock(signature.params))].params;
                 const args = try arena.dupe(Value, params);
                 args[0] = try body.fromWord(set.type, params[0]);
-                const results = try body.b.add(.{ .call = .{ .function = callee, .args = args } }, signature.results);
+                const results = try body.b.call(.{ .call = .{ .function = callee, .args = args } }, signature.results);
                 try body.end(.{ .ret = .{ .values = results } });
+                try body.b.finish();
             }
         }
     }
@@ -532,8 +562,8 @@ const Body = struct {
     types: []const TypeIndex = &.{},
     /// Whether a local value is an address that cannot be null.
     not_null: std.DynamicBitSetUnmanaged = .{},
-    /// The variables with references that `local` makes in a block after the
-    /// entry, by the instruction. The entry has set them to zero.
+    /// The variables with references that `local` makes, by the instruction. They are zero
+    /// from the start, as a panic can come before the `local`.
     variables: std.AutoHashMapUnmanaged(*const gsir.Instruction, Value) = .empty,
     /// The memory in the stack whose references count. It has to be empty when the
     /// function returns.
@@ -566,6 +596,8 @@ const Body = struct {
     skipped: std.AutoHashMapUnmanaged(*const gsir.Instruction, void) = .empty,
     /// The second store of a swap, for which there is nothing left to do.
     swapped: ?*const gsir.Instruction = null,
+    /// What goes on after a panic that a deferred call has recovered.
+    recover_block: mir.BlockIndex = undefined,
     /// The block that is lowered now.
     block: u32 = 0,
     /// The number that the value of the instruction gets.
@@ -624,7 +656,7 @@ const Body = struct {
         // that lowering adds come after them.
         const functions = &body.l.module.functions;
         for (f.blocks, 0..) |block, i| {
-            // Nothing recovers a panic until T34.
+            // `handlePanic` adds it.
             if (i != 0 and i == @backingInt(f.recover)) continue;
             var params: []const mir.Typed = functions.items[@backingInt(body.b.function)].signature.params;
             if (i > 0) {
@@ -640,11 +672,12 @@ const Body = struct {
         // there. The recover block is not in the order.
         const graph: Graph = try .init(body.scratch, try f.successors(body.scratch));
         for (graph.order) |i| try body.lowerBlock(i);
+        try body.handlePanic();
     }
 
-    /// The recover block has no number.
     fn blockIndex(body: *const Body, i: u32) mir.BlockIndex {
         const recover = @backingInt(body.f.recover);
+        if (recover != 0 and i == recover) return body.recover_block;
         return @fromBackingInt(if (recover != 0 and i > recover) i - 1 else i);
     }
 
@@ -768,8 +801,7 @@ const Body = struct {
             body.b.pos = mirPosition(in.pos);
             body.next = next;
             if (isEndless(in.op)) {
-                _ = try body.callRuntime(.zgo_block, &.{});
-                return body.end(.@"unreachable");
+                return body.leave(.zgo_block, &.{});
             }
             const values = try body.instruction(in);
             if (in.type == .none) continue;
@@ -814,7 +846,7 @@ const Body = struct {
     /// `local` in a loop makes a variable again, and then its old references
     /// have to be released. So there have to be some the first time.
     fn addVariables(body: *Body) Error!void {
-        for (body.f.blocks[1..]) |block| for (block) |*in| {
+        for (body.f.blocks) |block| for (block) |*in| {
             if (in.op != .local) continue;
             const t = try body.l.typeOf(body.l.file.typ(in.type).pointer);
             if (body.l.module.hasReferences(t)) try body.variables.put(body.scratch, in, try body.counting(t));
@@ -1001,7 +1033,7 @@ const Body = struct {
             .call => |call| return body.callFunction(call, in.type),
             .@"defer" => try body.deferCall(in),
             .go => try body.goCall(in),
-            .rundefers => try body.runDeferred(),
+            .rundefers => try body.runDeferred(null),
 
             .jump => |to| try body.end(.{ .br = .{ .to = try body.edge(to) } }),
             .@"if" => |branch| try body.end(.{ .cond_br = .{
@@ -1011,18 +1043,43 @@ const Body = struct {
             } }),
             .@"return" => |operands| {
                 const values = try body.valuesOf(operands);
-                for (body.counted.items) |memory| {
-                    try body.effect(.{ .ref_store = .{ .value = try body.add(.zero, memory.type), .address = memory.address } });
-                }
+                try body.clearCounted();
                 try body.end(.{ .ret = .{ .values = values } });
             },
             .panicrange => |state| {
-                _ = try body.callRuntime(.zgo_panic_range, &.{try body.value(state)});
-                try body.end(.@"unreachable");
+                try body.leave(.zgo_panic_range, &.{try body.value(state)});
             },
+            .panic => |x| try body.leave(.zgo_panic, &try body.partsOf(try body.value(x))),
             else => unreachable,
         }
         return &.{};
+    }
+
+    /// Nothing else releases what the variables have.
+    fn clearCounted(body: *Body) Allocator.Error!void {
+        for (body.counted.items) |memory| {
+            try body.effect(.{ .ref_store = .{ .value = try body.add(.zero, memory.type), .address = memory.address } });
+        }
+    }
+
+    /// Makes what a panic in the function goes on with: the deferred calls that are left, each
+    /// of which can recover the panic or start another one, which begins here again.
+    fn handlePanic(body: *Body) Error!void {
+        const recover = @backingInt(body.f.recover);
+        body.b.block = body.b.handler orelse return;
+        if (recover != 0) {
+            const state = try body.stack(.i64);
+            try body.store(try body.int(.i64, 0), state);
+            try body.runDeferred(state);
+            const is_recovered = try body.add(.{ .ne = .{ .a = try body.load(.i64, state), .b = try body.int(.i64, 0) } }, .i1);
+            body.recover_block = try body.b.addBlock(&.{});
+            const left = try body.b.addBlock(&.{});
+            try body.end(.{ .cond_br = .{ .condition = is_recovered, .then = .{ .block = body.recover_block }, .@"else" = .{ .block = left } } });
+            try body.lowerBlock(recover);
+            body.b.block = left;
+        }
+        try body.clearCounted();
+        try body.end(.@"resume");
     }
 
     // Operands
@@ -1186,17 +1243,24 @@ const Body = struct {
     }
 
     fn callRuntime(body: *Body, f: Runtime, args: []const Value) Allocator.Error![]const Value {
-        const i = try body.l.runtimeFunction(f);
-        return body.b.add(.{ .call = .{ .function = i, .args = try body.l.module.arena.dupe(Value, args) } }, f.signature().results);
+        return body.b.call(try body.runtimeCall(f, args), f.signature().results);
     }
 
-    /// Goes on in a new block, unless the condition holds. Then the program
-    /// ends in a function of the runtime.
+    /// Ends the block with a function that does not return.
+    fn leave(body: *Body, f: Runtime, args: []const Value) Allocator.Error!void {
+        return body.b.leave(try body.runtimeCall(f, args));
+    }
+
+    fn runtimeCall(body: *Body, f: Runtime, args: []const Value) Allocator.Error!mir.Op {
+        return .{ .call = .{ .function = try body.l.runtimeFunction(f), .args = try body.l.module.arena.dupe(Value, args) } };
+    }
+
+    /// Goes on in a new block, unless the condition holds. Then it calls a function of
+    /// the runtime that does not return.
     fn failIf(body: *Body, condition: Value, f: Runtime, args: []const Value) Allocator.Error!void {
         const here = body.b.block;
         const bad = try body.b.startBlock(&.{});
-        _ = try body.callRuntime(f, args);
-        try body.end(.@"unreachable");
+        try body.leave(f, args);
         const good = try body.b.addBlock(&.{});
         body.b.block = here;
         try body.end(.{ .cond_br = .{ .condition = condition, .then = .{ .block = bad }, .@"else" = .{ .block = good } } });
@@ -1234,6 +1298,7 @@ const Body = struct {
     fn makeLocal(body: *Body, in: *const gsir.Instruction) Error!Value {
         const t = try body.l.typeOf(body.l.file.typ(in.type).pointer);
         if (body.variables.get(in)) |variable| {
+            if (body.block == 0) return variable;
             try body.effect(.{ .ref_store = .{ .value = try body.add(.zero, t), .address = variable } });
             return variable;
         }
@@ -1817,7 +1882,7 @@ const Body = struct {
         const signature = try l.closureSignature(l.file.typ(method.type).func);
         const all = try std.mem.concat(l.module.arena, Value, &.{ &.{data}, try body.valuesOf(args) });
         const code = try body.load(.ptr, try body.offset(table, abi.Itab.offset(invoke.method)));
-        return body.b.add(.{ .call_indirect = .{ .callee = code, .args = all, .signature = signature } }, signature.results);
+        return body.b.call(.{ .call_indirect = .{ .callee = code, .args = all, .signature = signature } }, signature.results);
     }
 
     /// Panics if the interface is nil.
@@ -2281,7 +2346,7 @@ const Body = struct {
         const signature = try l.closureSignature(func);
         const all = try std.mem.concat(l.module.arena, Value, &.{ &.{object}, try body.valuesOf(args) });
         const code = try body.load(.ptr, object);
-        return body.b.add(.{ .call_indirect = .{ .callee = code, .args = all, .signature = signature } }, signature.results);
+        return body.b.call(.{ .call_indirect = .{ .callee = code, .args = all, .signature = signature } }, signature.results);
     }
 
     fn deferCall(body: *Body, in: *const gsir.Instruction) Error!void {
@@ -2348,6 +2413,12 @@ const Body = struct {
         for (operands, offsets) |*address, bytes| address.* = try body.offset(record, bytes);
         try body.callDeferred(in, operands);
         try body.end(.{ .ret = .{ .values = &.{} } });
+        if (in.op != .go) try body.b.finish() else if (body.b.handler) |handler| {
+            body.b.block = handler;
+            // It ends the program, or the goroutine if that wants it.
+            _ = try body.callRuntime(.zgo_end_panic, &.{});
+            try body.end(.{ .ret = .{ .values = &.{} } });
+        }
         return code;
     }
 
@@ -2370,7 +2441,9 @@ const Body = struct {
         }
     }
 
-    fn runDeferred(body: *Body) Error!void {
+    /// After a panic, `recovered` is where the runtime notes whether one of the calls has
+    /// recovered it.
+    fn runDeferred(body: *Body, recovered: ?Value) Error!void {
         const pos = body.l.pos;
         defer body.l.pos = pos;
         var i = body.deferred.items.len;
@@ -2384,6 +2457,7 @@ const Body = struct {
             body.b.block = call;
             try body.effect(.{ .store = .{ .value = try body.int(.i1, 0), .address = deferred.is_set } });
             try body.callDeferred(deferred.in, deferred.operands);
+            if (recovered) |state| _ = try body.callRuntime(.zgo_recovered, &.{state});
             try body.end(.{ .br = .{ .to = .{ .block = next } } });
             body.b.block = next;
         }
@@ -2402,7 +2476,8 @@ const Body = struct {
         try body.store(try body.load(.ref, try body.offset(record, abi.word)), list);
         const signature = try body.l.closureSignature(.{ .params = &.{}, .results = &.{}, .variadic = false });
         const args = try body.l.module.arena.dupe(Value, &.{record});
-        _ = try body.b.add(.{ .call_indirect = .{ .callee = try body.load(.ptr, record), .args = args, .signature = signature } }, &.{});
+        _ = try body.b.call(.{ .call_indirect = .{ .callee = try body.load(.ptr, record), .args = args, .signature = signature } }, &.{});
+        if (recovered) |state| _ = try body.callRuntime(.zgo_recovered, &.{state});
         try body.end(.{ .br = .{ .to = .{ .block = start } } });
         body.b.block = next;
     }
@@ -2437,7 +2512,7 @@ const Body = struct {
                 if (callee.kind() != .function) return body.callValue(callee, call.args);
                 const i = try body.l.function(callee.index());
                 const args = try body.valuesOf(call.args);
-                return body.b.add(.{ .call = .{ .function = i, .args = args } }, body.l.module.functionAt(i).signature.results);
+                return body.b.call(.{ .call = .{ .function = i, .args = args } }, body.l.module.functionAt(i).signature.results);
             },
             .invoke => |invoke| return body.callMethod(invoke, call.args),
             .builtin => |builtin| switch (builtin) {
@@ -2481,6 +2556,17 @@ const Body = struct {
                 .close => {
                     _ = try body.callRuntime(.zgo_close, &.{try body.value(call.args[0])});
                     return &.{};
+                },
+                .panic => {
+                    // Something follows that the program does not get to.
+                    try body.failIf(try body.int(.i1, 1), .zgo_panic, &try body.partsOf(try body.value(call.args[0])));
+                    return &.{};
+                },
+                .recover => {
+                    // A deferred function has to call it, so a deferred call of it does nothing.
+                    if (result == .none) return &.{};
+                    const parts = try body.callRuntime(.zgo_recover, &.{});
+                    return body.one(try body.make(try body.l.typeOf(result), parts));
                 },
                 .print, .println => {
                     try body.print(call.args, builtin == .println);
@@ -2608,10 +2694,8 @@ test "operands, types and calls that are not supported yet give an error" {
     };
     for (cases) |case| try expectUnsupported(case[0], &.{.{ .pos = test_pos, .type = case[1], .op = case[2] }});
 
-    inline for (.{ .delete, .panic, .recover }) |builtin| {
-        try expectUnsupported("the builtin " ++ @tagName(builtin), &.{.{
-            .pos = test_pos,
-            .op = .{ .call = .{ .callee = .{ .builtin = builtin }, .args = &.{} } },
-        }});
-    }
+    try expectUnsupported("the builtin delete", &.{.{
+        .pos = test_pos,
+        .op = .{ .call = .{ .callee = .{ .builtin = .delete }, .args = &.{} } },
+    }});
 }

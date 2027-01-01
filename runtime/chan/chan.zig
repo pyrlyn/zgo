@@ -8,7 +8,7 @@ const memory = @import("../memory.zig");
 const rc = @import("../rc/objects.zig");
 const goroutine = @import("../sched/goroutine.zig");
 const scheduler = @import("../sched/scheduler.zig");
-const fail = @import("../panic.zig").fail;
+const fail = @import("../panic.zig").failPlain;
 const Goroutine = goroutine.Goroutine;
 const Type = abi.Type;
 
@@ -222,13 +222,18 @@ export fn zgo_send(channel: ?*Chan, value: [*]u8) callconv(.c) void {
     c.lock();
     if (c.is_closed) {
         c.unlock();
-        failClosed();
+        failSend(c, value);
     }
     if (c.trySend(value)) |partner| {
         c.unlock();
         return partner.goOn();
     }
-    if (!c.wait(&c.senders, .send, value)) failClosed();
+    if (!c.wait(&c.senders, .send, value)) failSend(c, value);
+}
+
+fn failSend(c: *const Chan, value: [*]const u8) noreturn {
+    memory.releaseAll(c.elem, value, c.elem.size);
+    failClosed();
 }
 
 pub fn failClosed() noreturn {

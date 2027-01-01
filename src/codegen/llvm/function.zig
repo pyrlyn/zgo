@@ -78,10 +78,12 @@ pub fn isSupported(op: std.meta.Tag(mir.Op)) bool {
         .feq, .fne, .flt, .fle, .fgt, .fge => true,
         .trunc, .zext, .sext, .fptrunc, .fpext, .fptosi, .fptoui, .sitofp, .uitofp, .ptrtoint, .inttoptr => true,
         .select, .make, .extract, .insert, .unpack => true,
-        .call, .call_indirect, .br, .cond_br, .@"switch", .ret, .@"unreachable" => true,
+        .call, .br, .cond_br, .@"switch", .ret, .@"unreachable" => true,
         .address, .bytes, .function, .stack, .local, .alloc, .offset, .load, .store, .move, .clear => true,
         .retain, .retain_n, .transfer, .release, .ref_store, .ref_swap, .put, .take, .keep => true,
         .yield, .@"resume", .invoke, .invoke_indirect => true,
+        // Every call at an address can panic, so lowering makes none of these.
+        .call_indirect => false,
         .nil_check, .bounds_check => false,
     };
 }
@@ -269,6 +271,7 @@ const Generator = struct {
             .values = try arena.alloc(*llvm.Value, f.values.items.len),
             .blocks = try arena.alloc(*llvm.BasicBlock, f.blocks.items.len),
             .pads = try arena.alloc(Body.Pad, f.blocks.items.len),
+            .is_usual = try mir.unwind.reachedBlocks(arena, f, .usual),
         };
         defer body.b.deinit();
 
@@ -309,7 +312,7 @@ const Generator = struct {
                     body.values[@backingInt(in.results[0])] = body.b.alloca(g.typeOf(o.type), "");
                     try body.locals.put(arena, in.results[0], o.type);
                 },
-                .load, .take, .zero, .make, .insert, .call, .call_indirect => for (in.results) |r| body.makeRoom(r),
+                .load, .take, .zero, .make, .insert, .call => for (in.results) |r| body.makeRoom(r),
                 .invoke, .invoke_indirect => try body.makeRoomForResults(in),
                 .ref_store => |o| if (body.isLarge(o.value)) try body.replaced.put(arena, in, body.b.alloca(body.typeOf(o.value), "")),
                 .ref_swap => |o| if (g.isLarge(o.type)) try body.replaced.put(arena, in, body.b.alloca(g.typeOf(o.type), "")),
@@ -329,11 +332,14 @@ const Generator = struct {
         g.context.setOption(function, "stack-probe-size", std.fmt.comptimePrint("{d}", .{abi.stack_guard / 2}));
         // A function that ends with a call has to be in them too.
         if (f.title.len > 0) g.context.setOption(function, "disable-tail-calls", "true");
+        // Not a promise either.
+        if (f.framed) g.context.promise(function, .@"noinline");
         var scope: ?Scope = if (g.debug) |debug| try debug.function(index, function) else null;
         if (scope) |*s| try s.addVariables(body.values, body.blocks[0]);
         for (graph.order) |i| {
             if (body.pads[i] == .skipped) continue;
             body.b.moveTo(body.blocks[i]);
+            body.number = i;
             if (body.pads[i] == .here) body.land();
             for (f.blocks.items[i].instructions.items) |*in| {
                 if (scope) |*s| try s.setLocation(body.b, in.pos);
@@ -362,6 +368,10 @@ const Body = struct {
     results: std.AutoHashMapUnmanaged(*const mir.Instruction, []const *llvm.Value) = .empty,
     /// By the number of the block.
     pads: []Pad,
+    /// By the number of the block, whether the function gets there without a panic.
+    is_usual: []const bool,
+    /// Of the block for which there is code now.
+    number: u32 = 0,
     /// Memory for what the last landing pad gave.
     exception: *llvm.Value = undefined,
 
@@ -595,9 +605,15 @@ const Body = struct {
         return body.b.extract(call, before);
     }
 
-    fn setCall(body: *Body, results: []const mir.Value, call: *llvm.Value) void {
+    fn restrict(body: *const Body, call: *llvm.Value) void {
         // A stack trace shows the line of each call.
-        body.g.context.setNoMerge(call);
+        body.g.context.restrict(call, .nomerge);
+        // `recover` looks for the frame of the deferred function, and this code is rare.
+        if (!body.is_usual[body.number]) body.g.context.restrict(call, .@"noinline");
+    }
+
+    fn setCall(body: *Body, results: []const mir.Value, call: *llvm.Value) void {
+        body.restrict(call);
         for (results, 0..) |r, i| if (!body.isLarge(r)) {
             body.values[@backingInt(r)] = body.resultOf(results, call, i);
         };
@@ -626,7 +642,7 @@ const Body = struct {
             b.br(to);
             break :call call;
         };
-        body.g.context.setNoMerge(call);
+        body.restrict(call);
 
         const results = body.resultsOf(in);
         if (results.len == 0) return;
@@ -677,12 +693,6 @@ const Body = struct {
             .call => |o| {
                 const args = try body.arguments(in.results, o.args);
                 return body.setCall(in.results, b.call(body.g.functions[@backingInt(o.function)], args));
-            },
-            .call_indirect => |o| {
-                if (o.signature.c_abi) return body.g.unsupported(body.f, "a call of a C function at an address", .{});
-                const args = try body.arguments(in.results, o.args);
-                const function_type = try body.g.functionType(body.arena, o.signature);
-                return body.setCall(in.results, b.callAddress(.{ .type = function_type, .address = body.value(o.callee), .convention = .fast }, args));
             },
             .zero, .load, .take, .make, .insert => if (body.isLarge(in.results[0])) return body.largeInstruction(in),
             inline .store, .put => |o| return body.store(o.value, body.value(o.address)),

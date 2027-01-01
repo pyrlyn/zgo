@@ -14,18 +14,41 @@ pub var functions: abi.FunctionLists = .{};
 /// So many calls are printed at each end of a long trace, as in stock Go.
 const max_calls = 50;
 
-/// Prints the calls that led to the frame `first`, as an uncaught panic does. Only
-/// goroutines have traces.
-pub fn print(w: *Writer, first: usize) Writer.Error!void {
-    const g = goroutine.current() orelse return;
-    return printCalls(w, g, "running", .{ .stack = g.stack, .frame = first });
-}
+/// What the frame pointer points to.
+pub const Frame = extern struct {
+    caller: usize,
+    /// In the caller.
+    return_address: usize,
 
-/// The same for code that a signal has stopped. `address` is behind its instruction. If
+    pub fn at(address: usize) *const Frame {
+        return @ptrFromInt(address);
+    }
+
+    pub fn before(frame: *const Frame) *const Frame {
+        return at(frame.caller);
+    }
+};
+
+/// Instead of an address, for a place where deferred calls ran because of a panic.
+pub const of_panic = 1;
+
+/// Prints the current goroutine with its calls, from the last one on. Only goroutines have
+/// traces.
+pub const Running = struct {
+    /// What comes before those that led to the frame: the addresses after them, or `of_panic`.
+    calls: []const usize = &.{},
+    frame: usize = 0,
+
+    pub fn format(running: Running, w: *Writer) Writer.Error!void {
+        const g = goroutine.current() orelse return;
+        return printCalls(w, g, "running", .{ .stack = g.stack, .list = running.calls, .frame = running.frame });
+    }
+};
+
+/// Prints the current goroutine in code that a signal has stopped. `address` is behind its instruction. If
 /// its frame is not in the chain yet, `return_address` is the place after its call.
 pub fn printFrom(w: *Writer, address: usize, return_address: ?usize, frame: usize) Writer.Error!void {
-    const g = goroutine.current() orelse return;
-    return printCalls(w, g, "running", .{ .stack = g.stack, .frame = frame, .first = .{ address, return_address orelse 0 } });
+    return w.print("{f}", .{Running{ .calls = &.{ address, return_address orelse 0 }, .frame = frame }});
 }
 
 /// Prints the calls of a goroutine that no thread runs.
@@ -47,7 +70,7 @@ fn printCalls(w: *Writer, g: *const Goroutine, state: []const u8, calls: Calls) 
         }
         try call.print(w);
     }
-    var creation: Calls = .{ .stack = g.stack, .frame = 0, .first = .{ g.created_at, 0 } };
+    var creation: Calls = .{ .stack = g.stack, .frame = 0, .list = &.{g.created_at} };
     const call = creation.next() orelse return;
     try w.print("created by {s} in goroutine {d}\n", .{ call.name(), g.parent });
     // It does not matter which calls are inlined here.
@@ -66,18 +89,16 @@ pub fn collect(comptime len: usize, first: usize) [len]usize {
 
 /// Prints the calls of the program in a stack.
 pub fn printStack(w: *Writer, stack: []const usize) Writer.Error!void {
-    for (stack) |address| {
-        // There are no frames, so it does not matter which stack it was.
-        var calls: Calls = .{ .stack = undefined, .first = .{ address, 0 }, .frame = 0 };
-        while (calls.next()) |call| try call.print(w);
-    }
+    // There are no frames, so it does not matter which stack it was.
+    var calls: Calls = .{ .stack = undefined, .list = stack, .frame = 0 };
+    while (calls.next()) |call| try call.print(w);
 }
 
 /// The calls of Go in the stack of a goroutine, from the last one on.
 const Calls = struct {
     stack: Stack,
-    /// Addresses after calls that come before those in the frames, or 0.
-    first: [2]usize = @splat(0),
+    /// Addresses after calls that come before those in the frames, `of_panic`, or 0 for nothing.
+    list: []const usize = &.{},
     frame: usize,
     /// The function at the last address, and the number of the next place in it, or 0.
     function: Found = undefined,
@@ -86,7 +107,9 @@ const Calls = struct {
     fn next(calls: *Calls) ?Call {
         while (calls.place == 0) {
             // The call is before the address to which it returns.
-            calls.function = find((calls.take() orelse return null) -% 1) orelse continue;
+            const address = calls.take() orelse return null;
+            if (address == of_panic) return .{ .is_panic = true };
+            calls.function = find(address -% 1) orelse continue;
             calls.place = calls.function.placeNumber();
         }
         const place = calls.function.placeAt(calls.place);
@@ -96,13 +119,13 @@ const Calls = struct {
     }
 
     fn take(calls: *Calls) ?usize {
-        for (&calls.first) |*address| if (address.* != 0) {
-            defer address.* = 0;
-            return address.*;
-        };
+        if (calls.list.len > 0) {
+            defer calls.list = calls.list[1..];
+            return calls.list[0];
+        }
         const frame = calls.frame;
         // Code of C can use the register for something else.
-        if (!calls.stack.contains(frame) or frame % @alignOf(usize) != 0) return null;
+        if (frame == 0 or !calls.stack.contains(frame) or frame % @alignOf(usize) != 0) return null;
         const saved: *const [2]usize = @ptrFromInt(frame);
         // The stack grows down.
         calls.frame = if (saved[0] > frame) saved[0] else 0;
@@ -111,10 +134,13 @@ const Calls = struct {
 };
 
 const Call = struct {
-    function: Found,
-    place: Place,
+    /// It is `of_panic`, and has nothing else.
+    is_panic: bool = false,
+    function: Found = undefined,
+    place: Place = undefined,
 
     fn print(call: Call, w: *Writer) Writer.Error!void {
+        if (call.is_panic) return w.writeAll("panic(...)\n");
         try w.print("{s}(...)\n", .{call.name()});
         try call.printPlace(w);
     }

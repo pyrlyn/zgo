@@ -59,6 +59,8 @@ pub fn build(b: *std.Build) void {
                 .optimize = optimize,
                 .link_libc = true,
                 .pic = true,
+                // Panics unwind it.
+                .unwind_tables = .sync,
                 // For stack traces.
                 .omit_frame_pointer = false,
             }),
@@ -132,7 +134,7 @@ pub fn build(b: *std.Build) void {
     // Nothing of the runtime of stock Go may be in the program. The package has
     // variables, but nothing to do for them at the start.
     const symbols_test = b.addSystemCommand(&.{
-        "sh", "-ec", "symbols=$(go tool nm \"$0\")\necho \"$symbols\" | grep zgo_main\n! echo \"$symbols\" | grep -E '[ _]runtime[./]|command-line-arguments\\.init$' >&2",
+        "sh", "-ec", "symbols=$(go tool nm \"$0\")\necho \"$symbols\" | grep zgo_main\n! echo \"$symbols\" | grep -E '[ _]runtime[./](mallocgc|newproc|gopanic)$|command-line-arguments\\.init$' >&2",
     });
     symbols_test.setName("symbols of test/entry");
     symbols_test.addFileArg(entry);

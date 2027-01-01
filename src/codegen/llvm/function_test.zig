@@ -48,8 +48,9 @@ fn addWrappers(m: *mir.Module, package: []const u8) !void {
         var b: mir.Builder = .{ .module = m, .function = try m.addFunction(try std.fmt.allocPrint(m.arena, "zgo_test_{s}", .{name}), signature) };
         _ = try b.startBlock(signature.params);
         const args = m.functionAt(b.function).blocks.items[0].params;
-        const results = try b.add(.{ .call = .{ .function = @fromBackingInt(@intCast(i)), .args = args } }, signature.results);
+        const results = try b.call(.{ .call = .{ .function = @fromBackingInt(@intCast(i)), .args = args } }, signature.results);
         try b.end(.{ .ret = .{ .values = results } });
+        try b.finish();
     }
 }
 
@@ -91,6 +92,7 @@ const Program = struct {
 
         const triples: []const [:0]const u8 = &.{ "arm64-apple-macosx13.0.0", "x86_64-apple-macosx13.0.0", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu" };
         const packages = try arena.alloc(Package, names.len);
+        var unwinds: mir.unwind.Program = .{ .arena = arena };
         var flows: mir.escape.Program = .{ .arena = arena };
         for (programs.targets, triples) |target, triple| {
             const first = try std.fmt.allocPrint(arena, "./{s}", .{names[0]});
@@ -102,6 +104,7 @@ const Program = struct {
                 package.file = try programs.load(arena, dir, path);
                 package.lowered = try lowered(arena, &package.file);
                 if (i == 0) try addWrappers(&package.lowered.module, path);
+                try mir.unwind.run(testing.allocator, &unwinds, &package.lowered.module);
                 try mir.escape.run(testing.allocator, &flows, &package.lowered.module, null);
                 try mir.ownership.insert(testing.allocator, &package.lowered.module);
                 try verifyMir(&package.lowered.module);

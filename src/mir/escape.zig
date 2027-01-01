@@ -210,7 +210,7 @@ fn place(arena: Allocator, program: *const Program, m: *Module, flows: []const ?
     }
     try f.blocks.items[0].instructions.insertSlice(m.arena, 0, start.items);
     for (f.blocks.items) |*block| {
-        if (block.terminator().op != .ret) continue;
+        if (block.terminator().op != .ret and block.terminator().op != .@"resume") continue;
         const last = block.instructions.pop().?;
         for (frame.items) |object| {
             if (m.hasReferences(object.type)) try clear(m, f, &block.instructions, object.value, object.type, true, last.pos);
@@ -240,7 +240,11 @@ fn clear(m: *Module, f: *Function, list: *std.ArrayList(mir.Instruction), object
 
 /// What the call makes on the heap. The growth of a slice is none, as in stock Go.
 fn madeByRuntime(m: *const Module, op: Op) ?[]const u8 {
-    if (op != .call) return null;
+    const function = switch (op) {
+        .call => |o| o.function,
+        .invoke => |o| o.function,
+        else => return null,
+    };
     const made: std.StaticStringMap([]const u8) = .initComptime(.{
         .{ "zgo_make_slice", "make" },
         .{ "zgo_concat", "string" },
@@ -250,7 +254,7 @@ fn madeByRuntime(m: *const Module, op: Op) ?[]const u8 {
         .{ "zgo_string_to_bytes", "[]uint8" },
         .{ "zgo_string_to_runes", "[]int32" },
     });
-    return made.get(m.functionAt(op.call.function).name);
+    return made.get(m.functionAt(function).name);
 }
 
 /// The functions of the runtime. None of them keeps an address.
@@ -262,6 +266,7 @@ const runtime: std.StaticStringMap(Runtime) = .initComptime(.{
     // The only part that is not empty.
     .{ "zgo_concat", .concat },
     .{ "zgo_panic_text", .nothing },
+    .{ "zgo_recovered", .nothing },
     .{ "zgo_clear", .nothing },
     .{ "memcmp", .nothing },
     .{ "zgo_equal", .nothing },
