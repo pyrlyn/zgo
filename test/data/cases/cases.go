@@ -749,3 +749,71 @@ func Large(out *Text, n, i int64) int64 {
 	}
 	return out.set(text)
 }
+
+// Counts gives the number of references that it copies in the last byte. main.zig
+// checks that zgo counts no others, such as those that only change their places.
+func Counts(n, i int64) int64 {
+	list := make([]*int64, i)
+	for k := range list {
+		list[k] = new(int64)
+		*list[k] = i - int64(k)
+	}
+	var other []*int64
+	var copied int64
+	switch n {
+	case 0: // Moves the elements to larger arrays, and new ones to them.
+		for range i + 1 {
+			list = append(list, new(int64))
+		}
+		list = append(list, new(int64), nil, new(int64))
+	case 1: // Two arrays have them then. The slice is a reference too.
+		other = list
+		list = append(list, nil)
+		copied = i + min(1, i) // Nothing counts without elements.
+	case 2:
+		other = make([]*int64, i)
+		copied = int64(copy(other, list))
+	case 3:
+		copied = int64(copy(list[min(1, i):], list))
+	case 4:
+		copied = int64(copy(list, list[min(1, i):]))
+	case 5: // Each to its own place.
+		copy(list, list)
+		clear(list[i/2:])
+	case 6:
+		for k := 1; k < len(list); k++ {
+			for j := k; j > 0 && *list[j] < *list[j-1]; j-- {
+				list[j], list[j-1] = list[j-1], list[j]
+			}
+		}
+	case 7:
+		last := len(list) - 1
+		for k := range len(list) / 2 {
+			first := list[k]
+			list[k] = list[last-k]
+			list[last-k] = first
+		}
+	case 8:
+		pairs := make([]struct {
+			text  string
+			value *int64
+		}, i+2)
+		pairs[i].text = "last"
+		pairs[0], pairs[i] = pairs[i], pairs[0]
+		pairs[0].value, pairs[i+1].value = pairs[i+1].value, pairs[0].value
+		if pairs[0].text != "last" {
+			copied = 255
+		}
+	}
+	return (sumPointers(list)*31+sumPointers(other))<<8 | copied
+}
+
+func sumPointers(list []*int64) int64 {
+	sum := int64(len(list))
+	for _, p := range list {
+		if p != nil {
+			sum = sum*3 + *p
+		}
+	}
+	return sum
+}

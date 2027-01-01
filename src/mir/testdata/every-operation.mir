@@ -73,6 +73,14 @@ b0(%0: ref borrowed, %1: i64):
     ret ()
 }
 
+func @"places"(ref borrowed, {ref, i64} owned) -> (ref owned) {
+b0(%0: ref borrowed, %1: {ref, i64} owned):
+    ref_swap %0, %0, {ref, i64}
+    %2: ref borrowed = extract %1, 0
+    %3: ref owned = transfer %2, %1
+    ret (%3)
+}
+
 func @"references"(ref borrowed, {ref, i64} owned, ptr) -> (ref owned) {
     variable "a" type 2 value %14 parameter 1 !0:2:6
     variable "b" type 19 address %14 !0:3:4 from !0:3:2 to !0:9:3
