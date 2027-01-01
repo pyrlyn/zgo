@@ -96,6 +96,7 @@ const Result = extern struct {
 /// There are less than 2^16 cases, as in stock Go.
 export fn zgo_select(first: [*]Case, count: u64, waits: u32) callconv(.c) Result {
     var cases: Cases = .{ .all = first[0..count] };
+    for (cases.all) |*case| if (case.channel) |c| if (c.timer) |t| t.update();
     cases.order();
     cases.lock();
     for (cases.all) |place| {
@@ -124,11 +125,13 @@ export fn zgo_select(first: [*]Case, count: u64, waits: u32) callconv(.c) Result
     for (cases.all) |*case| if (case.channel) |c| {
         case.waiter = .{ .goroutine = goroutine.current().?, .value = case.value, .selection = &selection };
         case.list(c).push(&case.waiter);
+        if (c.timer) |t| t.startWaiting();
     };
     scheduler.park(.select, &Cases.unlockParked, &cases);
     cases.lock();
     for (cases.all) |*case| if (case.channel) |c| case.list(c).remove(&case.waiter);
     cases.unlock();
+    for (cases.all) |*case| if (case.channel) |c| if (c.timer) |t| t.stopWaiting();
     const waiter = selection.chosen.load(.acquire).?;
     const case: *Case = @fieldParentPtr("waiter", waiter);
     if (case.sends != 0 and !waiter.is_done) channels.failClosed();

@@ -649,8 +649,9 @@ overlays that call into it (§11.3).
 - **Syscalls:** blocking syscalls hand off the P (`entersyscall` /
   `exitsyscall`), so other goroutines keep running.
 - **Netpoller:** kqueue (macOS/BSD), epoll (Linux), IOCP (Windows, later).
-  Network and pipe I/O park the goroutine; timers are a per-P 4-ary heap
-  integrated with the poller, matching Go 1.23+ timer semantics.
+  Network and pipe I/O park the goroutine; each P has an ordered tree of
+  timers, and a timer never leaves it (T36: one lock is enough for both).
+  They are integrated with the poller, matching Go 1.23+ timer semantics.
 - Epoch advance (§6.7) and cycle-collector increments run at scheduler
   safepoints.
 
@@ -1170,7 +1171,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 - [x] [T33](#t33-select) Select ([#33](https://github.com/pyrlyn/zgo/issues/33)). Depends on: T32
 - [x] [T34](#t34-panic-recover-and-goexit-with-correct-releases) Panic, recover and Goexit with correct releases ([#34](https://github.com/pyrlyn/zgo/issues/34)). Depends on: T17, T21
 - [x] [T35](#t35-maps) Maps ([#35](https://github.com/pyrlyn/zgo/issues/35)). Depends on: T16, T22
-- [ ] [T36](#t36-timers-and-network-polling) Timers and network polling ([#36](https://github.com/pyrlyn/zgo/issues/36)). Depends on: T31
+- [x] [T36](#t36-timers-and-network-polling) Timers and network polling ([#36](https://github.com/pyrlyn/zgo/issues/36)). Depends on: T31
 - [ ] [T37](#t37-synchronization-primitives-and-counted-atomics) Synchronization primitives and counted atomics ([#37](https://github.com/pyrlyn/zgo/issues/37)). Depends on: T60
 - [ ] [T38](#t38-blocking-system-calls-and-signals) Blocking system calls and signals ([#38](https://github.com/pyrlyn/zgo/issues/38)). Depends on: T31, T34
 - [ ] [T60](#t60-epoch-quarantine-for-shared-objects) Epoch quarantine for shared objects ([#60](https://github.com/pyrlyn/zgo/issues/60)). Depends on: T20, T31

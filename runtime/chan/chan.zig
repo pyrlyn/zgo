@@ -8,6 +8,7 @@ const memory = @import("../memory.zig");
 const rc = @import("../rc/objects.zig");
 const goroutine = @import("../sched/goroutine.zig");
 const scheduler = @import("../sched/scheduler.zig");
+const Timer = @import("../timer/timer.zig").Timer;
 const fail = @import("../panic.zig").failPlain;
 const Goroutine = goroutine.Goroutine;
 const Type = abi.Type;
@@ -17,6 +18,8 @@ pub const Chan = extern struct {
     /// Room for `cap` elements, or null without any. Those that are not in use are zero, so
     /// the last reference to the channel releases what nobody has received.
     buffer: ?[*]u8 = null,
+    /// What sends to it, if it is the channel of a timer. To the program it has no room then.
+    timer: ?*Timer = null,
     elem: *const Type,
     cap: u64,
     /// Changes with the lock, but `len` reads it without.
@@ -31,12 +34,12 @@ pub const Chan = extern struct {
     senders: List = .{},
     receivers: List = .{},
 
-    /// Only `buffer` is a reference.
+    /// The first two fields are references.
     const descriptor: Type = .{
         .size = @sizeOf(Chan),
         .unit = @sizeOf(Chan),
-        .pointer_bytes = abi.word,
-        .pointers = &.{1},
+        .pointer_bytes = 2 * abi.word,
+        .pointers = &.{0b11},
         .hash = 0,
         .alignment = @alignOf(Chan),
         .kind = .@"struct",
@@ -52,15 +55,12 @@ pub const Chan = extern struct {
 
     comptime {
         std.debug.assert(@offsetOf(Chan, "buffer") == 0);
+        std.debug.assert(@offsetOf(Chan, "timer") == abi.word);
     }
 
     pub fn lock(c: *Chan) void {
         rc.check(@intFromPtr(c), @sizeOf(Chan));
-        var tries: u32 = 0;
-        while (!c.mutex.tryLock()) : (tries +%= 1) {
-            // The one that has the lock can have lost its CPU.
-            if (tries % 64 == 63) std.Thread.yield() catch {} else std.atomic.spinLoopHint();
-        }
+        lockSpinning(&c.mutex);
     }
 
     pub fn unlock(c: *Chan) void {
@@ -76,7 +76,9 @@ pub const Chan = extern struct {
     fn wait(c: *Chan, list: *List, reason: Goroutine.Reason, value: [*]u8) bool {
         var waiter: Waiter = .{ .goroutine = goroutine.current().?, .value = value };
         list.push(&waiter);
+        if (c.timer) |t| t.startWaiting();
         scheduler.park(reason, &unlockParked, c);
+        if (c.timer) |t| t.stopWaiting();
         return waiter.is_done;
     }
 
@@ -102,6 +104,19 @@ pub const Chan = extern struct {
         }
         c.first = if (c.first + 1 == c.cap) 0 else c.first + 1;
         c.len.store(c.len.load(.monotonic) - 1, .monotonic);
+    }
+
+    /// Releases all elements. Returns whether there were any.
+    pub fn drain(c: *Chan) bool {
+        c.lock();
+        defer c.unlock();
+        const len = c.len.load(.monotonic);
+        for (0..len) |i| {
+            memory.releaseAll(c.elem, c.at(i), c.elem.size);
+            @memset(c.at(i)[0..c.elem.size], 0);
+        }
+        c.len.store(0, .monotonic);
+        return len > 0;
     }
 
     /// The references go with the bytes.
@@ -145,6 +160,15 @@ pub const Chan = extern struct {
         return .{ .waiter = sender };
     }
 };
+
+/// For locks that nobody has for long.
+pub fn lockSpinning(mutex: *std.atomic.Mutex) void {
+    var tries: u32 = 0;
+    while (!mutex.tryLock()) : (tries +%= 1) {
+        // The one that has the lock can have lost its CPU.
+        if (tries % 64 == 63) std.Thread.yield() catch {} else std.atomic.spinLoopHint();
+    }
+}
 
 /// What an operation that is done has to let go on, if there is something.
 pub const Partner = struct {
@@ -244,6 +268,7 @@ pub fn failClosed() noreturn {
 /// the result is 0, as the channel is closed and empty.
 export fn zgo_receive(channel: ?*Chan, value: [*]u8) callconv(.c) u32 {
     const c = channel orelse scheduler.block(.receive_from_nil);
+    if (c.timer) |t| t.update();
     c.lock();
     if (c.tryReceive(value)) |partner| {
         c.unlock();
@@ -285,11 +310,11 @@ export fn zgo_close(channel: ?*Chan) callconv(.c) void {
 export fn zgo_chan_len(channel: ?*const Chan) callconv(.c) u64 {
     const c = channel orelse return 0;
     rc.check(@intFromPtr(c), @sizeOf(Chan));
-    return c.len.load(.monotonic);
+    return if (c.timer == null) c.len.load(.monotonic) else 0;
 }
 
 export fn zgo_chan_cap(channel: ?*const Chan) callconv(.c) u64 {
     const c = channel orelse return 0;
     rc.check(@intFromPtr(c), @sizeOf(Chan));
-    return c.cap;
+    return if (c.timer == null) c.cap else 0;
 }

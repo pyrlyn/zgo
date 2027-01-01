@@ -195,6 +195,25 @@ pub fn build(b: *std.Build) void {
     }
     test_step.dependOn(scheduler_step);
 
+    const network_step = b.step("network", "Let goroutines sleep and use TCP, with and without ThreadSanitizer");
+    for ([_]bool{ false, true }) |sanitize| {
+        const network = b.addExecutable(.{ .name = if (sanitize) "network-tsan" else "network", .root_module = b.createModule(.{
+            .root_source_file = b.path("test/network/main.zig"),
+            .target = target,
+            .optimize = .ReleaseSafe,
+            .link_libc = true,
+            .sanitize_thread = sanitize,
+            .imports = &.{.{ .name = "runtime", .module = runtime_module }},
+        }) });
+        for ([_][]const u8{ "1", "2", "8" }) |processors| {
+            const run = b.addRunArtifact(network);
+            run.addArg(processors);
+            run.has_side_effects = true;
+            network_step.dependOn(&run.step);
+        }
+    }
+    test_step.dependOn(network_step);
+
     const debug_test = std.Build.Step.Run.create(b, "zgo build -g");
     debug_test.step.dependOn(b.getInstallStep());
     debug_test.addFileArg(b.path("test/debug/test.sh"));

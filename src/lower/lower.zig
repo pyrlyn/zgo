@@ -373,7 +373,8 @@ const Lowering = struct {
         const name = l.file.string(if (f.link_name != .empty) f.link_name else f.symbol);
         // The runtime has it or calls it, with C's calling convention.
         const is_runtime = f.link_name != .empty and std.mem.startsWith(u8, name, "zgo_");
-        if (f.kind == .external and !is_runtime) return l.unsupported("{s}, a function without a body,", .{name});
+        // Another package can have it if there is a link name.
+        if (f.kind == .external and f.link_name == .empty) return l.unsupported("{s}, a function without a body,", .{name});
         const func = l.file.typ(f.type).func;
         // Only a call of its value gets to a function that captures something.
         var signature = if (f.free.len > 0) try l.closureSignature(func) else try l.goSignature(func);
