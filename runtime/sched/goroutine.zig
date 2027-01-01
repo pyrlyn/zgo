@@ -193,7 +193,7 @@ const Adder = struct {
 };
 
 test "goroutines keep what they have while others run" {
-    var pool: stacks.Pool = .init(stacks.min_size);
+    var pool: stacks.Pool = .init(@import("../abi.zig").stack_size.min);
     defer pool.free.deinit(std.heap.page_allocator);
     var sum: u64 = 0;
     var expected: u64 = 0;

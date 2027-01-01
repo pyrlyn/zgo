@@ -3,6 +3,8 @@
 pub const abi = @import("abi.zig");
 pub const memory = @import("memory.zig");
 pub const trace = @import("trace.zig");
+pub const goroutine = @import("sched/goroutine.zig");
+pub const stack = @import("sched/stack.zig");
 pub const Objects = @import("rc/objects.zig").Objects;
 
 comptime {
@@ -24,6 +26,6 @@ test {
     _ = @import("interface.zig");
     _ = @import("print.zig");
     _ = Objects;
-    _ = @import("sched/goroutine.zig");
-    _ = @import("sched/stack.zig");
+    _ = goroutine;
+    _ = stack;
 }

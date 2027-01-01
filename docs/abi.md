@@ -239,5 +239,8 @@ LLVM relies on these, so a function has one only when something checks it.
 | `nomerge` | on all calls. It only keeps LLVM from merging them |
 | `cold` | on the same functions. It only moves the calls out of the way, and changes no result |
 
+Every function has `probe-stack` too, which makes one with a large frame use the stack at least every 32 KiB, so that
+it cannot skip the guard below ([[goroutines#Overflow]]).
+
 Integer operations never have `nsw` or `nuw`, because Go's integers wrap. Functions do not have `mustprogress`, so
 that a loop without an end is not undefined.

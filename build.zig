@@ -136,6 +136,31 @@ pub fn build(b: *std.Build) void {
     symbols_test.expectStdErrEqual("");
     test_step.dependOn(&symbols_test.step);
 
+    const stack_test = std.Build.Step.Run.create(b, "stack overflow");
+    stack_test.step.dependOn(b.getInstallStep());
+    stack_test.addFileArg(b.path("test/stack/test.sh"));
+    stack_test.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
+    stack_test.has_side_effects = true;
+    test_step.dependOn(&stack_test.step);
+
+    const goroutines = b.addExecutable(.{ .name = "goroutines", .root_module = b.createModule(.{
+        .root_source_file = b.path("test/goroutines/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .omit_frame_pointer = false,
+        .imports = &.{.{ .name = "runtime", .module = b.createModule(.{ .root_source_file = b.path("runtime/runtime.zig") }) }},
+    }) });
+    const goroutines_run = b.addRunArtifact(goroutines);
+    goroutines_run.has_side_effects = true;
+    b.step("goroutines", "Park 100,000 goroutines and print what they cost").dependOn(&goroutines_run.step);
+    test_step.dependOn(&goroutines_run.step);
+    const goroutines_debug = std.Build.Step.Run.create(b, "goroutines in debuggers");
+    goroutines_debug.addFileArg(b.path("test/goroutines/debug.sh"));
+    goroutines_debug.addArtifactArg(goroutines);
+    goroutines_debug.has_side_effects = true;
+    test_step.dependOn(&goroutines_debug.step);
+
     const debug_test = std.Build.Step.Run.create(b, "zgo build -g");
     debug_test.step.dependOn(b.getInstallStep());
     debug_test.addFileArg(b.path("test/debug/test.sh"));

@@ -12,10 +12,11 @@ const usage =
     \\Usage: zgo <command>
     \\
     \\Commands:
-    \\  build [-o file] [-O0|-O1|-O2|-O3] [-g] [package or files]
+    \\  build [-o file] [-O0|-O1|-O2|-O3] [-g] [-stack=size] [package or files]
     \\           make an executable from a main package and what it imports;
     \\           the default is -O2 and the package in the current directory
     \\           -g keeps what a debugger needs
+    \\           -stack sets the size of the stacks of goroutines
     \\  dump gsir [packages]
     \\           print what the frontend makes of the packages, as text;
     \\           GOOS and GOARCH select the target, as for the go command

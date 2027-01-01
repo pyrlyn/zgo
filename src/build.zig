@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const abi = @import("abi");
 const gsir = @import("gsir/gsir.zig");
 const mir = @import("mir/mir.zig");
 const lowering = @import("lower/lower.zig");
@@ -20,6 +21,8 @@ const Options = struct {
     level: u2 = 2,
     /// Keep what a debugger needs.
     debug: bool = false,
+    /// Of goroutines, in bytes.
+    stack_size: u64 = abi.stack_size.default,
     packages: []const []const u8 = &.{},
 
     /// Null after it has written what is wrong.
@@ -37,6 +40,11 @@ const Options = struct {
                 options.output = args[i];
             } else if (std.mem.eql(u8, arg, "-g")) {
                 options.debug = true;
+            } else if (std.mem.cutPrefix(u8, arg, "-stack=")) |size| {
+                options.stack_size = abi.stack_size.parse(size) orelse {
+                    try err.writeAll("zgo build: -stack= needs " ++ abi.stack_size.allowed ++ "\n");
+                    return null;
+                };
             } else if (arg.len == 3 and arg[1] == 'O' and arg[2] >= '0' and arg[2] <= '3') {
                 options.level = @intCast(arg[2] - '0');
             } else {
@@ -75,7 +83,7 @@ pub fn run(init: std.process.Init, args: []const []const u8, err: *Io.Writer) !u
         .options = .{ .level = options.level, .directories = &directories, .debug = options.debug },
     };
     if (!try build.compile(front.names[0])) return 1;
-    try build.addEntry();
+    try build.addEntry(options.stack_size);
     const main = build.packages.keys()[0];
     return if (try build.link(options.output orelse outputName(main))) 0 else 1;
 }
@@ -202,7 +210,7 @@ const Build = struct {
     }
 
     /// Adds what runtime/entry.zig needs.
-    fn addEntry(build: *Build) !void {
+    fn addEntry(build: *Build, stack_size: u64) !void {
         var m: mir.Module = .{ .arena = build.arena };
         var b: mir.Builder = .{ .module = &m, .function = try m.addFunction("zgo_main", .{ .nounwind = true, .c_abi = true }) };
         _ = try b.startBlock(&.{});
@@ -217,6 +225,7 @@ const Build = struct {
         };
         try b.end(.{ .ret = .{ .values = &.{} } });
         try table.addLists(&m, build.lists.items);
+        try table.add(&m, "zgo_stack_size", &.{.{ .int = .{ .type = .i64, .value = @intCast(stack_size) } }});
         std.debug.assert(try build.addObject(build.arena, &m, null, build.options) != null);
     }
 

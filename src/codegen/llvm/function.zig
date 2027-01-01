@@ -2,6 +2,7 @@
 //! other, and docs/mir.md what the operations mean.
 
 const std = @import("std");
+const abi = @import("abi");
 const c = @import("c.zig");
 const llvm = @import("llvm.zig");
 const Debug = @import("debug.zig").Debug;
@@ -297,6 +298,10 @@ const Generator = struct {
         // For stack traces, which follow the frame pointers. A function that
         // calls nothing is in none.
         g.context.setOption(function, "frame-pointer", "non-leaf");
+        // No frame can pass the guard below a stack without using it. LLVM takes a page as
+        // the size otherwise.
+        g.context.setOption(function, "probe-stack", "inline-asm");
+        g.context.setOption(function, "stack-probe-size", std.fmt.comptimePrint("{d}", .{abi.stack_guard / 2}));
         // A function that ends with a call has to be in them too.
         if (f.title.len > 0) g.context.setOption(function, "disable-tail-calls", "true");
         var scope: ?Scope = if (g.debug) |debug| try debug.function(index, function) else null;

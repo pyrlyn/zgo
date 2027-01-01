@@ -43,7 +43,7 @@ comptime {
 }
 
 /// Adds data of words.
-fn add(m: *mir.Module, name: []const u8, words: []const Content) Allocator.Error!void {
+pub fn add(m: *mir.Module, name: []const u8, words: []const Content) Allocator.Error!void {
     const parts = try m.arena.alloc(mir.Data.Part, words.len);
     for (parts, words, 0..) |*part, value, i| part.* = .{ .offset = i * abi.word, .value = value };
     try m.data.append(m.arena, .{ .name = name, .size = words.len * abi.word, .alignment = abi.word, .parts = parts });

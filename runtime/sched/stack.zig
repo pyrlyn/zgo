@@ -4,19 +4,10 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const abi = @import("../abi.zig");
 const assert = std.debug.assert;
 
 const is_darwin = builtin.os.tag.isDarwin();
-
-/// Below each stack are so many bytes that nothing can use, so that a stack that is too
-/// small ends the program. Code whose frames are larger than half of that has to use
-/// its pages in order (`probe-stack` in src/codegen/llvm/function.zig). The system has
-/// no larger pages.
-pub const guard_size = 64 << 10;
-
-/// What a program can choose for its stacks.
-pub const min_size = 64 << 10;
-pub const max_size = 1 << 30;
 
 /// So many of the free stacks keep their memory.
 const max_warm = 16;
@@ -34,7 +25,7 @@ pub const Stack = struct {
     }
 
     pub fn guards(stack: Stack, address: usize) bool {
-        return address < stack.low and address >= stack.low - guard_size;
+        return address < stack.low and address >= stack.low - abi.stack_guard;
     }
 
     fn bytes(stack: Stack) []align(std.heap.page_size_min) u8 {
@@ -64,7 +55,7 @@ pub const Pool = struct {
 
     /// The stacks have at least `size` bytes.
     pub fn init(size: usize) Pool {
-        assert(size >= min_size and size <= max_size);
+        assert(size >= abi.stack_size.min and size <= abi.stack_size.max);
         return .{ .size = std.mem.alignForward(usize, size, std.heap.pageSize()) };
     }
 
@@ -93,7 +84,7 @@ pub const Pool = struct {
     fn make(pool: *Pool) Error!Stack {
         // With it `give` cannot fail.
         try pool.free.ensureTotalCapacity(std.heap.page_allocator, pool.count + 1);
-        const step = guard_size + pool.size;
+        const step = abi.stack_guard + pool.size;
         if (pool.next == pool.end) {
             const len = @max(1, area_size / step) * step;
             const area = std.posix.mmap(null, len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .NORESERVE = true }, -1, 0) catch |e| return switch (e) {
@@ -106,8 +97,8 @@ pub const Pool = struct {
             pool.next = @intFromPtr(area.ptr);
             pool.end = pool.next + len;
         }
-        try protect(@as([*]align(std.heap.page_size_min) u8, @ptrFromInt(pool.next))[0..guard_size]);
-        const low = pool.next + guard_size;
+        try protect(@as([*]align(std.heap.page_size_min) u8, @ptrFromInt(pool.next))[0..abi.stack_guard]);
+        const low = pool.next + abi.stack_guard;
         pool.next += step;
         pool.count += 1;
         return .{ .low = low, .high = low + pool.size };
@@ -130,7 +121,7 @@ fn protect(guard: []align(std.heap.page_size_min) u8) Error!void {
 const testing = std.testing;
 
 test "stacks are separate and can be used again" {
-    var pool: Pool = .init(min_size + 1);
+    var pool: Pool = .init(abi.stack_size.min + 1);
     defer pool.free.deinit(std.heap.page_allocator);
     try testing.expectEqual(0, pool.size % std.heap.pageSize());
 
@@ -141,8 +132,8 @@ test "stacks are separate and can be used again" {
     }
     for (stacks, 0..) |a, i| {
         try testing.expect(a.contains(a.low) and a.contains(a.high - 1) and !a.contains(a.high));
-        try testing.expect(a.guards(a.low - 1) and a.guards(a.low - guard_size) and !a.guards(a.low) and !a.guards(a.low - guard_size - 1));
-        for (stacks[0..i]) |b| try testing.expect(a.high <= b.low - guard_size or b.high <= a.low - guard_size);
+        try testing.expect(a.guards(a.low - 1) and a.guards(a.low - abi.stack_guard) and !a.guards(a.low) and !a.guards(a.low - abi.stack_guard - 1));
+        for (stacks[0..i]) |b| try testing.expect(a.high <= b.low - abi.stack_guard or b.high <= a.low - abi.stack_guard);
     }
 
     for (stacks) |stack| pool.give(stack);
