@@ -36,7 +36,7 @@ flowchart TD
 ```
 
 The boxes that are not marked "(planned)" exist, and `zgo build` runs them. They support a part of Go so far.
-`zgo dump gsir` runs the first two and prints the [[gsir|GSIR]]. [[mir|MIR]] has a text form that `zgo dump mir` reads.
+`zgo dump gsir` runs the first two and prints the [[gsir|GSIR]]. `zgo dump mir` prints the [[mir|MIR]] of a package, and reads its text form.
 The stages of the backend are specified in
 [PLAN.md, section 4.3](../PLAN.md#43-pass-pipeline-backend).
 

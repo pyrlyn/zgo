@@ -182,6 +182,14 @@ pub fn build(b: *std.Build) void {
     rcdebug_test.has_side_effects = true;
     test_step.dependOn(&rcdebug_test.step);
 
+    const counts_test = std.Build.Step.Run.create(b, "counts of references");
+    counts_test.step.dependOn(b.getInstallStep());
+    counts_test.addFileArg(b.path("test/bench/counts/measure.sh"));
+    counts_test.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
+    counts_test.addFileArg(b.path("test/bench/counts/expected.md"));
+    counts_test.has_side_effects = true;
+    test_step.dependOn(&counts_test.step);
+
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("runtime/runtime.zig"),
         .target = target,

@@ -173,7 +173,10 @@ library only, so the normal one does not even ask whether they are on. Its test 
 - **AddressSanitizer.** If a part of the program is built with it, such as C code, the memory of freed objects and behind
   the end of each object is poisoned for it.
 
-A clean program prints nothing. The harness runs every program of `test/run` like this, and
+With `ZGODEBUG=rccounts=1` a program that is built like this also prints how many objects it has made, and how many references it has added and
+released.
+
+A clean program prints nothing else. The harness runs every program of `test/run` like this, and
 [test/rcdebug](../test/rcdebug/test.sh) has a program with each mistake.
 
 ## Symbols

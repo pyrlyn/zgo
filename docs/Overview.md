@@ -24,19 +24,19 @@ It is licensed under the Apache License 2.0.
 > `fmt`, `os` and most of the standard library. Reference counts free the memory,
 > except that of cycles, and a panic ends the program without the deferred calls.
 
-Twenty-four tasks of the plan are done (T01 to T23 and T58 in
+Twenty-five tasks of the plan are done (T01 to T24 and T58 in
 [PLAN.md, section 17](../PLAN.md#17-task-index)). They produced:
 
 | Part | Where | What it does today |
 | --- | --- | --- |
 | Build and CI | [build.zig](../build.zig), [mise.toml](../mise.toml), [ci.yml](../.github/workflows/ci.yml) | Builds `zgo` and `zgo-front`, runs the tests and the format checks on Linux x86_64 and macOS arm64. |
-| `zgo` command | [src/main.zig](../src/main.zig), [src/build.zig](../src/build.zig) | Builds an executable from a package and what it imports. Prints help, the versions of zgo, Zig, LLVM and Go, the GSIR of packages, and MIR from a file. |
+| `zgo` command | [src/main.zig](../src/main.zig), [src/build.zig](../src/build.zig) | Builds an executable from a package and what it imports. Prints help, the versions of zgo, Zig, LLVM and Go, the GSIR of packages, and the MIR of packages. |
 | LLVM binding | [src/codegen/llvm](../src/codegen/llvm) | Builds a module through the LLVM C API, verifies it, runs pass pipelines and writes object files, bitcode and textual IR. |
 | `zgo-front` | [frontend](../frontend) | Loads, parses and type-checks Go packages, reports their errors, builds their SSA form and writes it as GSIR. |
 | Run-pass harness | [test/harness.zig](../test/harness.zig), [test/run](../test/run) | Compares programs built with stock Go and with zgo. Those marked `unsupported` need something that zgo does not have yet, and the harness checks that `zgo build` refuses them. |
 | GSIR reader | [src/gsir](../src/gsir), [[gsir]] | Decodes, checks and prints the files that `zgo-front` writes. The note specifies them. |
 | Type descriptors | [src/lower/layout.zig](../src/lower/layout.zig), [src/codegen/llvm/descriptor.zig](../src/codegen/llvm/descriptor.zig), [runtime](../runtime), [[arc]] | Computes the memory layout of Go types and writes the descriptors that the runtime reads. The runtime can compare and hash values with them. |
-| MIR | [src/mir](../src/mir), [[mir]] | The form in which references are counted: data structures, text form, verifier and analyses. |
+| MIR | [src/mir](../src/mir), [[mir]] | The form in which references are counted: data structures, text form, verifier, analyses, and the pass that places the counts. |
 | Code generation | [src/lower/lower.zig](../src/lower/lower.zig), [src/codegen/llvm/function.zig](../src/codegen/llvm/function.zig), [[abi]] | Compiles functions with numbers, control flow, calls, closures, memory, strings, slices, interfaces and `defer`, by way of MIR, the checks that panic, and package-level variables. |
 | Runtime | [runtime](../runtime), [[abi]] | `libzgort.a`: the start of a program, `print`, new objects, slices, strings, method tables, comparisons and the messages of panics. |
 | ARC cost spike | [test/bench/arc-cost](../test/bench/arc-cost), [[arc-cost]] | Measures what reference counting costs on Go-shaped workloads, with a go/no-go recommendation. |

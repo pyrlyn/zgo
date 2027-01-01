@@ -34,6 +34,7 @@ repository as it is today; the design and the task list live in the plan.
 - [[arc-cost|Spike: the cost of ARC on Go-shaped workloads]]: the measurements of task T04 and
   what they mean for later tasks. The raw samples are in
   [docs/spikes/arc-cost](spikes/arc-cost).
+- [[counts|Counts of references]]: how many a program does, and what has made them fewer (task T24).
 - [[go-ssa-audit|Audit: go/ssa against the Go specification]]: where the SSA that the frontend builds differs from the
   language and from `gc`, and what zgo does about it (task T09).
 

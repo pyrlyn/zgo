@@ -394,7 +394,10 @@ use; everything else is optimization.
 
 ### 6.5 ARC optimizer
 
-Run in order, iterated to a fixpoint with a budget:
+T24 does 1 to 3 without a pass that removes counts: it finds out first what needs none
+([docs/mir.md](docs/mir.md#counts-that-are-not-needed)), which needs no search for pairs. 6 is not done: the heap gives
+the memory that was freed last to the next object of its class anyway
+([docs/perf/counts.md](docs/perf/counts.md#memory-that-is-used-again)). The full list:
 
 1. **Borrow inference** (Perceus/Lean): for each function, infer which
    parameters can stay borrowed and which results can be returned
@@ -1146,7 +1149,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 - [x] [T21](#t21-ownership-pass-insert-retains-and-releases-in-mir) Ownership pass: insert retains and releases in MIR ([#21](https://github.com/pyrlyn/zgo/issues/21)). Depends on: T20, T58
 - [x] [T22](#t22-counted-memory-operations-for-aggregates-and-globals) Counted memory operations for aggregates and globals ([#22](https://github.com/pyrlyn/zgo/issues/22)). Depends on: T21
 - [x] [T23](#t23-rc-debug-mode-leaks-double-frees-and-use-after-free) RC debug mode: leaks, double frees and use-after-free ([#23](https://github.com/pyrlyn/zgo/issues/23)). Depends on: T20
-- [ ] [T24](#t24-remove-redundant-reference-count-operations) Remove redundant reference-count operations ([#24](https://github.com/pyrlyn/zgo/issues/24)). Depends on: T21, T22, T23
+- [x] [T24](#t24-remove-redundant-reference-count-operations) Remove redundant reference-count operations ([#24](https://github.com/pyrlyn/zgo/issues/24)). Depends on: T21, T22, T23
 - [ ] [T25](#t25-escape-analysis-and-stack-promotion) Escape analysis and stack promotion ([#25](https://github.com/pyrlyn/zgo/issues/25)). Depends on: T21
 - [ ] [T26](#t26-non-atomic-counting-for-unshared-objects) Non-atomic counting for unshared objects ([#26](https://github.com/pyrlyn/zgo/issues/26)). Depends on: T24, T25, T60
 - [ ] [T27](#t27-weak-pointers-cleanups-and-finalizers) Weak pointers, cleanups and finalizers ([#27](https://github.com/pyrlyn/zgo/issues/27)). Depends on: T20

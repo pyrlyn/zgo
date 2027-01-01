@@ -703,3 +703,36 @@ b2:
 release %1
 resume
 }
+=== @"f": nothing keeps the objects of %3 on every way
+counted
+func @"f"(i1, ref borrowed) {
+b0(%0: i1, %1: ref borrowed):
+%2: i64 = int 1
+cond_br %0, then b1, else b2(%1)
+b1:
+%4: ref owned = alloc @"t", %2, 0
+br to b2(%4)
+b2(%3: ref borrowed):
+%5: i64 = load %3
+ret ()
+}
+=== @"f": %3 is used after its memory can have changed
+counted
+func @"g"() nounwind
+func @"f"(ref borrowed) {
+b0(%0: ref borrowed):
+%1: ref borrowed = load %0
+br to b1(%1)
+b1(%3: ref borrowed):
+call @"g", ()
+%2: i64 = load %3
+ret ()
+}
+=== @"f": the function can release what was there before
+counted
+func @"f"(ref borrowed) preserves {
+b0(%0: ref borrowed):
+%1: ref unmanaged = zero
+ref_store %1, %0
+ret ()
+}

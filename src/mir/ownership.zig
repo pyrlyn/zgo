@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const mir = @import("mir.zig");
+const borrow = @import("borrow.zig");
 const Graph = @import("../graph.zig").Graph;
 const Liveness = @import("liveness.zig").Liveness;
 const Allocator = std.mem.Allocator;
@@ -18,7 +19,8 @@ pub const Table = []const []const Value;
 
 /// What a value needs while something uses it: owned values, which are there
 /// for themselves, and results of `load`, which are only good until something can
-/// change the memory. Also an integer that becomes an address again needs what
+/// change the memory. So are borrowed parameters of blocks, which can come from a
+/// `load`. Also an integer that becomes an address again needs what
 /// the first address did.
 pub fn origins(arena: Allocator, f: *const Function, graph: Graph) Allocator.Error!Table {
     const addresses = try findAddresses(arena, f);
@@ -28,7 +30,8 @@ pub fn origins(arena: Allocator, f: *const Function, graph: Graph) Allocator.Err
     for (graph.order) |b| {
         const block = &f.blocks.items[b];
         for (block.params) |param| {
-            if (f.typeOf(param).kind == .owned) result[@backingInt(param)] = try arena.dupe(Value, &.{param});
+            const kind = f.typeOf(param).kind;
+            if (kind == .owned or (kind == .borrowed and b != 0)) result[@backingInt(param)] = try arena.dupe(Value, &.{param});
         }
         for (block.instructions.items) |in| for (in.results) |value| {
             const i = @backingInt(value);
@@ -95,35 +98,57 @@ fn merge(arena: Allocator, a: []const Value, b: []const Value) Allocator.Error![
 }
 
 /// The owned values that a value needs. A `load` needs those that keep the
-/// memory alive, unless it is in `promoted`, whose values own theirs.
+/// memory alive, unless it is in `promoted`, whose values own theirs. A borrowed
+/// parameter of a block needs what the values need that it can have.
 pub fn owners(arena: Allocator, f: *const Function, graph: Graph, from: Table, promoted: BitSet) Allocator.Error!Table {
     const result = try arena.alloc([]const Value, from.len);
     @memset(result, &.{});
-    // By the number of the `load`.
+    // By the number of the `load` or parameter.
     const memory = try arena.alloc([]const Value, from.len);
     @memset(memory, &.{});
-    for (graph.order) |b| {
-        const block = &f.blocks.items[b];
-        for (block.params) |param| result[@backingInt(param)] = from[@backingInt(param)];
-        for (block.instructions.items) |in| {
-            if (in.op == .load) memory[@backingInt(in.results[0])] = result[@backingInt(in.op.load.address)];
-            for (in.results) |value| {
-                var all: []const Value = &.{};
-                for (from[@backingInt(value)]) |*origin| {
-                    const i = @backingInt(origin.*);
-                    const is_owned = f.typeOf(origin.*).kind == .owned or promoted.isSet(i);
-                    all = try merge(arena, all, if (is_owned) origin[0..1] else memory[i]);
+    var edges: std.ArrayList(mir.Edge) = .empty;
+    // Until nothing new comes from behind in a loop.
+    var changed = true;
+    while (changed) {
+        changed = false;
+        for (graph.order) |b| {
+            const block = &f.blocks.items[b];
+            for (block.params) |param| result[@backingInt(param)] = try ownersOf(arena, f, from, promoted, memory, param);
+            for (block.instructions.items) |in| {
+                if (in.op == .load) memory[@backingInt(in.results[0])] = result[@backingInt(in.op.load.address)];
+                for (in.results) |value| result[@backingInt(value)] = try ownersOf(arena, f, from, promoted, memory, value);
+            }
+            edges.clearRetainingCapacity();
+            try block.terminator().op.edges(arena, &edges);
+            for (edges.items) |edge| {
+                const params = f.blocks.items[@backingInt(edge.block)].params;
+                for (edge.args, params[params.len - edge.args.len ..]) |arg, param| {
+                    if (f.typeOf(param).kind != .borrowed) continue;
+                    const known = &memory[@backingInt(param)];
+                    const all = try merge(arena, known.*, result[@backingInt(arg)]);
+                    if (all.len == known.len) continue;
+                    known.* = all;
+                    changed = true;
                 }
-                result[@backingInt(value)] = all;
             }
         }
     }
     return result;
 }
 
+fn ownersOf(arena: Allocator, f: *const Function, from: Table, promoted: BitSet, memory: Table, value: Value) Allocator.Error![]const Value {
+    var all: []const Value = &.{};
+    for (from[@backingInt(value)]) |*origin| {
+        const i = @backingInt(origin.*);
+        const is_owned = f.typeOf(origin.*).kind == .owned or promoted.isSet(i);
+        all = try merge(arena, all, if (is_owned) origin[0..1] else memory[i]);
+    }
+    return all;
+}
+
 /// Whether the operation can release what is in memory, so that no result of a
-/// `load` is good behind it.
-pub fn canRelease(m: *const Module, op: Op) bool {
+/// `load` is good behind it. The first `ref_store` to a place of a new object does not.
+fn canRelease(m: *const Module, op: Op) bool {
     return switch (op) {
         .ref_store, .ref_swap, .keep, .yield => true,
         else => if (signatureOf(m, op)) |signature| !signature.preserves else false,
@@ -233,26 +258,31 @@ pub fn findDoomed(arena: Allocator, f: *const Function, graph: Graph) Allocator.
     return doomed;
 }
 
-/// The results of `load` that something uses when the memory can have changed.
+/// The results of `load` and borrowed parameters of blocks that something uses when
+/// the memory can have changed.
 pub fn findExpired(arena: Allocator, m: *const Module, f: *const Function, graph: Graph, from: Table) Allocator.Error!BitSet {
     const count = f.values.items.len;
     var result: BitSet = try .initEmpty(arena, count);
     var loads: BitSet = try .initEmpty(arena, count);
-    for (f.blocks.items) |block| for (block.instructions.items) |in| {
-        if (in.op == .load and f.typeOf(in.results[0]).kind == .borrowed) loads.set(@backingInt(in.results[0]));
-    };
+    for (f.blocks.items, 0..) |block, b| {
+        if (b > 0) for (block.params) |param| if (f.typeOf(param).kind == .borrowed) loads.set(@backingInt(param));
+        for (block.instructions.items) |in| {
+            if (in.op == .load and f.typeOf(in.results[0]).kind == .borrowed) loads.set(@backingInt(in.results[0]));
+        }
+    }
     if (loads.findFirstSet() == null) return result;
     const live: Liveness = try .init(arena, f, graph, from);
     var used: BitSet = try .initEmpty(arena, count);
     var uses: std.ArrayList(Value) = .empty;
-    for (f.blocks.items, live.out) |block, out| {
+    const first_stores = try borrow.findFirstStores(arena, m, f, graph);
+    for (f.blocks.items, live.out, first_stores) |block, out, first| {
         used.unsetAll();
         for (out.items) |value| used.set(@backingInt(value));
         var i = block.instructions.items.len;
         while (i > 0) {
             i -= 1;
             const in = &block.instructions.items[i];
-            const releases = canRelease(m, in.op);
+            const releases = canRelease(m, in.op) and !(first.bit_length > 0 and first.isSet(i));
             // What a block gets from a call is used behind the call.
             var edges: std.ArrayList(mir.Edge) = .empty;
             try in.op.edges(arena, &edges);
@@ -283,32 +313,32 @@ pub fn insert(gpa: Allocator, m: *Module) Allocator.Error!void {
     for (m.functions.items) |*f| {
         if (f.blocks.items.len == 0) continue;
         _ = scratch.reset(.retain_capacity);
-        const arena = scratch.allocator();
-        // Nothing else says how long the objects live.
-        for (f.blocks.items[1..]) |block| for (block.params) |param| {
-            const kind = &f.values.items[@backingInt(param)].kind;
-            if (kind.* == .borrowed) kind.* = .owned;
-        };
-        const graph: Graph = try .init(arena, try f.successors(arena));
-        const from = try origins(arena, f, graph);
-        const promoted = try findExpired(arena, m, f, graph, from);
-        const all = try owners(arena, f, graph, from, promoted);
-        var inserter: Inserter = .{
-            .arena = arena,
-            .m = m,
-            .f = f,
-            .graph = graph,
-            .owners = all,
-            .live = try .init(arena, f, graph, all),
-            .promoted = promoted,
-            .definitions = try definitionsOf(arena, f),
-            .doomed = try findDoomed(arena, f, graph),
-            .starts = try arena.alloc([]const Instruction, f.blocks.items.len),
-            .marked = try .initEmpty(arena, f.values.items.len),
-        };
-        try inserter.run();
+        try insertIn(scratch.allocator(), m, f);
     }
     m.counted = true;
+}
+
+/// The same for one function.
+pub fn insertIn(arena: Allocator, m: *Module, f: *Function) Allocator.Error!void {
+    const graph: Graph = try .init(arena, try f.successors(arena));
+    try borrow.settle(arena, m, f, graph);
+    const from = try origins(arena, f, graph);
+    const promoted = try findExpired(arena, m, f, graph, from);
+    const all = try owners(arena, f, graph, from, promoted);
+    var inserter: Inserter = .{
+        .arena = arena,
+        .m = m,
+        .f = f,
+        .graph = graph,
+        .owners = all,
+        .live = try .init(arena, f, graph, all),
+        .promoted = promoted,
+        .definitions = try definitionsOf(arena, f),
+        .doomed = try findDoomed(arena, f, graph),
+        .starts = try arena.alloc([]const Instruction, f.blocks.items.len),
+        .marked = try .initEmpty(arena, f.values.items.len),
+    };
+    try inserter.run();
 }
 
 const Inserter = struct {

@@ -12,6 +12,7 @@ pub const write = text.write;
 pub const verify = @import("verify.zig").verify;
 pub const Liveness = @import("liveness.zig").Liveness;
 pub const ownership = @import("ownership.zig");
+pub const borrow = @import("borrow.zig");
 
 pub const Error = Allocator.Error || error{BadMir};
 
