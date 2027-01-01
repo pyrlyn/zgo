@@ -73,7 +73,7 @@ The others have no code yet, and a program that calls one cannot be built.
 | `internal/reflectlite` | Reads the descriptors of zgo. It has all functions that `errors`, `sort` and `context` use. If a program has this package, descriptors have the [[arc#Descriptors|data for reflection]]. |
 | `internal/sync` | Semaphores of zgo's runtime. `HashTrieMap`, which is `sync.Map`, is a [[sync#Pool and Map|map with a mutex]]. |
 | `internal/synctest` | There are no bubbles, so package `testing/synctest` does not work. |
-| `math` | `Sqrt`, `Floor`, `Ceil`, `Trunc` and `FMA` are instructions. `gc` makes one instruction of `x*y + z` on arm64, and zgo does not, so the last digit of other functions can differ. |
+| `math` | `Sqrt`, `Floor`, `Ceil` and `Trunc` are instructions, and `FMA` is one on arm64. `gc` makes one instruction of `x*y + z` on arm64, and zgo does not, so the last digit of other functions can differ. |
 | `math/big` | The functions that are assembly in stock Go call those in Go, which are slower. The package cannot be linked before `fmt`, which it needs. |
 | `strings` | A `Builder` has its own address to find out that it was copied. Here that is a number, because a reference to itself would be a cycle. |
 | `sync` | [[sync#Semaphores|Semaphores of zgo's runtime]]. `Pool` is a [[sync#Pool and Map|slice with a mutex]]. |

@@ -49,6 +49,8 @@ pub fn read(arena: Allocator, bytes: []const u8) Error!Functions {
             // The last functions have no lines, as the compiler has made them.
             break;
         };
+        // No trace has a function without lines. The next one can be in another section.
+        if (rows.items.len == 0) continue;
         const size = std.math.cast(u32, end - symbol.at) orelse return error.BadObject;
         try result.put(arena, symbol.name, .{ .size = size, .rows = rows.items });
     }
@@ -267,6 +269,11 @@ test "the line table has the numbers of all calls" {
         \\    call @"stop", (%0)
         \\    ret ()
         \\}
+        \\func shared @"shared"(i64) as "main.shared" !0:12:1 {
+        \\b0(%0: i64):
+        \\    call @"stop", (%0) !0:13:2
+        \\    ret ()
+        \\}
         \\func @"without_lines"(ref borrowed) -> (i64) nounwind {
         \\b0(%0: ref borrowed):
         \\    %1: i64 = call @"atomic:load.i64", (%0)
@@ -287,10 +294,13 @@ test "the line table has the numbers of all calls" {
         const codes = try read(arena, made.bytes);
         // The calls of `wrapper` are where that is called, if LLVM inlines it.
         const outer: []const [2]u32 = if (level == 0) &.{ .{ 9, 0 }, .{ 10, 0 }, .{ 8, 0 } } else &.{ .{ 9, 0 }, .{ 4, 1 }, .{ 5, 1 }, .{ 10, 0 }, .{ 8, 0 } };
-        const expected = [_]struct { []const u8, []const [2]u32 }{
+        const all = [_]struct { []const u8, []const [2]u32 }{
             .{ "inner", &.{ .{ 4, 0 }, .{ 5, 0 } } },
             .{ "outer", outer },
+            .{ "shared", &.{.{ 13, 0 }} },
         };
+        // Nothing uses the shared function, so LLVM removes it.
+        const expected = if (level == 0) all[0..] else all[0..2];
         try testing.expectEqual(expected.len, made.functions.len);
         for (expected, made.functions) |want, f| {
             try testing.expectEqualStrings(want[0], f.symbol);

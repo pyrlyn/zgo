@@ -5,6 +5,8 @@ type testedPackage struct {
 	path string
 	// excluded has the tests that do not run, and why.
 	excluded map[string]string
+	// excludedFiles has the files of tests that are left out, and why.
+	excludedFiles map[string]string
 	// isCyclic says that the tests leave cycles of references.
 	isCyclic bool
 }
@@ -22,7 +24,9 @@ var packages = []testedPackage{
 	{path: "unicode/utf8"},
 	{path: "unicode/utf16"},
 	{path: "strings"},
-	{path: "bytes"},
+	{path: "bytes", excludedFiles: map[string]string{
+		"boundary_test.go": "only for Linux, and needs package syscall, which has no code yet",
+	}},
 	{path: "strconv"},
 	{path: "sort"},
 	{path: "slices"},

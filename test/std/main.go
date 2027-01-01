@@ -98,6 +98,10 @@ func (g *generator) program(p testedPackage) error {
 		return err
 	}
 
+	isExcluded := func(name string) bool { return p.excludedFiles[name] != "" }
+	pkg.TestGoFiles = slices.DeleteFunc(pkg.TestGoFiles, isExcluded)
+	pkg.XTestGoFiles = slices.DeleteFunc(pkg.XTestGoFiles, isExcluded)
+
 	excluded := maps.Clone(p.excluded)
 	outside, err := parse(dir, pkg.XTestGoFiles)
 	if err != nil {
