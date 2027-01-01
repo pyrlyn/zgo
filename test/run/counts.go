@@ -195,10 +195,11 @@ func slices() {
 func moves() {
 	a, b := made("a"), made("b")
 	a.next, b.next = b, made("c")
-	a.next = a.next
-	*b = *b
+	sameA, sameB := a, b
+	a.next = sameA.next
+	*b = *sameB
 	a.list = []*node{b, nil, a.next.next}
-	a.list[0] = a.list[0]
+	a.list[0] = sameA.list[0]
 	copy(a.list, a.list)
 	spoil()
 	println(a.next.name, b.next.name, a.list[0].name, a.list[2].name)
@@ -222,7 +223,8 @@ func moves() {
 	big := []large{{last: a, any: a}, {any: square{number(5)}}}
 	a = nil
 	big[0], big[1] = big[1], big[0]
-	big[1], big[1] = big[1], big[1]
+	sameBig := big
+	big[1], big[1] = sameBig[1], sameBig[1]
 	spoil()
 	println(big[0].any.area(), big[1].last.name, big[1].any.area(), big[0].last == nil)
 	big[0].any, big[1].any = big[1].any, big[0].any
