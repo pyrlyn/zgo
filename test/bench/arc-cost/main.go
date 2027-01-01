@@ -292,6 +292,72 @@ func usage() (cpu time.Duration, peak int64) {
 	return time.Duration(u.Utime.Nano() + u.Stime.Nano()), peak
 }
 
+// replace and pass are the workloads of objects.zig.
+func replace(live, maxWords, operations int) uint64 {
+	objects := make([]*uint64, live)
+	r := random(1)
+	var sum uint64
+	for range operations {
+		number := r.next()
+		place := &objects[(number>>32)*uint64(live)>>32]
+		if *place != nil {
+			sum += **place
+		}
+		object := make([]uint64, 1+(number&0xffff)*uint64(maxWords)>>16)
+		object[0] = number
+		*place = &object[0]
+	}
+	return sum
+}
+
+type ring struct {
+	places [1024]*uint64
+	put    atomic.Uint64
+	_      [128]byte
+	got    atomic.Uint64
+	_      [128]byte
+}
+
+func (r *ring) produce(count uint64) {
+	numbers := random(1)
+	for i := range count {
+		number := numbers.next()
+		object := make([]uint64, 1+number&7)
+		object[0] = number
+		for r.got.Load()+uint64(len(r.places)) == i {
+			runtime.Gosched()
+		}
+		r.places[i%uint64(len(r.places))] = &object[0]
+		r.put.Store(i + 1)
+	}
+}
+
+func (r *ring) consume(count uint64) uint64 {
+	var sum uint64
+	for i := range count {
+		for r.put.Load() == i {
+			runtime.Gosched()
+		}
+		place := &r.places[i%uint64(len(r.places))]
+		sum += **place
+		*place = nil
+		r.got.Store(i + 1)
+	}
+	return sum
+}
+
+func pass(pairs, objects int) uint64 {
+	var group sync.WaitGroup
+	var total atomic.Uint64
+	for range pairs {
+		r := &ring{}
+		group.Go(func() { r.produce(uint64(objects)) })
+		group.Go(func() { total.Add(r.consume(uint64(objects))) })
+	}
+	group.Wait()
+	return total.Load()
+}
+
 func main() {
 	if len(os.Args) != 5 {
 		fmt.Fprintln(os.Stderr, "usage: main <workload> <variant> <a> <b>")
@@ -347,6 +413,15 @@ func main() {
 		} else {
 			sum = maps(a, b)
 		}
+	case "objects":
+		started()
+		sum = replace(a, 64, b)
+	case "large":
+		started()
+		sum = replace(a, 1<<17, b)
+	case "pass":
+		started()
+		sum = pass(a, b)
 	case "shared", "shared-block":
 		sum = shared(a, b, workload == "shared-block", started)
 	default:

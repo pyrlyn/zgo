@@ -17,6 +17,7 @@ comptime {
 test {
     _ = abi;
     _ = trace;
+    _ = @import("alloc/heap.zig");
     _ = @import("interface.zig");
     _ = @import("print.zig");
 }

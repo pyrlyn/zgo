@@ -514,6 +514,7 @@ test "generated types have the layouts and descriptors of stock Go" {
     _ = try run(arena, tmp.dir, &.{
         @import("test_options").zig_exe,
         "build-exe",
+        "-lc",
         "types.o",
         "again.o",
         "other.o",
