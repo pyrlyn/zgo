@@ -246,8 +246,10 @@ const Build = struct {
             return true;
         }
         try build.count(&lowered.module, build.prints_places and i == 0);
-        const made = try build.addObject(scratch, &lowered.module, lowered.types, build.options) orelse return false;
-        const list = try std.fmt.allocPrint(build.arena, "{s}$functions", .{build.packages.keys()[i]});
+        var options = build.options;
+        options.name = build.packages.keys()[i];
+        const made = try build.addObject(scratch, &lowered.module, lowered.types, options) orelse return false;
+        const list = try std.fmt.allocPrint(build.arena, "{s}$functions", .{options.name});
         var functions = table.make(scratch, &lowered.module, &made, list) catch |e| switch (e) {
             error.OutOfMemory => return e,
             error.BadObject => std.debug.panic("cannot read the object of {s}", .{list}),

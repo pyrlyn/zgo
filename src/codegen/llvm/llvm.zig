@@ -846,6 +846,17 @@ pub fn makeInternal(global: *Value) void {
     c.LLVMSetLinkage(global, .internal);
 }
 
+pub fn isInternal(global: *Value) bool {
+    return c.LLVMGetLinkage(global) == .internal;
+}
+
+/// Lets the other modules of the program use it with the name, which must be a new one.
+pub fn publish(global: *Value, name: []const u8) void {
+    c.LLVMSetValueName2(global, name.ptr, name.len);
+    c.LLVMSetLinkage(global, .external);
+    hide(global);
+}
+
 pub fn hide(global: *Value) void {
     c.LLVMSetVisibility(global, .hidden);
 }
