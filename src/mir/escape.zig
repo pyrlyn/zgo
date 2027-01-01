@@ -400,7 +400,7 @@ const Analysis = struct {
             .alloc, .stack => try a.add(in.results[0], a.one(ownOf(in.results[0]))),
             .address, .bytes, .inttoptr => try a.add(in.results[0], &.{outside}),
             .ptrtoint => |o| try a.leak(a.pointsOf(o.a), .converted),
-            .load => |o| {
+            inline .load, .take => |o| {
                 if (!a.hasReferences(in.results[0])) return;
                 for (a.addresses(o.address)) |location| try a.add(in.results[0], a.contentsOf(location));
             },
@@ -410,7 +410,7 @@ const Analysis = struct {
                 if (definition != null and definition.?.* == .function) return a.addCode(o.address, definition.?.function.function);
                 try a.storeIn(o.address, a.pointsOf(o.value));
             },
-            .ref_store => |o| try a.storeIn(o.address, a.pointsOf(o.value)),
+            inline .ref_store, .put => |o| try a.storeIn(o.address, a.pointsOf(o.value)),
             .ref_swap => |o| {
                 try a.storeIn(o.a, try a.contentsAt(o.b));
                 try a.storeIn(o.b, try a.contentsAt(o.a));

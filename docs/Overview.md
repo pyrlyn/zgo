@@ -20,11 +20,11 @@ It is licensed under the Apache License 2.0.
 
 > [!warning]
 > zgo compiles a small part of Go so far: `zgo build` works for programs of numbers, strings, slices, structs,
-> closures, interfaces, `defer` and `go` that print with `println`. Maps, `recover` and channels are missing, and with them
+> closures, interfaces, channels, `defer` and `go` that print with `println`. Maps, `select` and `recover` are missing, and with them
 > `fmt`, `os` and most of the standard library. Reference counts free the memory,
 > except that of cycles, and a panic ends the program without the deferred calls.
 
-Twenty-eight tasks of the plan are done (T01 to T25, T30, T31 and T58 in
+Twenty-nine tasks of the plan are done (T01 to T25, T30 to T32 and T58 in
 [PLAN.md, section 17](../PLAN.md#17-task-index)). They produced:
 
 | Part | Where | What it does today |
@@ -50,7 +50,7 @@ hold only a `.gitkeep` file. They mark the layout of
 ## Planned
 
 Everything else in the plan is not implemented: code for the other statements and for making objects, the ARC
-memory model, cycle detection and the opt-in cycle collector, channels, most of the standard library overlays, `zgo run` and
+memory model, cycle detection and the opt-in cycle collector, `select`, most of the standard library overlays, `zgo run` and
 `zgo test`, and C interop. [PLAN.md, section 14](../PLAN.md#14-milestones) gives the milestones
 and section 18 the tasks with their acceptance criteria. [[Architecture]] summarizes the planned
 pipeline.

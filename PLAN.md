@@ -657,9 +657,8 @@ overlays that call into it (§11.3).
 ### 9.3 Channels
 
 - `hchan` structure mirroring `gc`: lock, circular buffer, send/receive
-  wait queues of `sudog`s, `closed` flag. Element copies use the type's
-  copy function (retain on copy-in for managed element types; ownership
-  moves into the buffer and out to the receiver without extra RC).
+  wait queues, `closed` flag. Ownership of an element moves with its bytes,
+  into the buffer and out to the receiver, so nothing is counted.
 - Fast paths for unbuffered handoff directly into the parked receiver's
   stack slot, as in `gc`.
 - `close`, receive from closed channel, nil channel blocking, `len`/`cap`
@@ -1164,7 +1163,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 
 - [x] [T30](#t30-goroutine-stacks-and-context-switching) Goroutine stacks and context switching ([#30](https://github.com/pyrlyn/zgo/issues/30)). Depends on: T14
 - [x] [T31](#t31-multi-threaded-goroutine-scheduler) Multi-threaded goroutine scheduler ([#31](https://github.com/pyrlyn/zgo/issues/31)). Depends on: T30
-- [ ] [T32](#t32-channels) Channels ([#32](https://github.com/pyrlyn/zgo/issues/32)). Depends on: T22, T31
+- [x] [T32](#t32-channels) Channels ([#32](https://github.com/pyrlyn/zgo/issues/32)). Depends on: T22, T31
 - [ ] [T33](#t33-select) Select ([#33](https://github.com/pyrlyn/zgo/issues/33)). Depends on: T32
 - [ ] [T34](#t34-panic-recover-and-goexit-with-correct-releases) Panic, recover and Goexit with correct releases ([#34](https://github.com/pyrlyn/zgo/issues/34)). Depends on: T17, T21
 - [ ] [T35](#t35-maps) Maps ([#35](https://github.com/pyrlyn/zgo/issues/35)). Depends on: T16, T22

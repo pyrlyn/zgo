@@ -654,7 +654,12 @@ export fn zgo_yield() callconv(.c) void {
 
 /// A `select` without cases.
 export fn zgo_block() callconv(.c) noreturn {
-    park(.select_without_cases, &keepParked, null);
+    block(.select_without_cases);
+}
+
+/// Parks the current goroutine for ever.
+pub fn block(reason: Goroutine.Reason) noreturn {
+    park(reason, &keepParked, null);
     unreachable;
 }
 

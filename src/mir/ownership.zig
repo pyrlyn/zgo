@@ -223,7 +223,7 @@ pub fn consumed(arena: Allocator, m: *const Module, f: *const Function, in: *con
         } else false),
         .release => @memset(result, true),
         .transfer => result[0..2].* = .{ false, true },
-        .ref_store => result[0..2].* = .{ true, false },
+        .ref_store, .put => result[0..2].* = .{ true, false },
         .ret => for (result, f.signature.results) |*r, typed| {
             r.* = typed.kind == .owned;
         },
