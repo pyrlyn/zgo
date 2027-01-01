@@ -32,7 +32,7 @@ pub const Grown = extern struct { ptr: [*]const u8, cap: u64 };
 export fn zgo_grow(elem: *const Type, old: ?[*]u8, len: u64, cap: u64, count: u64) callconv(.c) Grown {
     // Both lengths are below 2^63, so the sum fits.
     const new_len = std.math.cast(i64, len + count) orelse tooLong();
-    defer memory.objects.release(@intFromPtr(old));
+    defer memory.objects().release(@intFromPtr(old));
     if (elem.size == 0) return .{ .ptr = memory.allocate(elem, 0), .cap = @intCast(new_len) };
     const wanted = bytesOf(elem, newCapacity(new_len, @intCast(cap))) orelse tooLong();
     const new_cap = roundUp(wanted, elem.pointer_bytes > 0) / elem.size;
@@ -97,7 +97,7 @@ export fn zgo_copy(elem: *const Type, to: ?[*]usize, from: ?[*]const usize, coun
             memory.retain(new);
             const old = to.?[i];
             to.?[i] = new;
-            memory.objects.release(old);
+            memory.objects().release(old);
         } else to.?[i] = new;
     }
 }
@@ -105,7 +105,7 @@ export fn zgo_copy(elem: *const Type, to: ?[*]usize, from: ?[*]const usize, coun
 /// The same for a source to which the caller gives up its reference. If that was
 /// the only one, the elements move.
 export fn zgo_move(elem: *const Type, to: ?[*]usize, from: ?[*]usize, count: u64) callconv(.c) void {
-    defer memory.objects.release(@intFromPtr(from));
+    defer memory.objects().release(@intFromPtr(from));
     if (!rc.isUnique(@intFromPtr(from))) return zgo_copy(elem, to, from, count);
     rc.check(@intFromPtr(to), count * elem.size);
     rc.check(@intFromPtr(from), count * elem.size);
@@ -113,7 +113,7 @@ export fn zgo_move(elem: *const Type, to: ?[*]usize, from: ?[*]usize, count: u64
         const old = to.?[i];
         to.?[i] = from.?[i];
         from.?[i] = 0;
-        if (elem.isReference(i)) memory.objects.release(old);
+        if (elem.isReference(i)) memory.objects().release(old);
     }
 }
 
@@ -123,7 +123,7 @@ export fn zgo_clear(elem: *const Type, elements: ?[*]usize, count: u64) callconv
     for (0..count * elem.size / abi.word) |i| {
         const old = elements.?[i];
         elements.?[i] = 0;
-        if (elem.isReference(i)) memory.objects.release(old);
+        if (elem.isReference(i)) memory.objects().release(old);
     }
 }
 

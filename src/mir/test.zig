@@ -672,6 +672,69 @@ test "counts in random functions are right" {
     }
 }
 
+test "every loop and every recursion lets other goroutines run" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const before_it =
+        \\func @"a"(i1) nounwind {
+        \\b0(%0: i1):
+        \\call @"b", (%0)
+        \\br to b1
+        \\b1:
+        \\cond_br %0, then b1, else b2
+        \\b2:
+        \\ret ()
+        \\}
+        \\func @"b"(i1) nounwind {
+        \\b0(%0: i1):
+        \\call @"a", (%0)
+        \\call @"c", (%0)
+        \\ret ()
+        \\}
+        \\func @"c"(i1) nounwind {
+        \\b0(%0: i1):
+        \\call @"d", (%0)
+        \\ret ()
+        \\}
+        \\func @"d"(i1) nounwind
+    ;
+    var m = try read(arena, before_it);
+    try mir.polls.insert(testing.allocator, &m);
+    const places = [_][]const bool{ &.{ false, true, false }, &.{true}, &.{false} };
+    for (places, m.functions.items[0..places.len]) |expected, f| {
+        for (expected, f.blocks.items) |is_expected, block| try testing.expectEqual(is_expected, block.instructions.items[0].op == .yield);
+    }
+
+    var prng: std.Random.DefaultPrng = .init(31);
+    for (0..2000) |_| {
+        _ = arena_state.reset(.retain_capacity);
+        m = .{ .arena = arena };
+        try addRandomFunction(&m, prng.random());
+        try mir.polls.insert(testing.allocator, &m);
+        _ = try read(arena, try print(arena, &m));
+        const f = for (m.functions.items) |*f| {
+            if (f.blocks.items.len > 0) break f;
+        } else unreachable;
+        // Without the blocks that have one, each block can come after all that lead to it.
+        const successors = try f.successors(arena);
+        const left = try arena.alloc(bool, successors.len);
+        for (left, f.blocks.items) |*is_left, block| is_left.* = block.instructions.items[0].op != .yield;
+        var changed = true;
+        while (changed) {
+            changed = false;
+            for (successors, left) |next, *is_left| {
+                if (!is_left.*) continue;
+                is_left.* = for (next) |to| {
+                    if (left[to]) break true;
+                } else false;
+                if (!is_left.*) changed = true;
+            }
+        }
+        try testing.expectEqual(null, std.mem.findScalar(bool, left, true));
+    }
+}
+
 /// Adds a function in which every value has references, and the ones that it calls.
 fn addRandomFunction(m: *mir.Module, random: std.Random) !void {
     const arena = m.arena;

@@ -107,6 +107,9 @@ A goroutine has a stack of 256 KiB, and that of `main` has 8 MiB. `-stack=1MiB` 
 `ZGOSTACK=1MiB` in the environment for one run, from 64 KiB to 1 GiB. A stack does not grow: a goroutine that needs more ends the
 program with the error `stack overflow` of stock Go. [[goroutines]] has the details.
 
+`GOMAXPROCS=4` in the environment sets how many goroutines can run at the same time, as in stock Go. The default is the number
+of CPUs.
+
 `zgo dump gsir` runs the `zgo-front` next to it on the packages, checks the [[gsir|GSIR]] files and
 prints their text form. Without packages it takes the one in the current directory, as the go
 command does. Build tags and an overlay come from `GOFLAGS`.

@@ -1,5 +1,5 @@
 //! Goroutines on their stacks. Each thread has a stack of the system, from which it
-//! resumes a goroutine until that parks. The scheduler (T31) will choose the next one.
+//! resumes a goroutine until that parks. The scheduler chooses the next one.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -17,6 +17,42 @@ pub const Goroutine = struct {
     /// What it needs to go on. Only for a parked one.
     saved: *Saved,
     state: enum { parked, running, ended } = .parked,
+    /// Where the thread goes on when it parks.
+    back: *Saved = undefined,
+
+    // The scheduler has the following ones.
+
+    /// Why it waits.
+    reason: Reason = .runnable,
+    /// What the thread does when the goroutine is parked. Then others may resume it.
+    unlock: ?*const fn (argument: ?*anyopaque) void = null,
+    unlock_argument: ?*anyopaque = null,
+    /// The next one in a list of goroutines that can run.
+    next: ?*Goroutine = null,
+    /// The one that was made before it, and the one after it.
+    older: ?*Goroutine = null,
+    newer: ?*Goroutine = null,
+    /// The `id` of the one that made it, and the address after the `go` statement. The
+    /// goroutine of `main` has none.
+    parent: u64 = 0,
+    created_at: usize = 0,
+
+    /// Its own and the one of the thread that runs it.
+    fiber: Fiber = undefined,
+    thread_fiber: Fiber = undefined,
+
+    /// The text is that of stock Go.
+    pub const Reason = enum {
+        runnable,
+        select_without_cases,
+
+        pub fn text(reason: Reason) []const u8 {
+            return switch (reason) {
+                .runnable => "runnable",
+                .select_without_cases => "select (no cases)",
+            };
+        }
+    };
 
     /// A parked goroutine that will call the function.
     pub fn init(stack: Stack, id: u64, function: *const fn (argument: ?*anyopaque) void, argument: ?*anyopaque) *Goroutine {
@@ -31,32 +67,61 @@ pub const Goroutine = struct {
             .argument = argument,
             .saved = saved,
         };
+        if (has_fibers) g.fiber = __tsan_create_fiber(0);
         return g;
+    }
+
+    /// For one that has ended. Its stack can be used again.
+    pub fn deinit(g: *Goroutine) void {
+        assert(g.state == .ended);
+        if (has_fibers) __tsan_destroy_fiber(g.fiber);
     }
 
     /// Runs the goroutine until it parks or ends. Only for the thread's own stack.
     pub fn @"resume"(g: *Goroutine) void {
-        assert(current == null and g.state == .parked);
+        assert(running == null and g.state == .parked);
         g.state = .running;
-        current = g;
-        // The goroutine has to go on in the same thread after `park`, as the compiler can
-        // keep the address of a variable of the thread. That is for T31.
-        switchTo(&thread, g.saved);
-        current = null;
+        running = g;
+        if (has_fibers) g.thread_fiber = __tsan_get_current_fiber();
+        switchTo(&g.back, g.saved, g.fiber);
+        running = null;
+    }
+
+    /// The frame from which a parked goroutine goes on.
+    pub fn frame(g: *const Goroutine) usize {
+        assert(g.state == .parked);
+        return g.saved.frame_pointer;
     }
 };
 
 /// The goroutine that the thread runs.
-pub threadlocal var current: ?*Goroutine = null;
-/// Where the thread goes on when the goroutine parks.
-threadlocal var thread: *Saved = undefined;
+threadlocal var running: ?*Goroutine = null;
+
+/// The goroutine that calls this, or null if a thread does on its own stack. It is not
+/// inlined: another thread can run the goroutine after `park`, and the compiler would
+/// keep the address of a variable of the first one.
+pub noinline fn current() ?*Goroutine {
+    return running;
+}
 
 /// Stops the current goroutine until something resumes it.
 pub fn park() void {
-    const g = current.?;
+    const g = current().?;
     g.state = .parked;
-    switchTo(&g.saved, thread);
+    leave(g);
 }
+
+fn leave(g: *Goroutine) void {
+    switchTo(&g.saved, g.back, g.thread_fiber);
+}
+
+/// ThreadSanitizer has to know which stack a thread uses.
+const has_fibers = builtin.sanitize_thread;
+const Fiber = if (has_fibers) *anyopaque else void;
+extern fn __tsan_get_current_fiber() callconv(.c) *anyopaque;
+extern fn __tsan_create_fiber(flags: c_uint) callconv(.c) *anyopaque;
+extern fn __tsan_destroy_fiber(fiber: *anyopaque) callconv(.c) void;
+extern fn __tsan_switch_to_fiber(fiber: *anyopaque, flags: c_uint) callconv(.c) void;
 
 /// What `change` keeps in the stack: the registers that a function must not change.
 const Saved = switch (builtin.cpu.arch) {
@@ -159,16 +224,17 @@ fn run() callconv(.c) noreturn {
         .x86_64 => asm volatile (".cfi_undefined %%rip"),
         else => comptime unreachable,
     };
-    const g = current.?;
+    const g = current().?;
     g.function(g.argument);
     g.state = .ended;
-    switchTo(&g.saved, thread);
+    leave(g);
     unreachable;
 }
 
 /// Goes on at `to`, after it has stored in `from` where this code goes on.
-fn switchTo(from: **Saved, to: *Saved) void {
+fn switchTo(from: **Saved, to: *Saved, fiber: Fiber) void {
     const call: *const fn (from: **Saved, to: *Saved) callconv(.c) void = @ptrCast(&change);
+    if (has_fibers) __tsan_switch_to_fiber(fiber, 0);
     call(from, to);
 }
 
@@ -182,7 +248,7 @@ const Adder = struct {
 
     fn add(argument: ?*anyopaque) void {
         const adder: *const Adder = @ptrCast(@alignCast(argument));
-        testing.expect(current.?.stack.contains(@frameAddress())) catch unreachable;
+        testing.expect(current().?.stack.contains(@frameAddress())) catch unreachable;
         const fraction = @as(f64, @floatFromInt(adder.amount)) / 4;
         recurse(adder, adder.rounds, fraction);
     }
@@ -216,10 +282,13 @@ test "goroutines keep what they have while others run" {
         while (left > 0) for (goroutines) |g| {
             if (g.state == .ended) continue;
             g.@"resume"();
-            try testing.expectEqual(null, current);
+            try testing.expectEqual(null, current());
             left -= @intFromBool(g.state == .ended);
         };
-        for (goroutines) |g| pool.give(g.stack);
+        for (goroutines) |g| {
+            g.deinit();
+            pool.give(g.stack);
+        }
     }
     try testing.expectEqual(expected, sum);
     try testing.expectEqual(goroutines.len, pool.count);

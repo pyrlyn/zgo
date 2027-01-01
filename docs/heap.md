@@ -40,7 +40,7 @@ compete for the same places in the processor's cache. The system only gives memo
 ## Caches
 
 A `Cache` allocates without locks and atomic instructions. It has a current span for each class and lists of others with
-room. Only one thread can use it at a time. The scheduler will give one to each P (T31); until then the program has one.
+room. Only one thread can use it at a time. [[goroutines#Scheduler|The scheduler]] gives one to each processor.
 
 - A new object takes the slot that was freed last, or else the next one that was never used. Memory that comes from the
   system for the first time is zero, and `allocate` says so, so that the runtime does not clear it again.
@@ -49,7 +49,7 @@ room. Only one thread can use it at a time. The scheduler will give one to each 
   list when its current span is full.
 - An empty span goes back to the free spans, unless it is the current one.
 
-A cache that does not allocate does not look at its list either. The scheduler has to call `collect` for a P that is idle.
+A cache that does not allocate does not look at its list either. The scheduler calls `collect` for a processor that gets idle, and once a second for those that are.
 
 ## Free spans
 
@@ -57,7 +57,7 @@ One lock protects the free spans. There are two kinds:
 
 - **Dirty** spans have memory of the system. They are used first.
 - **Returned** spans have none: the program has never used them, or they were free for a second. Then `madvise` gives the memory
-  back. That happens when another span is freed, so an idle program has to call `trim`, which is for the scheduler too.
+  back. That happens when another span is freed, so the scheduler calls `trim` once a second too.
 
 Neighbours of the same kind are joined. If no span is long enough, the heap asks the system for 64 MiB of addresses, or more for
 a larger object. It never gives addresses back. If there are none, it gives all dirty spans back, which joins them with the

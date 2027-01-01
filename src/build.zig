@@ -287,6 +287,7 @@ const Build = struct {
     /// what is wrong.
     fn addObject(build: *Build, scratch: Allocator, m: *mir.Module, types: ?Types, options: object.Options) !?object.Object {
         if (!m.counted) try build.count(m, false);
+        try mir.polls.insert(build.gpa, m);
         var problem: []const u8 = "";
         const made = object.make(scratch, build.gpa, m, types, options, &problem) catch |e| switch (e) {
             error.OutOfMemory => return e,

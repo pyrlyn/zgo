@@ -640,10 +640,12 @@ overlays that call into it (§11.3).
 - **GMP model** ported from `gc`: G (goroutine), M (OS thread), P (logical
   processor, `GOMAXPROCS`). Per-P run queues with work stealing, a global
   queue, `runnext` slot, spinning Ms.
-- **Preemption:** cooperative safepoints at function prologues (stack
-  probe doubles as a preemption check) and loop back-edges (decrementing
-  budget counter). Phase 2: signal-based async preemption at safepoints
-  recorded by the compiler.
+- **Preemption:** cooperative safepoints at the start of functions that can
+  call themselves and at loop back-edges. Each polls one global flag that a
+  monitor thread sets when a goroutine runs for more than 10 ms while others
+  wait (T31: a load and a branch need no register, which a budget counter
+  does). Phase 2: signal-based async preemption at safepoints recorded by the
+  compiler.
 - **Syscalls:** blocking syscalls hand off the P (`entersyscall` /
   `exitsyscall`), so other goroutines keep running.
 - **Netpoller:** kqueue (macOS/BSD), epoll (Linux), IOCP (Windows, later).

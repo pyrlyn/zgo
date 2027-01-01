@@ -116,7 +116,8 @@ fn isSupported(code: Code) bool {
         .makemap, .makechan => false,
         .lookup, .lookupok, .mapupdate => false,
         .recv, .recvok, .send, .select, .trysel => false,
-        .go, .panic => false,
+        .go => true,
+        .panic => false,
     };
 }
 
@@ -154,6 +155,9 @@ const Runtime = enum {
     zgo_runes_to_string,
     zgo_rune_to_string,
     zgo_print,
+    zgo_go,
+    zgo_go_of_nil,
+    zgo_block,
 
     fn signature(f: Runtime) mir.Signature {
         const f64s: []const mir.Typed = &.{ .{ .type = .f64 }, .{ .type = .f64 }, .{ .type = .f64 }, .{ .type = .f64 } };
@@ -172,9 +176,9 @@ const Runtime = enum {
             .zgo_itab => known(&.{ descriptor, descriptor }, &.{descriptor}),
             .zgo_make_slice => known(&.{ descriptor, size, size }, &.{object}),
             .zgo_grow => known(&.{ descriptor, object, size, size, size }, &.{ object, size }),
-            .zgo_copy => releasing(&.{ descriptor, address, address, size }),
-            .zgo_move => releasing(&.{ descriptor, address, object, size }),
-            .zgo_clear => releasing(&.{ descriptor, address, size }),
+            .zgo_copy => changing(&.{ descriptor, address, address, size }),
+            .zgo_move => changing(&.{ descriptor, address, object, size }),
+            .zgo_clear => changing(&.{ descriptor, address, size }),
             .zgo_check_unsafe => known(&.{ size, size, size, int }, &.{}),
             .memcmp => known(&.{ address, address, size }, &.{int}),
             .zgo_equal => known(&.{ descriptor, address, address }, &.{int}),
@@ -188,6 +192,8 @@ const Runtime = enum {
             .zgo_runes_to_string => known(&.{ address, size }, &.{ object, size }),
             .zgo_rune_to_string => known(&.{size}, &.{ object, size }),
             .zgo_print => known(&.{ address, size, int }, &.{}),
+            .zgo_go => changing(&.{object}),
+            .zgo_go_of_nil, .zgo_block => panic(&.{}),
         };
     }
 
@@ -196,8 +202,8 @@ const Runtime = enum {
         return .{ .params = params, .results = results, .nounwind = true, .c_abi = true, .preserves = true };
     }
 
-    /// One that changes memory with references.
-    fn releasing(params: []const mir.Typed) mir.Signature {
+    /// One that changes memory with references, or lets another goroutine do it.
+    fn changing(params: []const mir.Typed) mir.Signature {
         return .{ .params = params, .nounwind = true, .c_abi = true };
     }
 
@@ -569,6 +575,7 @@ const Body = struct {
         const f = body.f;
         for (f.blocks) |block| for (block) |in| {
             body.moveOn(in);
+            if (isEndless(in.op)) break;
             if (!isSupported(in.op)) return body.l.unsupported("{t}", .{in.op});
         };
         body.firsts = try body.scratch.alloc(u32, f.blocks.len);
@@ -738,12 +745,21 @@ const Body = struct {
             body.moveOn(in.*);
             body.b.pos = mirPosition(in.pos);
             body.next = next;
+            if (isEndless(in.op)) {
+                _ = try body.callRuntime(.zgo_block, &.{});
+                return body.end(.@"unreachable");
+            }
             const values = try body.instruction(in);
             if (in.type == .none) continue;
             body.locals[next] = values;
             if (isNotNull(in.op)) body.not_null.set(next);
             next += 1;
         }
+    }
+
+    /// A `select` without cases, which waits forever. go/ssa adds a panic.
+    fn isEndless(op: gsir.Op) bool {
+        return op == .select and op.select.len == 0;
     }
 
     /// Whether the instruction gives an address that is not null. If it has an
@@ -935,6 +951,7 @@ const Body = struct {
             .extract => |o| return body.locals[o.x.index()][o.index..][0..1],
             .call => |call| return body.callFunction(call, in.type),
             .@"defer" => try body.deferCall(in),
+            .go => try body.goCall(in),
             .rundefers => try body.runDeferred(),
 
             .jump => |to| try body.end(.{ .br = .{ .to = try body.edge(to) } }),
@@ -2169,16 +2186,39 @@ const Body = struct {
         try body.store(record, list);
     }
 
+    /// Starts a goroutine. What it needs is in a record, which belongs to it.
+    fn goCall(body: *Body, in: *const gsir.Instruction) Error!void {
+        switch (in.op.go.callee) {
+            .invoke => |invoke| try body.checkInterface(invoke.value),
+            // gc wraps all other calls in a function that is not nil, so those fail in the
+            // new goroutine.
+            .value => |callee| if (callee.kind() == .local and !body.not_null.isSet(callee.index())) check: {
+                const func = body.l.file.typ(body.l.file.underlying(body.typeOf(callee))).func;
+                if (func.params.len + func.results.len > 0) break :check;
+                const is_nil = try body.add(.{ .eq = .{ .a = try body.value(callee), .b = try body.add(.zero, .ref) } }, .i1);
+                try body.failIf(is_nil, .zgo_go_of_nil, &.{});
+            },
+            .builtin => {},
+        }
+        const captures = try Closures.capturesOf(body.scratch, in);
+        const t = body.l.closures.records.get(in).?;
+        const offsets = body.l.layouts.of(t).offsets;
+        const record = try body.new(t);
+        try body.store(try body.add(.{ .function = .{ .function = try body.recordFunction(in, captures, offsets[1..]) } }, .ptr), record);
+        for (captures, offsets[1..]) |operand, bytes| try body.store(try body.value(operand), try body.offset(record, bytes));
+        _ = try body.callRuntime(.zgo_go, &.{record});
+    }
+
     /// The function that makes the call of a record. It gets the record as other
-    /// functions get a closure object.
+    /// functions get a closure object, or for good from the runtime.
     fn recordFunction(body: *Body, in: *const gsir.Instruction, captures: []const Operand, offsets: []const u64) Error!mir.FunctionIndex {
         const l = body.l;
         const parent = l.module.functionAt(body.b.function);
         // No other name in a program ends like that.
-        const name = try std.fmt.allocPrint(l.module.arena, "{s}$defer{d}", .{ parent.name, body.record_functions });
+        const name = try std.fmt.allocPrint(l.module.arena, "{s}${t}{d}", .{ parent.name, in.op, body.record_functions });
         body.record_functions += 1;
         const shared = parent.shared;
-        const signature = try l.closureSignature(.{ .params = &.{}, .results = &.{}, .variadic = false });
+        const signature = if (in.op == .go) Runtime.changing(&.{.{ .type = .ref, .kind = .owned }}) else try l.closureSignature(.{ .params = &.{}, .results = &.{}, .variadic = false });
         const code = try l.module.addFunction(name, signature);
         l.module.functionAt(code).shared = shared;
 
@@ -2205,7 +2245,7 @@ const Body = struct {
         }
         // An operand can be there twice.
         for (values, captures) |*v, operand| std.mem.swap([]const Value, v, &body.locals[operand.index()]);
-        _ = try body.callFunction(in.op.@"defer".call, .none);
+        _ = try body.callFunction(Closures.callOf(in), .none);
         var i = values.len;
         while (i > 0) {
             i -= 1;
@@ -2429,8 +2469,9 @@ test "a variable that is somewhere else or has files is not supported yet" {
 test "an instruction that is not supported yet gives an error that names it" {
     inline for (@typeInfo(gsir.Op).@"union".field_names) |name| {
         if (comptime isSupported(@field(Code, name))) continue;
-        // `lower` does not look at the operands.
-        try expectUnsupported(name, &.{.{ .pos = test_pos, .op = @unionInit(gsir.Op, name, undefined) }});
+        // `lower` does not look at the operands, only whether a `select` has cases.
+        const operands = if (comptime std.mem.eql(u8, name, "select")) &.{undefined} else undefined;
+        try expectUnsupported(name, &.{.{ .pos = test_pos, .op = @unionInit(gsir.Op, name, operands) }});
     }
 }
 

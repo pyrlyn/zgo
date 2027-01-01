@@ -165,6 +165,31 @@ pub fn build(b: *std.Build) void {
     goroutines_debug.has_side_effects = true;
     test_step.dependOn(&goroutines_debug.step);
 
+    const scheduler_step = b.step("scheduler", "Run many goroutines in several threads, with and without ThreadSanitizer");
+    for ([_]bool{ false, true }) |sanitize| {
+        const scheduler = b.addExecutable(.{ .name = if (sanitize) "scheduler-tsan" else "scheduler", .root_module = b.createModule(.{
+            .root_source_file = b.path("test/scheduler/main.zig"),
+            .target = target,
+            .optimize = .ReleaseSafe,
+            .link_libc = true,
+            .sanitize_thread = sanitize,
+            .imports = &.{.{ .name = "runtime", .module = b.createModule(.{ .root_source_file = b.path("runtime/runtime.zig") }) }},
+        }) });
+        for ([_][]const u8{ "1", "2", "8" }) |processors| {
+            const run = b.addRunArtifact(scheduler);
+            run.addArg(processors);
+            run.has_side_effects = true;
+            scheduler_step.dependOn(&run.step);
+        }
+        if (!sanitize) {
+            const run = b.addRunArtifact(scheduler);
+            run.addArgs(&.{ "8", "switch" });
+            run.has_side_effects = true;
+            b.step("scheduler-cost", "Print what the scheduler needs for a goroutine").dependOn(&run.step);
+        }
+    }
+    test_step.dependOn(scheduler_step);
+
     const debug_test = std.Build.Step.Run.create(b, "zgo build -g");
     debug_test.step.dependOn(b.getInstallStep());
     debug_test.addFileArg(b.path("test/debug/test.sh"));

@@ -81,7 +81,7 @@ pub fn isSupported(op: std.meta.Tag(mir.Op)) bool {
         .call, .call_indirect, .br, .cond_br, .@"switch", .ret, .@"unreachable" => true,
         .address, .bytes, .function, .stack, .local, .alloc, .offset, .load, .store, .move, .clear => true,
         .retain, .retain_n, .transfer, .release, .ref_store, .ref_swap, .keep => true,
-        .yield => false,
+        .yield => true,
         .@"resume", .invoke, .invoke_indirect, .nil_check, .bounds_check => false,
     };
 }
@@ -139,8 +139,8 @@ const Generator = struct {
         return result;
     }
 
-    /// A function of the runtime for objects.
-    fn runtimeFunction(g: *Generator, which: enum { zgo_alloc, zgo_retain, zgo_release, zgo_check }) *llvm.Value {
+    /// A function of the runtime for objects or goroutines.
+    fn runtimeFunction(g: *Generator, which: enum { zgo_alloc, zgo_retain, zgo_release, zgo_check, zgo_yield }) *llvm.Value {
         const pointer = g.context.pointerType();
         const size = g.context.intType(64);
         const name = @tagName(which);
@@ -148,10 +148,14 @@ const Generator = struct {
             .zgo_alloc => llvm.functionType(pointer, &.{ pointer, size }),
             .zgo_retain, .zgo_check => llvm.functionType(g.context.voidType(), &.{ pointer, size }),
             .zgo_release => llvm.functionType(g.context.voidType(), &.{pointer}),
+            .zgo_yield => llvm.functionType(g.context.voidType(), &.{}),
         });
         // `zgo_alloc` ends the program if there is no memory, and none of them
-        // calls a function of the program.
+        // calls a function of the program. What runs in other goroutines meanwhile
+        // has its own stack.
         g.context.promise(function, .nounwind);
+        // At most some calls in 10 ms, so the way around it has to be the fast one.
+        if (which == .zgo_yield) g.context.promise(function, .cold);
         return function;
     }
 
@@ -433,6 +437,21 @@ const Body = struct {
         b.moveTo(after);
     }
 
+    /// Calls the scheduler if it wants that of some goroutine.
+    fn yield(body: *Body) void {
+        const b = body.b;
+        const word = body.g.context.intType(32);
+        const name = "zgo_late_processors";
+        const late = b.loadAtomic(word, body.g.module.find(name) orelse body.g.module.addVariable(name, word, 4));
+        const call = b.addBlock(body.function, "");
+        const after = b.addBlock(body.function, "");
+        b.condBr(b.icmp(.ne, late, llvm.constInt(word, 0)), call, after);
+        b.moveTo(call);
+        _ = b.call(body.g.runtimeFunction(.zgo_yield), &.{});
+        b.br(after);
+        b.moveTo(after);
+    }
+
     /// Writes a value to memory, and releases the one that was there.
     fn replace(body: *Body, in: *const mir.Instruction, v: mir.Value, address: *llvm.Value) void {
         const t = body.f.typeOf(v).type;
@@ -567,6 +586,7 @@ const Body = struct {
             },
             // Only for the passes on MIR.
             .keep => return,
+            .yield => return body.yield(),
             // Already in the entry block.
             .stack => return,
             .local => |o| {

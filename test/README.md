@@ -30,7 +30,8 @@ directive per line:
 | --- | --- |
 | `// exit: 2` | The expected exit code. The default is 0. |
 | `// opt: 0 2` | The optimization levels, from 0 to 3. The default is `0 2`. |
-| `// stderr` | Compare stderr too. In a stack trace, only the functions, files and lines count. |
+| `// stderr` | Compare stderr too. In a stack trace, only the functions, files and lines count, and which goroutine is the first. |
+| `// processors: 1` | The value of `GOMAXPROCS`. The default is that of the machine. |
 | `// cyclic` | The program leaks reference cycles, and `-rcdebug` must report them. All others fail if objects are left when they end, which `ZGODEBUG=leakcheck=1` finds too. |
 | `// unsupported: <reason>` | `zgo build` must refuse the program with a message. |
 | `// differs: <reason>` | zgo behaves differently on purpose (`PLAN.md`, section 10). Its output must match `<program>.stdout` and, with `// stderr`, `<program>.stderr`; for example, `map.go.stdout`. |

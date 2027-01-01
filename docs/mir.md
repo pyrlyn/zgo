@@ -192,7 +192,7 @@ An address is a `ptr` or a `ref`. The operations borrow it, and it must not be n
 | --- | --- | --- |
 | `call @"f", (%a, ...)` | calls a function that is `nounwind` | as in the signature |
 | `call_indirect %f, (%a, ...) SIGNATURE` | calls the code at a `ptr` | as in the signature |
-| `yield` | lets the scheduler run other goroutines | no references |
+| `yield` | lets the scheduler run other goroutines if they wait for too long ([[goroutines#Preemption]]) | no references |
 
 A signature is `(T, ...) -> (T, ...)`. `nounwind` behind it means that no panic leaves the function, and `noreturn` that
 it does not return. `c_abi` stands for the calling convention of C, which the functions of the runtime have; the others

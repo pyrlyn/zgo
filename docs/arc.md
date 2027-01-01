@@ -117,7 +117,7 @@ a large object, and keeps the rest:
 - The next `zgo_release` that frees something goes on, with the same budget.
 - Every new object goes on with 100, and with two for each word that it has itself if it can have references. So a program that
   replaces its objects all the time frees them at least as fast as it makes them.
-- The scheduler will do it for a P that is idle (T31).
+- A processor of [[goroutines#Scheduler|the scheduler]] does it before it gets idle.
 
 `ZGODEBUG=releasebudget=N` in the environment of a program sets another budget, and 0 means no limit.
 
@@ -127,7 +127,7 @@ there is a collector for those. The variables are cleared by a function that the
 programs in `test/run` run like that, unless they say that they are `cyclic`. [[#Debugging|`-rcdebug`]] says which objects are left.
 
 **Threads.** `Objects` has the cache of the heap, the list and a counter of the objects that exist. Only one thread can use it at
-a time, and the scheduler will give one to each P. Objects can be released by any of them. A pointer that two threads read and write
+a time, and the scheduler gives one to each processor. Objects can be released by any of them. A pointer that two threads read and write
 without a lock is not safe yet ([PLAN.md, section 6.7](../PLAN.md#67-concurrency-and-races), T60).
 
 ## Moves
