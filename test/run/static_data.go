@@ -1,3 +1,5 @@
+// stderr
+
 // Objects that are static data get references when the program runs, and the
 // leak check has to find all of those released.
 package main

@@ -1,4 +1,5 @@
 // processors: 1
+// stderr
 
 // A goroutine that never waits does not keep timers waiting.
 package main

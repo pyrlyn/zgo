@@ -1,3 +1,5 @@
+// stderr
+
 // Sorting slices of any type, for which package sort needs reflection.
 package main
 

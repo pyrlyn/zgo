@@ -1,3 +1,5 @@
+// stderr
+
 // The timers of package runtime, with the names under which package time uses them.
 package main
 

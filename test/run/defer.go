@@ -1,3 +1,5 @@
+// stderr
+
 // Deferred calls on the normal way out of a function: their order, when their
 // operands are evaluated, and what they change.
 package main

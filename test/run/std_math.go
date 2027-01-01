@@ -1,3 +1,5 @@
+// stderr
+
 // Package math has no assembly here. Stock Go joins some multiplications and additions on
 // arm64, so only the results of single operations have the same bits.
 package main

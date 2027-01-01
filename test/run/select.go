@@ -1,4 +1,5 @@
 // processors: 8
+// stderr
 
 // `select` with values, references, closed and nil channels, and several goroutines.
 package main

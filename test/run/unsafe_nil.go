@@ -1,3 +1,5 @@
+// stderr
+
 // A small address that package unsafe has made of nil is a nil pointer, too.
 package main
 

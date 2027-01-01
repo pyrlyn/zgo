@@ -1,3 +1,5 @@
+// stderr
+
 // Objects that can be on the stack, and those that look like it. test/objects has where zgo puts them.
 package main
 

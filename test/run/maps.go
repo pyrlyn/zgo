@@ -1,3 +1,5 @@
+// stderr
+
 // Maps with many types of keys and elements, and loops over maps that change.
 package main
 

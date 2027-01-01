@@ -1,3 +1,5 @@
+// stderr
+
 // Package errors finds errors with the types that reflection reads.
 package main
 

@@ -1,4 +1,5 @@
 // processors: 1
+// stderr
 
 // A loop or a recursion without an end must not keep the only processor.
 package main
