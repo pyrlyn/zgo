@@ -31,6 +31,7 @@ extern fn zgo_test_parts(i64, f64) i64;
 extern fn zgo_test_shift(i64, i64) i64;
 extern fn zgo_test_data(i64) i64;
 extern fn zgo_test_counts([*]u8) [*]u8;
+extern fn zgo_test_yield(i64) i64;
 
 const kinds = 12;
 const edges = 16;
@@ -87,14 +88,15 @@ pub fn main(init: std.process.Init) !void {
     try std.testing.expectEqual(7 - 3, zgo_test_parts(-3, 7.5));
     try std.testing.expectEqual(2_064_192, zgo_test_shift(0x81, 9));
     for (1..3) |i| try std.testing.expectEqual(@as(i64, @intCast(1000 + 5 * i - 2 + 's' + 30)), zgo_test_data(5));
+    try std.testing.expectEqual(5, zgo_test_yield(5));
 
     const memory = @import("runtime").memory;
     const object = memory.allocate(&memory.no_references, 8);
     try std.testing.expectEqual(object, zgo_test_counts(object));
-    memory.objects.release(@intFromPtr(object));
-    try std.testing.expectEqual(1, memory.objects.live);
-    memory.objects.release(@intFromPtr(object));
-    try std.testing.expectEqual(0, memory.objects.live);
+    memory.objects().release(@intFromPtr(object));
+    try std.testing.expectEqual(1, memory.objects().live);
+    memory.objects().release(@intFromPtr(object));
+    try std.testing.expectEqual(0, memory.objects().live);
 }
 
 /// Calls the function with every list of numbers below the limits.

@@ -1,6 +1,7 @@
 //! The types of closure objects: a struct with the address of the code, and
-//! the captured values behind it. A record of a deferred call is one too, and
-//! the first value that it captures is the next record.
+//! the captured values behind it. A record of a call that a `defer` or a `go`
+//! makes later is one too. The first value that one of a `defer` captures is the
+//! next record.
 
 const std = @import("std");
 const gsir = @import("../gsir/gsir.zig");
@@ -14,7 +15,7 @@ pub const Closures = struct {
     file: *const gsir.File,
     /// By the number of the function. `none` if it captures nothing.
     types: []const TypeIndex,
-    /// By the `defer` whose calls need records.
+    /// By the `defer` or `go` whose calls need records.
     records: std.AutoHashMapUnmanaged(*const Instruction, TypeIndex),
 
     pub fn init(arena: Allocator, file: *const gsir.File) Allocator.Error!Closures {
@@ -33,9 +34,10 @@ pub const Closures = struct {
             for (try findRecords(arena, f)) |in| {
                 const locals = try f.localTypes(arena, file);
                 const operands = try capturesOf(arena, in);
-                const captured = try arena.alloc(TypeIndex, 1 + operands.len);
-                captured[0] = .unsafe_pointer;
-                for (captured[1..], operands) |*of, operand| of.* = locals[operand.index()];
+                const has_next = in.op == .@"defer";
+                const captured = try arena.alloc(TypeIndex, @intFromBool(has_next) + operands.len);
+                if (has_next) captured[0] = .unsafe_pointer;
+                for (captured[captured.len - operands.len ..], operands) |*of, operand| of.* = locals[operand.index()];
                 try objects.append(arena, .{ .captures = captured, .record = in });
             }
         }
@@ -96,11 +98,20 @@ pub const Closures = struct {
         record: ?*const Instruction = null,
     };
 
-    /// The local operands of a deferred call. Those of other kinds are the
+    /// What a `defer` or a `go` calls.
+    pub fn callOf(in: *const Instruction) gsir.Op.Call {
+        return switch (in.op) {
+            .@"defer" => |d| d.call,
+            .go => |call| call,
+            else => unreachable,
+        };
+    }
+
+    /// The local operands of such a call. Those of other kinds are the
     /// same everywhere.
     pub fn capturesOf(arena: Allocator, in: *const Instruction) Allocator.Error![]const gsir.Operand {
         var operands: std.ArrayList(gsir.Operand) = .empty;
-        try gsir.Op.uses(.{ .call = in.op.@"defer".call }, arena, &operands);
+        try gsir.Op.uses(.{ .call = callOf(in) }, arena, &operands);
         var count: usize = 0;
         for (operands.items) |operand| {
             if (operand.kind() != .local) continue;
@@ -122,7 +133,7 @@ pub const Closures = struct {
 
     /// Each `defer` whose number of calls is not known, and all others of a
     /// function that has one, as there is one order for the calls. Also those
-    /// that put a call on the list of another function.
+    /// that put a call on the list of another function, and each `go`.
     fn findRecords(arena: Allocator, f: *const gsir.Function) Allocator.Error![]const *const Instruction {
         var all: std.ArrayList(*const Instruction) = .empty;
         var others: std.ArrayList(*const Instruction) = .empty;
@@ -132,6 +143,7 @@ pub const Closures = struct {
                 try others.append(arena, in);
                 has_list = has_list or try isInCycle(arena, f, @intCast(i));
             },
+            .go => try all.append(arena, in),
             .call => |call| has_list = has_list or (call.callee == .builtin and call.callee.builtin == .deferstack),
             else => {},
         };

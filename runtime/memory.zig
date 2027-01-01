@@ -8,8 +8,13 @@ const Type = abi.Type;
 /// What a program can address. No object is larger.
 pub const max_size = 1 << 48;
 
-/// The scheduler (T31) will give each P one. Until then a program has one thread.
-pub var objects: rc.Objects = .{};
+/// Those of the processor that the thread has (see sched/scheduler.zig).
+threadlocal var own: *rc.Objects = &first;
+/// For code that runs without the scheduler, such as tests.
+var first: rc.Objects = .{};
+
+/// How much one release may do, for all `Objects`.
+pub var budget: u64 = rc.Objects.default_budget;
 
 /// Whether a program that comes to its end has to have freed all objects.
 pub var finds_leaks = false;
@@ -37,11 +42,22 @@ pub const no_references: Type = .{
     .reflection = null,
 };
 
+/// Another thread can run a goroutine after it has parked, so nothing may keep the
+/// result until then.
+pub fn objects() *rc.Objects {
+    return own;
+}
+
+/// What the thread that calls this uses from now on.
+pub fn use(of: *rc.Objects) void {
+    own = of;
+}
+
 /// A new object with so many bytes for values of the type, all zero.
 pub fn allocate(t: *const Type, size: u64) [*]u8 {
     if (size == 0) return @ptrCast(&nothing);
     if (size > max_size) outOfMemory();
-    return objects.allocate(t, size) orelse outOfMemory();
+    return objects().allocate(t, size) orelse outOfMemory();
 }
 
 /// Takes the settings of the heap from `name=value,...`. What it does not know is
@@ -53,8 +69,8 @@ pub fn configure(settings: []const u8) void {
         if (std.mem.eql(u8, name, "leakcheck")) finds_leaks = std.mem.eql(u8, value, "1");
         if (std.mem.eql(u8, name, "rccounts")) prints_counts = std.mem.eql(u8, value, "1");
         if (!std.mem.eql(u8, name, "releasebudget")) continue;
-        const budget = std.fmt.parseInt(u64, value, 10) catch continue;
-        objects.budget = if (budget == 0) std.math.maxInt(u64) else budget;
+        const number = std.fmt.parseInt(u64, value, 10) catch continue;
+        budget = if (number == 0) std.math.maxInt(u64) else number;
     }
 }
 
@@ -93,15 +109,15 @@ export fn zgo_retain(address: usize, n: u64) callconv(.c) void {
 }
 
 export fn zgo_release(address: usize) callconv(.c) void {
-    objects.release(address);
+    objects().release(address);
 }
 
 test configure {
-    defer objects.budget = rc.Objects.default_budget;
+    defer budget = rc.Objects.default_budget;
     configure("other=1,releasebudget=5,releasebudget=x,releasebudget,=,");
-    try std.testing.expectEqual(5, objects.budget);
+    try std.testing.expectEqual(5, budget);
     configure("releasebudget=0");
-    try std.testing.expectEqual(std.math.maxInt(u64), objects.budget);
+    try std.testing.expectEqual(std.math.maxInt(u64), budget);
 }
 
 test "objects without bytes are aligned like the others" {

@@ -1,6 +1,6 @@
 //! Stacks of goroutines. A stack is a fixed range of addresses, and the system gives
 //! memory to a page of it when something first uses the page. Stacks never move, so
-//! addresses in them stay valid. Only one thread can use a pool so far.
+//! addresses in them stay valid. Only one thread can use a pool at a time.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -10,7 +10,7 @@ const assert = std.debug.assert;
 const is_darwin = builtin.os.tag.isDarwin();
 
 /// So many of the free stacks keep their memory.
-const max_warm = 16;
+const max_warm = 256;
 /// The pool gets addresses for about so many bytes of stacks at once.
 const area_size = 64 << 20;
 

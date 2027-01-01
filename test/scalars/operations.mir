@@ -103,3 +103,10 @@ b0(%0: ref borrowed):
     release %2
     ret (%3)
 }
+
+// Nothing is late, so this does not call the scheduler. Programs in test/run do.
+func @"zgo_test_yield"(i64) -> (i64) nounwind c_abi {
+b0(%0: i64):
+    yield
+    ret (%0)
+}

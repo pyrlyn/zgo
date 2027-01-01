@@ -746,6 +746,13 @@ pub const Builder = struct {
         return c.LLVMBuildLoad2(builder.handle, value_type, pointer, name);
     }
 
+    /// Reads what other threads can change at any time.
+    pub fn loadAtomic(builder: Builder, value_type: *Type, pointer: *Value) *Value {
+        const value = builder.load(value_type, pointer, "");
+        c.LLVMSetOrdering(value, .monotonic);
+        return value;
+    }
+
     pub fn store(builder: Builder, value: *Value, pointer: *Value) void {
         _ = c.LLVMBuildStore(builder.handle, value, pointer);
     }

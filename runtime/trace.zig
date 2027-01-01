@@ -4,6 +4,8 @@
 const std = @import("std");
 const abi = @import("abi.zig");
 const goroutine = @import("sched/goroutine.zig");
+const Goroutine = goroutine.Goroutine;
+const Stack = @import("sched/stack.zig").Stack;
 const Writer = std.Io.Writer;
 
 /// The functions of the program, which entry.zig sets.
@@ -15,18 +17,24 @@ const max_calls = 50;
 /// Prints the calls that led to the frame `first`, as an uncaught panic does. Only
 /// goroutines have traces.
 pub fn print(w: *Writer, first: usize) Writer.Error!void {
-    return printCalls(w, .{ .frame = first });
+    const g = goroutine.current() orelse return;
+    return printCalls(w, g, "running", .{ .stack = g.stack, .frame = first });
 }
 
 /// The same for code that a signal has stopped. `address` is behind its instruction. If
 /// its frame is not in the chain yet, `return_address` is the place after its call.
 pub fn printFrom(w: *Writer, address: usize, return_address: ?usize, frame: usize) Writer.Error!void {
-    return printCalls(w, .{ .frame = frame, .first = .{ address, return_address orelse 0 } });
+    const g = goroutine.current() orelse return;
+    return printCalls(w, g, "running", .{ .stack = g.stack, .frame = frame, .first = .{ address, return_address orelse 0 } });
 }
 
-fn printCalls(w: *Writer, calls: Calls) Writer.Error!void {
-    const g = goroutine.current orelse return;
-    try w.print("\ngoroutine {d} [running]:\n", .{g.id});
+/// Prints the calls of a goroutine that no thread runs.
+pub fn printParked(w: *Writer, g: *const Goroutine) Writer.Error!void {
+    return printCalls(w, g, g.reason.text(), .{ .stack = g.stack, .frame = g.frame() });
+}
+
+fn printCalls(w: *Writer, g: *const Goroutine, state: []const u8, calls: Calls) Writer.Error!void {
+    try w.print("\ngoroutine {d} [{s}]:\n", .{ g.id, state });
     var all = calls;
     var count: usize = 0;
     while (all.next()) |_| count += 1;
@@ -39,12 +47,19 @@ fn printCalls(w: *Writer, calls: Calls) Writer.Error!void {
         }
         try call.print(w);
     }
+    var creation: Calls = .{ .stack = g.stack, .frame = 0, .first = .{ g.created_at, 0 } };
+    const call = creation.next() orelse return;
+    try w.print("created by {s} in goroutine {d}\n", .{ call.name(), g.parent });
+    // It does not matter which calls are inlined here.
+    try call.printPlace(w);
 }
 
 /// The first calls of a stack trace, for `printStack`. The rest is 0.
 pub fn collect(comptime len: usize, first: usize) [len]usize {
     var stack: [len]usize = @splat(0);
-    var calls: Calls = .{ .frame = first };
+    // Tests have no goroutine.
+    const g = goroutine.current() orelse return stack;
+    var calls: Calls = .{ .stack = g.stack, .frame = first };
     for (&stack) |*address| address.* = calls.take() orelse break;
     return stack;
 }
@@ -52,13 +67,15 @@ pub fn collect(comptime len: usize, first: usize) [len]usize {
 /// Prints the calls of the program in a stack.
 pub fn printStack(w: *Writer, stack: []const usize) Writer.Error!void {
     for (stack) |address| {
-        var calls: Calls = .{ .first = .{ address, 0 }, .frame = 0 };
+        // There are no frames, so it does not matter which stack it was.
+        var calls: Calls = .{ .stack = undefined, .first = .{ address, 0 }, .frame = 0 };
         while (calls.next()) |call| try call.print(w);
     }
 }
 
-/// The calls of Go in the stack of the current goroutine, from the last one on.
+/// The calls of Go in the stack of a goroutine, from the last one on.
 const Calls = struct {
+    stack: Stack,
     /// Addresses after calls that come before those in the frames, or 0.
     first: [2]usize = @splat(0),
     frame: usize,
@@ -85,8 +102,7 @@ const Calls = struct {
         };
         const frame = calls.frame;
         // Code of C can use the register for something else.
-        const g = goroutine.current orelse return null;
-        if (!g.stack.contains(frame) or frame % @alignOf(usize) != 0) return null;
+        if (!calls.stack.contains(frame) or frame % @alignOf(usize) != 0) return null;
         const saved: *const [2]usize = @ptrFromInt(frame);
         // The stack grows down.
         calls.frame = if (saved[0] > frame) saved[0] else 0;
@@ -99,8 +115,17 @@ const Call = struct {
     place: Place,
 
     fn print(call: Call, w: *Writer) Writer.Error!void {
+        try w.print("{s}(...)\n", .{call.name()});
+        try call.printPlace(w);
+    }
+
+    fn name(call: Call) []const u8 {
+        return call.function.string(call.place.function);
+    }
+
+    fn printPlace(call: Call, w: *Writer) Writer.Error!void {
         const f = call.function;
-        try w.print("{s}(...)\n\t{s}:{d}", .{ f.string(call.place.function), f.string(call.place.file), call.place.line });
+        try w.print("\t{s}:{d}", .{ f.string(call.place.file), call.place.line });
         if (call.place.caller == 0) try w.print(" +0x{x}", .{f.offset + 1});
         try w.writeByte('\n');
     }

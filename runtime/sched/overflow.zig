@@ -6,13 +6,18 @@ const trace = @import("../trace.zig");
 const goroutine = @import("goroutine.zig");
 const posix = std.posix;
 
-/// The handler needs one, as the other stack is full. Each thread needs its own (T31).
-var signal_stack: [64 << 10]u8 align(16) = undefined;
+/// The handler needs one, as the other stack is full. Each thread has its own.
+pub const SignalStack = [64 << 10]u8;
 
-/// Finds when a goroutine that this thread runs uses the guard of its stack.
+/// Gives the thread that calls this a stack for the handler.
+pub fn useStack(memory: *align(16) SignalStack) void {
+    const stack: std.c.stack_t = .{ .sp = memory, .flags = 0, .size = memory.len };
+    // Without it the system ends the program when a stack is full.
+    _ = std.c.sigaltstack(&stack, null);
+}
+
+/// Finds when a goroutine uses the guard of its stack.
 pub fn watch() void {
-    const stack: std.c.stack_t = .{ .sp = &signal_stack, .flags = 0, .size = signal_stack.len };
-    if (std.c.sigaltstack(&stack, null) != 0) return;
     const action: posix.Sigaction = .{
         .handler = .{ .sigaction = onFault },
         .mask = posix.sigemptyset(),
@@ -25,7 +30,7 @@ pub fn watch() void {
 
 fn onFault(signal: posix.SIG, info: *const posix.siginfo_t, context: ?*anyopaque) callconv(.c) void {
     const address = @intFromPtr(if (builtin.os.tag == .linux) info.fields.sigfault.addr else info.addr);
-    if (goroutine.current) |g| if (g.stack.guards(address)) {
+    if (goroutine.current()) |g| if (g.stack.guards(address)) {
         const registers = std.debug.cpu_context.fromPosixSignalContext(context).?;
         var buffer: [1024]u8 = undefined;
         const stderr = std.debug.lockStderr(&buffer);

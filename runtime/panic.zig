@@ -9,6 +9,10 @@ const Type = abi.Type;
 
 /// Ends the program like a panic that nobody recovers.
 pub fn fail(comptime format: []const u8, args: anytype) noreturn {
+    end("panic: " ++ format, args);
+}
+
+fn end(comptime format: []const u8, args: anytype) noreturn {
     var buffer: [512]u8 = undefined;
     const stderr = std.debug.lockStderr(&buffer);
     print(stderr.terminal().writer, format, args) catch {};
@@ -16,12 +20,17 @@ pub fn fail(comptime format: []const u8, args: anytype) noreturn {
 }
 
 fn print(w: *std.Io.Writer, comptime format: []const u8, args: anytype) std.Io.Writer.Error!void {
-    try w.print("panic: " ++ format ++ "\n", args);
+    try w.print(format ++ "\n", args);
     try trace.print(w, @frameAddress());
     try w.flush();
 }
 
 // Generated code calls the following functions.
+
+/// A program cannot recover from this one.
+export fn zgo_go_of_nil() callconv(.c) noreturn {
+    end("fatal error: go of nil func value", .{});
+}
 
 export fn zgo_panic_divide() callconv(.c) noreturn {
     fail("runtime error: integer divide by zero", .{});

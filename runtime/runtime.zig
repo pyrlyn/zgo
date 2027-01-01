@@ -5,6 +5,7 @@ pub const memory = @import("memory.zig");
 pub const trace = @import("trace.zig");
 pub const rc = @import("rc/objects.zig");
 pub const goroutine = @import("sched/goroutine.zig");
+pub const scheduler = @import("sched/scheduler.zig");
 pub const stack = @import("sched/stack.zig");
 
 comptime {
@@ -14,6 +15,7 @@ comptime {
     _ = memory;
     _ = @import("panic.zig");
     _ = @import("print.zig");
+    _ = scheduler;
     _ = @import("slice.zig");
     _ = @import("string.zig");
 }
@@ -27,5 +29,6 @@ test {
     _ = @import("print.zig");
     _ = rc;
     _ = goroutine;
+    _ = @import("sched/queue.zig");
     _ = stack;
 }

@@ -5,9 +5,8 @@ const memory = @import("memory.zig");
 const abi = @import("runtime.zig").abi;
 const rc = @import("runtime.zig").rc;
 const trace = @import("runtime.zig").trace;
-const Goroutine = @import("sched/goroutine.zig").Goroutine;
-const Pool = @import("sched/stack.zig").Pool;
 const overflow = @import("sched/overflow.zig");
+const scheduler = @import("sched/scheduler.zig");
 const String = abi.String;
 
 /// Initializes the packages and calls `main.main`. The driver of the compiler
@@ -25,31 +24,44 @@ export fn main(argc: c_int, argv: [*]const [*:0]const u8) callconv(.c) c_int {
     trace.functions = zgo_functions;
     if (std.c.getenv("ZGODEBUG")) |settings| memory.configure(std.mem.span(settings));
     overflow.watch();
-    var pool: Pool = .init(@max(stackSize(), 8 << 20));
-    const stack = pool.take() catch memory.outOfMemory();
-    Goroutine.init(stack, 1, &runMain, null).@"resume"();
-    return if (memory.finds_leaks or rc.has_checks) findLeaks() else 0;
+    const stack_size = stackSize();
+    scheduler.start(.{
+        .processors = processorCount(),
+        .stack_size = stack_size,
+        .first_stack_size = @max(stack_size, 8 << 20),
+    }, &runMain, null);
 }
 
 fn runMain(_: ?*anyopaque) void {
     zgo_main();
+    // The other goroutines end with the program.
+    std.process.exit(if (memory.finds_leaks or rc.has_checks) findLeaks() else 0);
 }
 
 /// Releases what the variables of all packages refer to. The driver makes it too.
 extern fn zgo_clear_variables() callconv(.c) void;
 
-/// For tests of programs that do not leave cycles.
-fn findLeaks() c_int {
+/// For tests of programs that do not leave cycles or goroutines. Returns the exit code.
+fn findLeaks() u8 {
     if (rc.has_checks and memory.prints_counts) {
         const counted = rc.debug.counted;
         std.debug.print("rcdebug: {d} objects, {d} retains, {d} releases\n", .{ counted.objects, counted.retains, counted.releases });
     }
     zgo_clear_variables();
-    memory.objects.finish();
+    const left = scheduler.finishObjects() orelse return 0;
     if (rc.has_checks) return if (rc.debug.reportLeaks()) 2 else 0;
-    if (memory.objects.live == 0) return 0;
-    std.debug.print("fatal error: {d} objects are not freed\n", .{memory.objects.live});
+    if (left == 0) return 0;
+    std.debug.print("fatal error: {d} objects are not freed\n", .{left});
     return 2;
+}
+
+/// A value that stock Go would not use has no effect.
+fn processorCount() usize {
+    const count = count: {
+        const text = std.c.getenv("GOMAXPROCS") orelse break :count 0;
+        break :count std.fmt.parseInt(u31, std.mem.span(text), 10) catch 0;
+    };
+    return @min(if (count > 0) count else std.Thread.getCpuCount() catch 1, scheduler.max_processors);
 }
 
 fn stackSize() usize {

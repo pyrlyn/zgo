@@ -136,6 +136,8 @@ const Directives = struct {
     opt: []const u8 = "02",
     /// Compare stderr too.
     stderr: bool = false,
+    /// The value of GOMAXPROCS. By default both compilers take what the machine has.
+    processors: ?[]const u8 = null,
     /// The program leaks reference cycles, so it may end with live objects.
     cyclic: bool = false,
     /// Why zgo must refuse to build the program.
@@ -170,7 +172,7 @@ const Directives = struct {
             const value = if (has_colon) std.mem.trim(u8, text[end + 1 ..], " \t") else "";
             const valid = !seen.contains(key) and switch (key) {
                 .stderr, .cyclic => end == text.len,
-                .exit, .opt, .unsupported, .differs => value.len > 0,
+                .exit, .opt, .processors, .unsupported, .differs => value.len > 0,
             };
             if (!valid or !try directives.set(arena, key, value)) {
                 problem.* = try std.fmt.allocPrint(arena, "bad directive \"{s}\"", .{text});
@@ -199,6 +201,10 @@ const Directives = struct {
                 directives.opt = levels.items;
             },
             .stderr => directives.stderr = true,
+            .processors => {
+                if ((std.fmt.parseInt(u8, value, 10) catch 0) == 0) return false;
+                directives.processors = value;
+            },
             .cyclic => directives.cyclic = true,
             .unsupported => directives.unsupported = value,
             .differs => directives.differs = value,
@@ -434,7 +440,8 @@ fn cutReport(stderr: []const u8) struct { []const u8, []const u8 } {
 }
 
 /// Removes the arguments and code offsets from the stack trace in `stderr`, if
-/// there is one, because they depend on the compiler.
+/// there is one, because they depend on the compiler. So do the numbers of goroutines
+/// other than the first.
 fn withoutValues(arena: Allocator, stderr: []const u8) Allocator.Error![]const u8 {
     const start = 1 + (std.mem.find(u8, stderr, "\ngoroutine ") orelse return stderr);
     var result: std.ArrayList(u8) = .empty;
@@ -442,6 +449,14 @@ fn withoutValues(arena: Allocator, stderr: []const u8) Allocator.Error![]const u
     var lines = std.mem.splitScalar(u8, stderr[start..], '\n');
     while (lines.next()) |line| {
         if (result.items.len > start) try result.append(arena, '\n');
+        if (std.mem.find(u8, line, "goroutine ")) |at| if (at == 0 or std.mem.startsWith(u8, line, "created by ")) {
+            const number = at + "goroutine ".len;
+            const end = std.mem.findNonePos(u8, line, number, "0123456789") orelse line.len;
+            const is_first = std.mem.eql(u8, line[number..end], "1");
+            try result.appendSlice(arena, if (is_first) line[0..end] else line[0..number]);
+            try result.appendSlice(arena, line[end..]);
+            continue;
+        };
         const end = if (std.mem.startsWith(u8, line, "\t")) std.mem.find(u8, line, " +0x") else std.mem.findScalarLast(u8, line, '(');
         try result.appendSlice(arena, line[0 .. end orelse line.len]);
     }
@@ -455,6 +470,10 @@ test withoutValues {
     try std.testing.expectEqualStrings(
         "panic: f(1)\n\ngoroutine 1 [running]:\nmain.(*T).f\n\t/a b/main.go:7\nmain.main\n\t/a b/main.go:9\n",
         try withoutValues(arena.allocator(), "panic: f(1)\n\ngoroutine 1 [running]:\nmain.(*T).f(0x1, {0x2?, 0x3})\n\t/a b/main.go:7 +0x14\nmain.main(...)\n\t/a b/main.go:9\n"),
+    );
+    try std.testing.expectEqualStrings(
+        "x\n\ngoroutine 1 [select (no cases)]:\nmain.f\ngoroutine  [running]:\nmain.g\ncreated by main.f in goroutine \n",
+        try withoutValues(arena.allocator(), "x\n\ngoroutine 1 [select (no cases)]:\nmain.f(...)\ngoroutine 18 [running]:\nmain.g(0x1)\ncreated by main.f in goroutine 7\n"),
     );
 }
 
@@ -528,7 +547,7 @@ const Checker = struct {
             c.fail(.{ .kind = .@"bad test", .detail = c.describe("go build", built), .command = command });
             return null;
         }
-        const ran = try h.execute(c.slot, &.{exe}, ".", h.run_timeout, h.environ);
+        const ran = try h.execute(c.slot, &.{exe}, ".", h.run_timeout, try c.environment(h.environ));
         const differs = c.directives.differs != null;
         const ok = switch (ran.end) {
             .term => |term| term == .exited and (differs or term.exited == c.directives.exit),
@@ -613,9 +632,10 @@ const Checker = struct {
         });
 
         const finds_leaks = !c.directives.cyclic and !setting.checks;
-        const environ = if (finds_leaks) h.leak_check else h.environ;
+        const environ = try c.environment(if (finds_leaks) h.leak_check else h.environ);
+        const processors = if (c.directives.processors) |n| h.print("GOMAXPROCS={s} ", .{n}) else "";
         const variable = if (finds_leaks) "ZGODEBUG=leakcheck=1 " else "";
-        const command = h.print("{s} && {s}{s}", .{ build_command, variable, c.commandLine(&.{exe}, ".", null) });
+        const command = h.print("{s} && {s}{s}{s}", .{ build_command, processors, variable, c.commandLine(&.{exe}, ".", null) });
         var ran = h.execute(c.slot, &.{exe}, ".", h.run_timeout, environ) catch |err| return c.fail(.{
             .kind = .@"build failed",
             .setting = setting,
@@ -664,6 +684,15 @@ const Checker = struct {
                 .{ .@"wrong stderr", c.firstDifference("stderr", expected.stderr.?, ran.stderr) },
         };
         c.fail(.{ .kind = kind, .setting = setting, .detail = detail, .command = command });
+    }
+
+    /// What a program gets in addition to `all`.
+    fn environment(c: *const Checker, all: ?*const std.process.Environ.Map) Allocator.Error!?*const std.process.Environ.Map {
+        const n = c.directives.processors orelse return all;
+        const result = try c.h.arena.create(std.process.Environ.Map);
+        result.* = if (all) |some| try some.clone(c.h.arena) else .init(c.h.arena);
+        try result.put("GOMAXPROCS", n);
+        return result;
     }
 
     /// Says how a process ended, with the start of its stderr.

@@ -160,6 +160,13 @@ pub const Objects = struct {
         }
     }
 
+    /// Does a part of what is left. False if nothing was.
+    pub fn doSome(o: *Objects) bool {
+        if (o.current == null) return false;
+        o.drain(o.budget);
+        return true;
+    }
+
     /// Does all that is left.
     pub fn finish(o: *Objects) void {
         o.drain(std.math.maxInt(u64));
