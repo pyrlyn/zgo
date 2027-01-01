@@ -537,6 +537,11 @@ const Body = struct {
     firsts: []u32 = &.{},
     /// The instruction that defines each local value. Null for parameters.
     definitions: []?*const gsir.Instruction = &.{},
+    /// The values in the new arrays that only an `append` uses, by the number of their
+    /// slices. Then there is no array.
+    appended: std.AutoHashMapUnmanaged(u32, []const Operand) = .empty,
+    /// What would make these arrays.
+    skipped: std.AutoHashMapUnmanaged(*const gsir.Instruction, void) = .empty,
     /// The second store of a swap, for which there is nothing left to do.
     swapped: ?*const gsir.Instruction = null,
     /// The block that is lowered now.
@@ -585,6 +590,7 @@ const Body = struct {
         body.locals = try body.scratch.alloc([]const Value, body.types.len);
         body.not_null = try .initEmpty(body.scratch, body.types.len);
         try body.findConcatenated();
+        try body.findAppended();
 
         // The blocks of MIR have the numbers that `blockIndex` gives, and those
         // that lowering adds come after them.
@@ -640,6 +646,63 @@ const Body = struct {
                 next += 1;
             }
         }
+    }
+
+    fn findAppended(body: *Body) Error!void {
+        const counts = try body.scratch.alloc(u32, body.types.len);
+        @memset(counts, 0);
+        var operands: std.ArrayList(Operand) = .empty;
+        for (body.f.blocks) |block| for (block) |in| {
+            operands.clearRetainingCapacity();
+            try in.op.uses(body.scratch, &operands);
+            for (operands.items) |operand| if (operand.kind() == .local) {
+                counts[operand.index()] += 1;
+            };
+        };
+        for (body.f.blocks) |block| for (block) |*in| {
+            if (in.op != .call or in.op.call.callee != .builtin or in.op.call.callee.builtin != .append) continue;
+            if (try body.elementsOf(in, block, counts)) |values| try body.appended.put(body.scratch, in.op.call.args[1].index(), values);
+        };
+    }
+
+    /// The values that the block stores in a new array for the `append`, or null if it
+    /// does something else with that.
+    fn elementsOf(body: *Body, append_call: *const gsir.Instruction, block: []const gsir.Instruction, counts: []const u32) Error!?[]const Operand {
+        const list = append_call.op.call.args[1];
+        if (!body.isNew(list) or counts[list.index()] != 1) return null;
+        const made = body.definitions[list.index()].?;
+        const o = made.op.slice;
+        if (o.low != .none or o.high != .none or o.max != .none) return null;
+        const new_array = body.definitions[o.x.index()].?;
+        if (!isIn(new_array, block)) return null;
+        const file = body.l.file;
+        const len = file.typ(file.underlying(file.typ(new_array.type).pointer)).array.len;
+        // Each element and the slice use the array.
+        if (counts[o.x.index()] != len +| 1) return null;
+        const values = try body.scratch.alloc(Operand, @intCast(len));
+        @memset(values, .none);
+        var used: std.ArrayList(*const gsir.Instruction) = .empty;
+        for (block[new_array - block.ptr + 1 .. append_call - block.ptr]) |*in| {
+            if (in.op != .store or in.op.store.address.kind() != .local) continue;
+            const address = in.op.store.address.index();
+            const place = body.definitions[address] orelse continue;
+            if (place.op != .indexaddr or place.op.indexaddr.x != o.x) continue;
+            const i = place.op.indexaddr.index;
+            if (i.kind() != .constant or counts[address] != 1) return null;
+            const number = switch (file.constants[i.index()].value) {
+                .zero => 0,
+                .int => |x| std.math.cast(u64, x) orelse return null,
+                .uint => |x| x,
+                else => return null,
+            };
+            if (number >= len or values[@intCast(number)] != .none) return null;
+            values[@intCast(number)] = in.op.store.value;
+            try used.appendSlice(body.scratch, &.{ in, place });
+        }
+        if (used.items.len != 2 * len) return null;
+        try used.appendSlice(body.scratch, &.{ new_array, made });
+        for (used.items) |in| try body.skipped.put(body.scratch, in, {});
+        return values;
     }
 
     fn phiCount(block: []const gsir.Instruction) usize {
@@ -782,6 +845,7 @@ const Body = struct {
     }
 
     fn instruction(body: *Body, in: *const gsir.Instruction) Error![]const Value {
+        if (body.skipped.contains(in)) return &.{};
         switch (in.op) {
             .add, .sub, .mul, .quo, .rem, .@"and", .@"or", .xor, .andnot => |o| {
                 if (body.l.file.underlying(in.type) == .string) return body.concatenation(o);
@@ -1114,7 +1178,8 @@ const Body = struct {
         const site = body.l.sites;
         body.l.sites += 1;
         const descriptor_symbol = try body.descriptorOf(t, .memory);
-        return body.b.addOne(.{ .alloc = .{ .descriptor = descriptor_symbol, .count = try body.int(.i64, 1), .site = site } }, .{ .type = .ref, .kind = .owned });
+        // The type has values in MIR, as something is stored in the object or loaded from it.
+        return body.b.addOne(.{ .alloc = .{ .descriptor = descriptor_symbol, .type = body.l.types[@backingInt(t)].?, .count = try body.int(.i64, 1), .site = site } }, .{ .type = .ref, .kind = .owned });
     }
 
     /// The address of memory with this value. It does not count the references, so
@@ -1417,8 +1482,8 @@ const Body = struct {
         const elem = body.l.file.typ(body.l.file.underlying(t)).slice;
         // If nothing else uses `x`, its reference moves to the result.
         const old, const len, const cap = (try body.b.add(.{ .unpack = .{ .aggregate = x } }, &slice_parts))[0..3].*;
-        const y = try body.value(operand);
-        const count = try body.partOf(y, 1);
+        const appended = if (operand.kind() == .local) body.appended.get(operand.index()) else null;
+        const count = if (appended) |values| try body.int(.i64, @intCast(values.len)) else try body.partOf(try body.value(operand), 1);
         const new_len = try body.add(.{ .add = .{ .a = len, .b = count } }, .i64);
 
         const here = body.b.block;
@@ -1439,6 +1504,13 @@ const Body = struct {
         const address = body.b.param(0);
         const new_cap = body.b.param(1);
         const to = try body.at(address, .{ .value = len }, elem);
+        if (appended) |values| {
+            const size = body.l.layouts.of(elem).size;
+            // Behind the old elements can be others.
+            for (values, 0..) |v, i| try body.store(try body.value(v), try body.offset(to, i * size));
+            return body.makeSlice(t, address, new_len, new_cap);
+        }
+        const y = try body.value(operand);
         if (body.isNew(operand) and body.l.layouts.of(elem).pointer_bytes > 0) {
             // Such as the array that a call makes for `...`. It has no other use, so
             // its elements move.
@@ -2054,6 +2126,10 @@ const Body = struct {
         if (l.file.functions[i].flags.wrapper and l.file.typ(l.file.underlying(body.typeOf(o.free[0]))).* == .interface) {
             try body.checkInterface(o.free[0]);
         }
+        // SSA has no position for a function literal.
+        const pos = body.b.pos;
+        defer body.b.pos = pos;
+        if (pos.line == 0) body.b.pos = mirPosition(l.file.functions[i].pos);
         const object = try body.new(t);
         try body.store(try body.add(.{ .function = .{ .function = try l.function(i) } }, .ptr), try body.offset(object, offsets[0]));
         for (o.free, offsets[1..]) |captured, bytes| {

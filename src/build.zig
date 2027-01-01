@@ -25,6 +25,8 @@ const Options = struct {
     checks: bool = false,
     /// Of goroutines, in bytes.
     stack_size: u64 = abi.stack_size.default,
+    /// Print where objects are.
+    places: bool = false,
     packages: []const []const u8 = &.{},
 
     /// Null after it has written what is wrong.
@@ -42,6 +44,8 @@ const Options = struct {
                 options.output = args[i];
             } else if (std.mem.eql(u8, arg, "-g")) {
                 options.debug = true;
+            } else if (std.mem.eql(u8, arg, "-m")) {
+                options.places = true;
             } else if (std.mem.eql(u8, arg, "-rcdebug")) {
                 options.checks = true;
             } else if (std.mem.cutPrefix(u8, arg, "-stack=")) |size| {
@@ -84,7 +88,9 @@ pub fn run(init: std.process.Init, args: []const []const u8, err: *Io.Writer) !u
         .arena = arena,
         .gpa = init.gpa,
         .program = .{ .arena = arena },
+        .flows = .{ .arena = arena },
         .front = &front,
+        .prints_places = options.places,
         .options = .{ .level = options.level, .directories = &directories, .debug = options.debug, .checks = options.checks },
     };
     if (!try build.compile(front.names[0])) return 1;
@@ -99,7 +105,7 @@ pub fn dumpMir(init: std.process.Init, packages: []const []const u8, out: *Io.Wr
     const front = try Front.run(init, packages, .{}, err) orelse return 1;
     defer front.deinit();
     for (front.names) |name| {
-        var build: Build = .{ .arena = arena, .gpa = init.gpa, .program = .{ .arena = arena }, .front = &front, .options = .{}, .dump = out };
+        var build: Build = .{ .arena = arena, .gpa = init.gpa, .program = .{ .arena = arena }, .flows = .{ .arena = arena }, .front = &front, .options = .{}, .dump = out };
         if (!try build.compile(name)) return 1;
     }
     return 0;
@@ -134,6 +140,9 @@ const Build = struct {
     packages: std.StringArrayHashMapUnmanaged(Package) = .empty,
     /// What the packages so far have for others.
     program: mir.borrow.Program,
+    flows: mir.escape.Program,
+    /// Whether to print where the objects of the first package are.
+    prints_places: bool = false,
     objects: std.ArrayList([]const u8) = .empty,
     /// The symbols of the lists of functions, in the order of the objects.
     lists: std.ArrayList([]const u8) = .empty,
@@ -212,10 +221,11 @@ const Build = struct {
         const scratch = package.arena.allocator();
         const lowered = &package.lowered;
         if (build.dump) |out| {
-            try build.count(&lowered.module);
+            try build.count(&lowered.module, false);
             if (i == 0) try mir.write(&lowered.module, out);
             return true;
         }
+        try build.count(&lowered.module, build.prints_places and i == 0);
         const made = try build.addObject(scratch, &lowered.module, lowered.types, build.options) orelse return false;
         const list = try std.fmt.allocPrint(build.arena, "{s}$functions", .{build.packages.keys()[i]});
         var functions = table.make(scratch, &lowered.module, &made, list) catch |e| switch (e) {
@@ -227,9 +237,12 @@ const Build = struct {
         return true;
     }
 
-    /// Places the counts in the module.
-    fn count(build: *Build, m: *mir.Module) !void {
+    /// Places the objects and the counts of the module.
+    fn count(build: *Build, m: *mir.Module, prints: bool) !void {
         try build.program.infer(build.gpa, m);
+        var decisions: std.ArrayList(mir.escape.Decision) = .empty;
+        try mir.escape.run(build.gpa, &build.flows, m, if (prints) &decisions else null);
+        try build.printPlaces(m, decisions.items);
         try mir.ownership.insert(build.gpa, m);
         // A mistake of the compiler must not end in a wrong program.
         var bad: mir.Problem = .{};
@@ -239,10 +252,41 @@ const Build = struct {
         };
     }
 
+    fn printPlaces(build: *Build, m: *const mir.Module, decisions: []mir.escape.Decision) !void {
+        std.mem.sort(mir.escape.Decision, decisions, {}, struct {
+            fn isBefore(_: void, a: mir.escape.Decision, b: mir.escape.Decision) bool {
+                const x = a.pos;
+                const y = b.pos;
+                return std.mem.order(u32, &.{ x.file, x.line, x.column }, &.{ y.file, y.line, y.column }) == .lt;
+            }
+        }.isBefore);
+        const err = build.front.err;
+        for (decisions) |decision| {
+            // What the compiler adds has no place in the source.
+            if (decision.pos.line == 0) continue;
+            try printPosition(m, decision.pos, err);
+            const what = std.mem.cutPrefix(u8, decision.what, "type:") orelse decision.what;
+            // What a closure captures is in `X0` and so on.
+            try err.print(": {s} ", .{if (std.mem.startsWith(u8, what, "struct{F uintptr; X0 ")) "func literal" else what});
+            if (decision.leak) |leak| {
+                try err.print("is on the heap: {f}", .{leak.reason});
+                if (leak.pos.line != 0 and !std.meta.eql(leak.pos, decision.pos)) {
+                    try err.writeAll(" at ");
+                    try printPosition(m, leak.pos, err);
+                }
+                try err.writeByte('\n');
+            } else try err.writeAll("is on the stack\n");
+        }
+    }
+
+    fn printPosition(m: *const mir.Module, pos: mir.Position, w: *Io.Writer) !void {
+        try w.print("{s}:{d}:{d}", .{ m.files.items[pos.file], pos.line, pos.column });
+    }
+
     /// Compiles the module. Null after it has written
     /// what is wrong.
     fn addObject(build: *Build, scratch: Allocator, m: *mir.Module, types: ?Types, options: object.Options) !?object.Object {
-        if (!m.counted) try build.count(m);
+        if (!m.counted) try build.count(m, false);
         var problem: []const u8 = "";
         const made = object.make(scratch, build.gpa, m, types, options, &problem) catch |e| switch (e) {
             error.OutOfMemory => return e,

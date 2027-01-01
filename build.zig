@@ -190,6 +190,13 @@ pub fn build(b: *std.Build) void {
     counts_test.has_side_effects = true;
     test_step.dependOn(&counts_test.step);
 
+    const objects_test = std.Build.Step.Run.create(b, "zgo build -m");
+    objects_test.step.dependOn(b.getInstallStep());
+    objects_test.addFileArg(b.path("test/objects/test.sh"));
+    objects_test.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
+    objects_test.has_side_effects = true;
+    test_step.dependOn(&objects_test.step);
+
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("runtime/runtime.zig"),
         .target = target,

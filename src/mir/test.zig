@@ -511,7 +511,7 @@ test "functions that preserve" {
         \\func @"makes"(ref borrowed) -> (ref owned) nounwind {
         \\b0(%0: ref borrowed):
         \\%1: i64 = int 8
-        \\%2: ref owned = alloc @"t", %1, 0
+        \\%2: ref owned = alloc @"t", {ref, ref}, %1, 0
         \\%3: ref borrowed = offset %2, %1
         \\ref_store %0, %3
         \\ret (%2)
@@ -564,7 +564,7 @@ test "functions that own parameters" {
         \\cond_br %3, then b1, else b2
         \\b1:
         \\%4: i64 = int 1
-        \\%5: ref owned = alloc @"t", %4, 0
+        \\%5: ref owned = alloc @"t", {ref, ref}, %4, 0
         \\ret (%5)
         \\b2:
         \\%6: ref borrowed = load %0
@@ -619,11 +619,38 @@ test "functions that own parameters" {
     }
 }
 
+test "why objects are on the heap" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const text = try std.Io.Dir.cwd().readFileAlloc(testing.io, "src/mir/testdata/objects.mir", arena, .unlimited);
+    const common, const rest = std.mem.cut(u8, text, "=== ").?;
+    var cases = std.mem.tokenizeSequence(u8, rest, "=== ");
+    while (cases.next()) |case| {
+        const name, const both = std.mem.cutScalar(u8, case, '\n').?;
+        errdefer std.debug.print("{s}\n", .{name});
+        const code, const expected = std.mem.cut(u8, both, "---\n").?;
+        var m = try read(arena, try std.mem.concat(arena, u8, &.{ common, code }));
+        var program: mir.escape.Program = .{ .arena = arena };
+        var decisions: std.ArrayList(mir.escape.Decision) = .empty;
+        try mir.escape.run(testing.allocator, &program, &m, &decisions);
+        var actual: std.Io.Writer.Allocating = .init(arena);
+        for (decisions.items) |decision| {
+            if (decision.leak) |leak| try actual.writer.print("{s}: {f}\n", .{ decision.what, leak.reason }) else try actual.writer.print("{s}: stack\n", .{decision.what});
+        }
+        try testing.expectEqualStrings(expected, actual.written());
+        // The result is right before and after the counts.
+        _ = try read(arena, try print(arena, &m));
+        try mir.ownership.insert(testing.allocator, &m);
+        _ = try read(arena, try print(arena, &m));
+    }
+}
+
 test "counts in random functions are right" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     var prng: std.Random.DefaultPrng = .init(21);
-    for (0..2000) |_| {
+    for (0..4000) |i| {
         _ = arena_state.reset(.retain_capacity);
         const arena = arena_state.allocator();
         var m: mir.Module = .{ .arena = arena };
@@ -633,6 +660,11 @@ test "counts in random functions are right" {
         _ = try read(arena, text);
         var program: mir.borrow.Program = .{ .arena = arena };
         try program.infer(testing.allocator, &m);
+        if (i % 2 == 0) {
+            var flows: mir.escape.Program = .{ .arena = arena };
+            try mir.escape.run(testing.allocator, &flows, &m, null);
+            _ = try read(arena, try print(arena, &m));
+        }
         try mir.ownership.insert(testing.allocator, &m);
         const counted = try print(arena, &m);
         errdefer std.debug.print("{s}\n", .{counted});
@@ -707,7 +739,7 @@ fn addRandomFunction(m: *mir.Module, random: std.Random) !void {
             const x = pick.one(refs);
             const y = pick.one(refs);
             switch (random.uintLessThan(u32, 10)) {
-                0 => try refs.append(arena, try b.addOne(.{ .alloc = .{ .descriptor = .{ .name = "t" }, .count = word, .site = 0 } }, owned)),
+                0 => try refs.append(arena, try b.addOne(.{ .alloc = .{ .descriptor = .{ .name = "t" }, .type = pair, .count = word, .site = 0 } }, owned)),
                 1 => try refs.append(arena, try b.addOne(.{ .offset = .{ .base = x, .bytes = word } }, borrowed)),
                 2, 3 => try refs.append(arena, try b.addOne(.{ .load = .{ .address = x } }, borrowed)),
                 4 => _ = try b.add(.{ .ref_store = .{ .value = x, .address = y } }, &.{}),
@@ -777,7 +809,7 @@ test "the values of variables are in static data if nothing else is needed" {
         \\func @"init"() {
         \\b0:
         \\    %0: i64 = int 1
-        \\    %1: ref owned = alloc @"type.pair", %0, 0
+        \\    %1: ref owned = alloc @"type.pair", {ref, ref}, %0, 0
         \\    %2: i32 = int 1
         \\    store %2, %1
         \\    %3: i64 = int 8

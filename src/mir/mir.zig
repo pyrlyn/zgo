@@ -13,6 +13,7 @@ pub const verify = @import("verify.zig").verify;
 pub const Liveness = @import("liveness.zig").Liveness;
 pub const ownership = @import("ownership.zig");
 pub const borrow = @import("borrow.zig");
+pub const escape = @import("escape.zig");
 
 pub const Error = Allocator.Error || error{BadMir};
 
@@ -207,7 +208,10 @@ pub const Op = union(enum) {
 
     // Memory
     stack: struct { type: Type },
-    alloc: struct { descriptor: Symbol, count: Value, site: u32 },
+    /// Room for an object of the function that has not left it. Only `release` can
+    /// consume the address, and releases what the object has.
+    local: struct { type: Type },
+    alloc: struct { descriptor: Symbol, type: Type, count: Value, site: u32 },
     offset: struct { base: Value, bytes: Value },
     load: struct { address: Value },
     store: struct { value: Value, address: Value },

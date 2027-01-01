@@ -26,8 +26,8 @@ flowchart TD
     front -- "GSIR, one file per package" --> reader["GSIR reader: decode, verify"]
     subgraph backend["zgo backend (Zig)"]
         reader --> mir["Lower to MIR"]
-        mir --> analysis["Whole-program and escape analysis (planned)"]
-        analysis --> arc["ARC insertion and optimizer (planned)"]
+        mir --> analysis["Escape analysis: objects on the stack"]
+        analysis --> arc["Counts of references, only where needed"]
         arc --> lower["MIR to LLVM IR"]
         lower --> llvm["LLVM binding: verify, passes, object files"]
     end
@@ -72,10 +72,9 @@ These are decisions of the plan that the existing code already follows.
 
 ## Memory model
 
-The memory layout of values, the descriptors of types and their symbols exist, see [[arc]]. Counting
-references does not. The plan specifies it in
-[PLAN.md, sections 6 to 8](../PLAN.md#6-arc-memory-model): object layout, retain and release
-insertion, the ARC optimizer, concurrency, weak references, cycle handling and escape analysis.
+[[arc]] has the memory layout of values, the descriptors of types and how the runtime counts references. [[mir]] says where the
+compiler places the counts, and which objects are on the stack. The plan specifies the rest in
+[PLAN.md, sections 6 to 8](../PLAN.md#6-arc-memory-model): concurrency, weak references and the handling of cycles.
 [[arc-cost|The T04 spike]] measured the cost of that model with hand-written variants and
 recommends going ahead, on the condition that the compiler removes counts and does not only make
 them cheap. Its proposal of an 8-byte object header is an open question for the owner

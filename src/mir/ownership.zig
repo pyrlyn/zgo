@@ -44,7 +44,7 @@ pub fn origins(arena: Allocator, f: *const Function, graph: Graph) Allocator.Err
             if (result[i].len > 0) continue;
             uses.clearRetainingCapacity();
             try in.op.uses(arena, &uses);
-            for (uses.items) |use| result[i] = try merge(arena, result[i], result[@backingInt(use)]);
+            for (uses.items) |use| result[i] = try merge(Value, arena, result[i], result[@backingInt(use)]);
         };
     }
     return result;
@@ -82,19 +82,24 @@ fn findAddresses(arena: Allocator, f: *const Function) Allocator.Error!BitSet {
     return found;
 }
 
-fn merge(arena: Allocator, a: []const Value, b: []const Value) Allocator.Error![]const Value {
+/// Both are in order, and so is the result.
+pub fn merge(comptime T: type, arena: Allocator, a: []const T, b: []const T) Allocator.Error![]const T {
     if (b.len == 0) return a;
-    if (a.len == 0 or std.mem.eql(Value, a, b)) return b;
-    var all: std.ArrayList(Value) = try .initCapacity(arena, a.len + b.len);
+    if (a.len == 0 or std.mem.eql(T, a, b)) return b;
+    var all: std.ArrayList(T) = try .initCapacity(arena, a.len + b.len);
     var i: usize = 0;
     var j: usize = 0;
     while (i < a.len or j < b.len) {
-        const is_first = j == b.len or (i < a.len and @backingInt(a[i]) <= @backingInt(b[j]));
+        const is_first = j == b.len or (i < a.len and numberOf(a[i]) <= numberOf(b[j]));
         const value = if (is_first) a[i] else b[j];
         if (is_first) i += 1 else j += 1;
         if (all.getLastOrNull() != value) all.appendAssumeCapacity(value);
     }
     return all.items;
+}
+
+fn numberOf(x: anytype) u32 {
+    return if (@TypeOf(x) == u32) x else @backingInt(x);
 }
 
 /// The owned values that a value needs. A `load` needs those that keep the
@@ -125,7 +130,7 @@ pub fn owners(arena: Allocator, f: *const Function, graph: Graph, from: Table, p
                 for (edge.args, params[params.len - edge.args.len ..]) |arg, param| {
                     if (f.typeOf(param).kind != .borrowed) continue;
                     const known = &memory[@backingInt(param)];
-                    const all = try merge(arena, known.*, result[@backingInt(arg)]);
+                    const all = try merge(Value, arena, known.*, result[@backingInt(arg)]);
                     if (all.len == known.len) continue;
                     known.* = all;
                     changed = true;
@@ -141,7 +146,7 @@ fn ownersOf(arena: Allocator, f: *const Function, from: Table, promoted: BitSet,
     for (from[@backingInt(value)]) |*origin| {
         const i = @backingInt(origin.*);
         const is_owned = f.typeOf(origin.*).kind == .owned or promoted.isSet(i);
-        all = try merge(arena, all, if (is_owned) origin[0..1] else memory[i]);
+        all = try merge(Value, arena, all, if (is_owned) origin[0..1] else memory[i]);
     }
     return all;
 }

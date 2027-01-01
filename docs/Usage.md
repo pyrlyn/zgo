@@ -21,10 +21,12 @@ programs are then in `zig-out/bin`.
 Usage: zgo <command>
 
 Commands:
-  build [-o file] [-O0|-O1|-O2|-O3] [-g] [-rcdebug] [-stack=size] [package or files]
+  build [-o file] [-O0|-O1|-O2|-O3] [-g] [-m] [-rcdebug] [-stack=size] [package or files]
            make an executable from a main package and what it imports;
            the default is -O2 and the package in the current directory
            -g keeps what a debugger needs
+           -m prints which objects of the package are on the stack, and
+              why the others are on the heap
            -rcdebug finds wrong counts of references while the program runs
            -stack sets the size of the stacks of goroutines
   dump gsir [packages]
@@ -51,6 +53,16 @@ example.com/hello/main.go:9:2: makemap is not supported yet
 
 That includes everything that needs `os` or `fmt`, so a program can only write to stderr, with `print` and `println`.
 [[Modules#Lowering and code generation]] lists what works.
+
+With `-m` it writes to stderr where the objects of the package `main` are, one line for each place that makes some:
+
+```
+example.com/graphs/main.go:37:13: example.com/graphs.graph is on the stack
+example.com/graphs/main.go:39:32: example.com/graphs.vertex is on the heap: stored in memory that stays at example.com/graphs/main.go:39:17
+```
+
+[[mir#Objects in the frame]] says how zgo decides. Two kinds of objects are missing, as with `go build -gcflags=-m`: the larger
+arrays that `append` makes, and everything that the compiler has added.
 
 With `-g` a debugger can stop on a line of the source and show the backtrace, also through calls that LLVM has inlined.
 On Linux the information is in the executable. On macOS `dsymutil`, which comes with Xcode and its command line tools,

@@ -79,7 +79,7 @@ pub fn isSupported(op: std.meta.Tag(mir.Op)) bool {
         .trunc, .zext, .sext, .fptrunc, .fpext, .fptosi, .fptoui, .sitofp, .uitofp, .ptrtoint, .inttoptr => true,
         .select, .make, .extract, .insert, .unpack => true,
         .call, .call_indirect, .br, .cond_br, .@"switch", .ret, .@"unreachable" => true,
-        .address, .bytes, .function, .stack, .alloc, .offset, .load, .store, .move, .clear => true,
+        .address, .bytes, .function, .stack, .local, .alloc, .offset, .load, .store, .move, .clear => true,
         .retain, .retain_n, .transfer, .release, .ref_store, .ref_swap, .keep => true,
         .yield => false,
         .@"resume", .invoke, .invoke_indirect, .nil_check, .bounds_check => false,
@@ -293,6 +293,10 @@ const Generator = struct {
             }
             for (block.instructions.items) |*in| switch (in.op) {
                 .stack => |o| body.values[@backingInt(in.results[0])] = body.b.alloca(g.typeOf(o.type), ""),
+                .local => |o| {
+                    body.values[@backingInt(in.results[0])] = body.b.alloca(g.typeOf(o.type), "");
+                    try body.locals.put(arena, in.results[0], o.type);
+                },
                 .load, .zero, .make, .insert, .call, .call_indirect => for (in.results) |r| body.makeRoom(r),
                 .ref_store => |o| if (body.isLarge(o.value)) try body.replaced.put(arena, in, body.b.alloca(body.typeOf(o.value), "")),
                 .ref_swap => |o| if (g.isLarge(o.type)) try body.replaced.put(arena, in, body.b.alloca(g.typeOf(o.type), "")),
@@ -331,7 +335,9 @@ const Body = struct {
     blocks: []*llvm.BasicBlock,
     /// More memory for the large parameters of blocks that have several.
     temporaries: std.AutoHashMapUnmanaged(mir.Value, *llvm.Value) = .empty,
-    /// The same for the large values that operations take out of memory.
+    /// What the objects of the frame have.
+    locals: std.AutoHashMapUnmanaged(mir.Value, mir.Type) = .empty,
+    /// The same as `temporaries` for the large values that operations take out of memory.
     replaced: std.AutoHashMapUnmanaged(*const mir.Instruction, *llvm.Value) = .empty,
 
     fn value(body: *const Body, v: mir.Value) *llvm.Value {
@@ -555,11 +561,19 @@ const Body = struct {
                 body.values[@backingInt(in.results[0])] = body.value(o.to);
                 return;
             },
-            .release => |o| return body.count(body.f.typeOf(o.a).type, body.value(o.a), null),
+            .release => |o| {
+                if (body.locals.get(o.a)) |t| return body.countMemory(t, body.value(o.a), null);
+                return body.count(body.f.typeOf(o.a).type, body.value(o.a), null);
+            },
             // Only for the passes on MIR.
             .keep => return,
             // Already in the entry block.
             .stack => return,
+            .local => |o| {
+                const g = body.g;
+                const size = g.module.layoutOf(g.typeOf(o.type)).size;
+                return body.clear(body.value(in.results[0]), g.context.pointerType(), llvm.constInt(g.context.intType(64), size));
+            },
             // The two pieces of memory can overlap.
             .move => |o| {
                 const move = body.g.module.intrinsic("llvm.memmove", &.{ body.typeOf(o.to), body.typeOf(o.from), body.typeOf(o.bytes) });

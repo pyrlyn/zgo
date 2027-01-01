@@ -1,0 +1,386 @@
+func @"unknown"(ref borrowed) nounwind
+func @"zgo_chan_send"(ref borrowed, ref borrowed) nounwind c_abi
+func @"zgo_go"(ref borrowed) nounwind c_abi
+func @"zgo_grow"(ptr, ref owned, i64, i64, i64) -> (ref owned, i64) nounwind c_abi
+func @"reads"(ref borrowed) -> (ref owned) nounwind {
+b0(%0: ref borrowed):
+%1: ref borrowed = load %0
+ret (%1)
+}
+func @"same"(ref borrowed) -> (ref owned) nounwind {
+b0(%0: ref borrowed):
+ret (%0)
+}
+func @"keeps"(ref borrowed) nounwind {
+b0(%0: ref borrowed):
+%1: ref unmanaged = address @"global"
+ref_store %0, %1
+ret ()
+}
+func @"keeps_contents"(ref borrowed) nounwind {
+b0(%0: ref borrowed):
+%1: ref borrowed = load %0
+%2: ref unmanaged = address @"global"
+ref_store %1, %2
+ret ()
+}
+func @"links"(ref borrowed, ref borrowed) nounwind {
+b0(%0: ref borrowed, %1: ref borrowed):
+ref_store %1, %0
+ret ()
+}
+=== nothing uses it
+func @"f"() nounwind {
+b0:
+%0: i64 = int 1
+%1: ref owned = alloc @"a", {ref, ref}, %0, 0
+ret ()
+}
+---
+a: stack
+=== a result
+func @"f"() -> (ref owned) nounwind {
+b0:
+%0: i64 = int 1
+%1: ref owned = alloc @"a", {ref, ref}, %0, 0
+ret (%1)
+}
+---
+a: returned
+=== an address in it is a result, and what it refers to goes too
+func @"f"() -> (ref owned) nounwind {
+b0:
+%0: i64 = int 1
+%1: ref owned = alloc @"a", {ref, ref}, %0, 0
+%2: ref owned = alloc @"b", {ref, ref}, %0, 0
+ref_store %2, %1
+%3: i64 = int 8
+%4: ref borrowed = offset %1, %3
+ret (%4)
+}
+---
+a: returned
+b: returned
+=== only what it refers to is a result
+func @"f"() -> (ref owned) nounwind {
+b0:
+%0: i64 = int 1
+%1: ref owned = alloc @"a", {ref, ref}, %0, 0
+%2: ref owned = alloc @"b", {ref, ref}, %0, 0
+ref_store %2, %1
+%3: ref borrowed = load %1
+ret (%3)
+}
+---
+a: stack
+b: returned
+=== a global
+func @"f"() nounwind {
+b0:
+%0: i64 = int 1
+%1: ref owned = alloc @"a", {ref, ref}, %0, 0
+%2: ref owned = alloc @"b", {ref, ref}, %0, 0
+%3: ref unmanaged = address @"global"
+ref_store %1, %3
+ref_store %2, %1
+ret ()
+}
+---
+a: stored in memory that stays
+b: stored in memory that stays
+=== another object of the function
+func @"f"() nounwind {
+b0:
+%0: i64 = int 1
+%1: ref owned = alloc @"a", {ref, ref}, %0, 0
+%2: ref owned = alloc @"b", {ref, ref}, %0, 0
+ref_store %2, %1
+ref_store %1, %2
+ret ()
+}
+---
+a: stack
+b: stack
+=== memory of an argument
+func @"f"(ref borrowed) nounwind {
+b0(%0: ref borrowed):
+%1: i64 = int 1
+%2: ref owned = alloc @"a", {ref, ref}, %1, 0
+ref_store %2, %0
+ret ()
+}
+---
+a: stored in memory that stays
+=== known functions
+func @"f"() nounwind {
+b0:
+%0: i64 = int 1
+%1: ref owned = alloc @"a", {ref, ref}, %0, 0
+%2: ref owned = alloc @"b", {ref, ref}, %0, 0
+%3: ref owned = alloc @"c", {ref, ref}, %0, 0
+%4: ref owned = alloc @"d", {ref, ref}, %0, 0
+ref_store %4, %3
+%5: ref owned = call @"reads", (%1)
+call @"keeps", (%2)
+call @"keeps_contents", (%3)
+ret ()
+}
+---
+a: stack
+b: passed to keeps
+c: stack
+d: passed to keeps_contents
+=== a function stores one argument in the other
+func @"f"() nounwind {
+b0:
+%0: i64 = int 1
+%1: ref owned = alloc @"a", {ref, ref}, %0, 0
+%2: ref owned = alloc @"b", {ref, ref}, %0, 0
+call @"links", (%1, %2)
+ret ()
+}
+---
+a: stack
+b: passed to links
+=== functions that change what an argument refers to
+func @"same_level"(ref borrowed) nounwind {
+b0(%0: ref borrowed):
+%1: i64 = int 8
+%2: ref borrowed = offset %0, %1
+%3: ref borrowed = load %2
+ref_store %3, %0
+ret ()
+}
+func @"deeper"(ref borrowed) nounwind {
+b0(%0: ref borrowed):
+%1: ref borrowed = load %0
+ref_store %0, %1
+ret ()
+}
+func @"f"(ref borrowed) nounwind {
+b0(%0: ref borrowed):
+%1: i64 = int 1
+%2: ref owned = alloc @"a", {ref, ref}, %1, 0
+%3: ref owned = alloc @"b", {ref, ref}, %1, 0
+%4: ref owned = alloc @"c", {ref, ref}, %1, 0
+%5: ref owned = alloc @"d", {ref, ref}, %1, 0
+ref_store %0, %2
+call @"same_level", (%2)
+ref_store %4, %3
+call @"deeper", (%3)
+ref_store %0, %5
+call @"deeper", (%5)
+ret ()
+}
+---
+a: stack
+b: stack
+c: stack
+d: stored in memory that stays
+=== the result of a function is its argument
+func @"f"(i1) -> (ref owned) nounwind {
+b0(%0: i1):
+%1: i64 = int 1
+%2: ref owned = alloc @"a", {ref, ref}, %1, 0
+%3: ref owned = alloc @"b", {ref, ref}, %1, 0
+%4: ref owned = call @"same", (%2)
+%5: ref owned = call @"same", (%3)
+%6: ref owned = call @"reads", (%4)
+ret (%5)
+}
+---
+a: stack
+b: returned
+=== an unknown function, a channel and a goroutine
+func @"f"(ref borrowed) nounwind {
+b0(%0: ref borrowed):
+%1: i64 = int 1
+%2: ref owned = alloc @"a", {ref, ref}, %1, 0
+%3: ref owned = alloc @"b", {ref, ref}, %1, 0
+%4: ref owned = alloc @"c", {ref, ref}, %1, 0
+call @"unknown", (%2)
+call @"zgo_chan_send", (%0, %3)
+call @"zgo_go", (%4)
+ret ()
+}
+---
+a: passed to unknown
+b: passed to zgo_chan_send
+c: passed to zgo_go
+=== a method of an interface
+func @"f"(ptr) nounwind {
+b0(%0: ptr):
+%1: i64 = int 1
+%2: ref owned = alloc @"a", {ref, ref}, %1, 0
+call_indirect %0, (%2) (ref borrowed) nounwind
+ret ()
+}
+---
+a: passed to a function that is not known
+=== closures
+func @"good"(ref borrowed) nounwind {
+b0(%0: ref borrowed):
+%1: i64 = int 8
+%2: ref borrowed = offset %0, %1
+%3: ref borrowed = load %2
+ret ()
+}
+func @"bad"(ref borrowed) nounwind {
+b0(%0: ref borrowed):
+%1: i64 = int 8
+%2: ref borrowed = offset %0, %1
+%3: ref borrowed = load %2
+call @"keeps", (%3)
+ret ()
+}
+func @"calls"(ref borrowed) nounwind {
+b0(%0: ref borrowed):
+%1: ptr = load %0
+call_indirect %1, (%0) (ref borrowed) nounwind
+ret ()
+}
+func @"f"() nounwind {
+b0:
+%0: i64 = int 1
+%1: i64 = int 8
+%2: ref owned = alloc @"variable", {ref, ref}, %0, 0
+%3: ref owned = alloc @"closure", {ptr, ref}, %0, 0
+%4: ptr = function @"good"
+store %4, %3
+%5: ref borrowed = offset %3, %1
+ref_store %2, %5
+call @"calls", (%3)
+%6: ref owned = alloc @"other variable", {ref, ref}, %0, 0
+%7: ref owned = alloc @"other closure", {ptr, ref}, %0, 0
+%8: ptr = function @"bad"
+store %8, %7
+%9: ref borrowed = offset %7, %1
+ref_store %6, %9
+call @"calls", (%7)
+ret ()
+}
+---
+variable: stack
+closure: stack
+other variable: passed to bad
+other closure: stack
+=== an integer
+func @"f"() -> (i64) nounwind {
+b0:
+%0: i64 = int 1
+%1: ref owned = alloc @"a", {ref, ref}, %0, 0
+%2: i64 = ptrtoint %1
+ret (%2)
+}
+---
+a: converted to an integer
+=== the growth of a slice moves what is in it
+func @"f"(ptr) -> (ref owned) nounwind {
+b0(%0: ptr):
+%1: i64 = int 1
+%2: ref owned = alloc @"array", [2 x ref], %1, 0
+%3: ref owned = alloc @"element", {ref, ref}, %1, 0
+ref_store %3, %2
+%4: ref owned, %5: i64 = call @"zgo_grow", (%0, %2, %1, %1, %1)
+ret (%4)
+}
+---
+array: stack
+element: stored in memory that stays
+=== sizes
+func @"f"(i64) nounwind {
+b0(%0: i64):
+%1: i64 = int 1
+%2: ref owned = alloc @"n", i64, %0, 0
+%3: ref owned = alloc @"large", [1025 x i8], %1, 0
+%4: ref owned = alloc @"a", [1024 x i8], %1, 0
+%5: ref owned = alloc @"b", [1024 x i8], %1, 0
+%6: ref owned = alloc @"c", [1024 x i8], %1, 0
+%7: ref owned = alloc @"d", [1024 x i8], %1, 0
+%8: ref owned = alloc @"e", i8, %1, 0
+ret ()
+}
+---
+n: the size is not constant
+large: larger than 1024 bytes
+a: stack
+b: stack
+c: stack
+d: stack
+e: more than 4096 bytes in the frame
+=== the rounds of a loop
+func @"f"(i1) nounwind {
+b0(%0: i1):
+%1: i64 = int 1
+%2: ref unmanaged = zero
+%3: ref unmanaged = stack {ref, ref}
+%4: {ref, ref} unmanaged = zero
+store %4, %3
+br to b1(%2)
+b1(%5: ref borrowed):
+%6: ref owned = alloc @"in the round", {ref, ref}, %1, 0
+%7: ref owned = alloc @"for the next one", {ref, ref}, %1, 0
+%8: ref owned = alloc @"in a variable", {ref, ref}, %1, 0
+%9: ref owned = alloc @"one of two", {ref, ref}, %1, 0
+ref_store %8, %3
+cond_br %0, then b3(%6), else b2
+b2:
+br to b3(%9)
+b3(%10: ref borrowed):
+%11: ref borrowed = load %10
+cond_br %0, then b1(%7), else b4
+b4:
+ret ()
+}
+---
+in the round: stack
+for the next one: used by later rounds of the loop
+in a variable: used by later rounds of the loop
+one of two: stack
+=== a loop with two entries
+func @"f"(i1) nounwind {
+b0(%0: i1):
+%1: i64 = int 1
+cond_br %0, then b1, else b2
+b1:
+%2: ref owned = alloc @"a", {ref, ref}, %1, 0
+br to b2
+b2:
+cond_br %0, then b1, else b3
+b3:
+ret ()
+}
+---
+a: in a loop with several entries
+=== functions that call each other
+func @"even"(ref borrowed, i1) -> (ref owned) nounwind {
+b0(%0: ref borrowed, %1: i1):
+cond_br %1, then b1, else b2
+b1:
+%2: ref owned = call @"odd", (%0, %1)
+ret (%2)
+b2:
+%3: ref unmanaged = zero
+ret (%3)
+}
+func @"odd"(ref borrowed, i1) -> (ref owned) nounwind {
+b0(%0: ref borrowed, %1: i1):
+cond_br %1, then b1, else b2
+b1:
+%2: ref owned = call @"even", (%0, %1)
+ret (%2)
+b2:
+ret (%0)
+}
+func @"f"(i1) -> (ref owned) nounwind {
+b0(%0: i1):
+%1: i64 = int 1
+%2: ref owned = alloc @"a", {ref, ref}, %1, 0
+%3: ref owned = alloc @"b", {ref, ref}, %1, 0
+%4: ref owned = call @"even", (%2, %0)
+%5: ref owned = call @"odd", (%3, %0)
+ret (%5)
+}
+---
+a: stack
+b: returned
