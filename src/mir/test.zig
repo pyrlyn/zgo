@@ -66,6 +66,7 @@ fn expectSame(a: *const mir.Module, b: *const mir.Module, x: anytype, y: @TypeOf
 }
 
 fn expectSameModule(a: *const mir.Module, b: *const mir.Module) !void {
+    try testing.expectEqual(a.counted, b.counted);
     try expectSame(a, b, a.files.items, b.files.items);
     try expectSame(a, b, a.data.items, b.data.items);
     try testing.expectEqual(a.functions.items.len, b.functions.items.len);
@@ -141,7 +142,7 @@ test "the text of any operation gives the same operation" {
     for (0..100) |_| {
         _ = arena_state.reset(.retain_capacity);
         const arena = arena_state.allocator();
-        var m: mir.Module = .{ .arena = arena };
+        var m: mir.Module = .{ .arena = arena, .counted = random.boolean() };
         // The names of functions are different.
         for ([_][]const u8{ "main.f", "", "a \"b\"\n// \\\xff" }) |name| {
             const f = try m.addFunction(name, .{});
@@ -246,7 +247,7 @@ const before =
 ;
 
 fn completed(arena: Allocator, text: []const u8) ![]const u8 {
-    if (std.mem.startsWith(u8, text, "func") or std.mem.startsWith(u8, text, "data")) return text;
+    for ([_][]const u8{ "func", "data", "counted" }) |start| if (std.mem.startsWith(u8, text, start)) return text;
     var lines = std.mem.tokenizeScalar(u8, text, '\n');
     var last: []const u8 = "";
     while (lines.next()) |line| last = line;
@@ -403,7 +404,7 @@ test "liveness in random functions" {
             return err;
         };
 
-        const live: mir.Liveness = try .init(arena, f, graph);
+        const live: mir.Liveness = try .init(arena, f, graph, null);
         for (0..f.values.items.len) |i| {
             const value: Value = @fromBackingInt(@intCast(i));
             for (0..count) |block| {
@@ -468,6 +469,154 @@ test "docs/mir.md has every operation, and its example is right" {
         _ = try read(arena, std.mem.cut(u8, rest, "```").?[0]);
     }
     try testing.expect(count > 0);
+}
+
+// Counts
+
+/// Behind each line that starts with `=== ` is a module without counts, and behind
+/// `---` the same one with them.
+const counting = "src/mir/testdata/counting.mir";
+
+test "where counts are" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const text = try std.Io.Dir.cwd().readFileAlloc(testing.io, counting, arena, .unlimited);
+    var cases = std.mem.tokenizeSequence(u8, text, "=== ");
+    while (cases.next()) |case| {
+        const name, const both = std.mem.cutScalar(u8, case, '\n').?;
+        errdefer std.debug.print("{s}\n", .{name});
+        const before_it, const expected = std.mem.cut(u8, both, "---\n") orelse .{ both, "" };
+        var m = try read(arena, before_it);
+        try mir.ownership.insert(testing.allocator, &m);
+        const actual = try print(arena, &m);
+        try testing.expectEqualStrings(expected, actual);
+        _ = try read(arena, actual);
+    }
+}
+
+test "counts in random functions are right" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    var prng: std.Random.DefaultPrng = .init(21);
+    for (0..2000) |_| {
+        _ = arena_state.reset(.retain_capacity);
+        const arena = arena_state.allocator();
+        var m: mir.Module = .{ .arena = arena };
+        try addRandomFunction(&m, prng.random());
+        const text = try print(arena, &m);
+        errdefer std.debug.print("{s}\n", .{text});
+        _ = try read(arena, text);
+        try mir.ownership.insert(testing.allocator, &m);
+        const counted = try print(arena, &m);
+        errdefer std.debug.print("{s}\n", .{counted});
+        _ = try read(arena, counted);
+    }
+}
+
+/// Adds a function in which every value has references, and the ones that it calls.
+fn addRandomFunction(m: *mir.Module, random: std.Random) !void {
+    const arena = m.arena;
+    const kinds = [_]mir.Kind{ .owned, .borrowed };
+    const owned: mir.Typed = .{ .type = .ref, .kind = .owned };
+    const borrowed: mir.Typed = .{ .type = .ref, .kind = .borrowed };
+    const pair = try m.aggregateType(.{ .@"struct" = &.{ .ref, .ref } });
+    var callees: [4]mir.FunctionIndex = undefined;
+    for (&callees, 0..) |*callee, i| callee.* = try m.addFunction(try std.fmt.allocPrint(arena, "callee{d}", .{i}), .{
+        .params = &.{ owned, borrowed },
+        .results = &.{owned},
+        .nounwind = i < 3,
+        .preserves = i == 0,
+    });
+    const params: []const mir.Typed = &.{ owned, borrowed, .{ .type = .i1 } };
+    var b: mir.Builder = .{ .module = m, .function = try m.addFunction("f", .{ .params = params, .results = &.{owned} }) };
+    const f = m.functionAt(b.function);
+
+    // Each block leads to the next one, so that there is a way to it. Behind them is
+    // the one for panics, if there is any.
+    const count = random.intRangeAtMost(u32, 2, 7);
+    for (0..count) |i| _ = try b.startBlock(if (i == 0) params else &.{ owned, .{ .type = .ref, .kind = kinds[random.uintLessThan(usize, 2)] } });
+    var can_panic = false;
+    const all_successors = try arena.alloc([]const u32, count + 1);
+    for (all_successors[0..count], 0..) |*all, i| {
+        const next: u32 = @intCast(@min(i + 1, count - 1));
+        const other = random.intRangeLessThan(u32, 1, count);
+        const way = if (i == count - 1) 4 else random.uintLessThan(u32, 4);
+        if (way == 3) can_panic = true;
+        all.* = try arena.dupe(u32, switch (way) {
+            0, 1 => &.{ next, other },
+            2 => &.{next},
+            3 => &.{ next, count },
+            else => &.{},
+        });
+    }
+    all_successors[count] = &.{};
+    if (can_panic) _ = try b.startBlock(&.{});
+    const successors = all_successors[0..f.blocks.items.len];
+    const graph: Graph = try .init(arena, successors);
+    for (graph.order) |i| {
+        b.block = @fromBackingInt(i);
+        var refs: std.ArrayList(Value) = .empty;
+        var pairs: std.ArrayList(Value) = .empty;
+        // In this order, those before it have all of their operations.
+        for (f.blocks.items, 0..) |block, j| {
+            if (!graph.dominates(@intCast(j), i)) continue;
+            for (block.params) |v| if (f.typeOf(v).type == .ref) try refs.append(arena, v);
+            for (block.instructions.items) |in| for (in.results) |v| {
+                if (f.typeOf(v).type == .ref) try refs.append(arena, v);
+                if (f.typeOf(v).type == pair) try pairs.append(arena, v);
+            };
+        }
+        const Pick = struct {
+            random: std.Random,
+            fn one(p: @This(), list: std.ArrayList(Value)) Value {
+                // The new ones more often.
+                const n = p.random.uintLessThan(usize, list.items.len);
+                return list.items[@max(n, p.random.uintLessThan(usize, list.items.len))];
+            }
+        };
+        const pick: Pick = .{ .random = random };
+        const word = try b.addOne(.{ .int = .{ .value = 8 } }, .{ .type = .i64 });
+        for (0..random.uintLessThan(usize, 8)) |_| {
+            const x = pick.one(refs);
+            const y = pick.one(refs);
+            switch (random.uintLessThan(u32, 10)) {
+                0 => try refs.append(arena, try b.addOne(.{ .alloc = .{ .descriptor = .{ .name = "t" }, .count = word, .site = 0 } }, owned)),
+                1 => try refs.append(arena, try b.addOne(.{ .offset = .{ .base = x, .bytes = word } }, borrowed)),
+                2, 3 => try refs.append(arena, try b.addOne(.{ .load = .{ .address = x } }, borrowed)),
+                4 => _ = try b.add(.{ .ref_store = .{ .value = x, .address = y } }, &.{}),
+                5 => try refs.append(arena, try b.addOne(.{ .call = .{ .function = callees[random.uintLessThan(usize, 3)], .args = try arena.dupe(Value, &.{ x, y }) } }, owned)),
+                6 => try pairs.append(arena, try b.addOne(.{ .make = .{ .parts = try arena.dupe(Value, &.{ x, y }) } }, .{ .type = pair, .kind = kinds[random.uintLessThan(usize, 2)] })),
+                7 => try pairs.append(arena, try b.addOne(.{ .load = .{ .address = x } }, .{ .type = pair, .kind = .borrowed })),
+                8 => if (pairs.items.len > 0) try refs.append(arena, try b.addOne(.{ .extract = .{ .aggregate = pick.one(pairs), .index = 1 } }, borrowed)),
+                9 => if (pairs.items.len > 0) {
+                    const kind = kinds[random.uintLessThan(usize, 2)];
+                    try refs.appendSlice(arena, try b.add(.{ .unpack = .{ .aggregate = pick.one(pairs) } }, &@as([2]mir.Typed, @splat(.{ .type = .ref, .kind = kind }))));
+                },
+                else => unreachable,
+            }
+        }
+        const to = successors[i];
+        const args = try arena.dupe(Value, &.{ pick.one(refs), pick.one(refs) });
+        if (i >= count) {
+            try b.end(.@"resume");
+        } else if (to.len == 0) {
+            try b.end(if (random.boolean()) .{ .ret = .{ .values = args[0..1] } } else .@"unreachable");
+        } else if (to.len == 1) {
+            try b.end(.{ .br = .{ .to = .{ .block = @fromBackingInt(to[0]), .args = args } } });
+        } else if (to[1] >= count) {
+            try b.end(.{ .invoke = .{
+                .function = callees[3],
+                .args = args,
+                .to = .{ .block = @fromBackingInt(to[0]), .args = try arena.dupe(Value, &.{pick.one(refs)}) },
+                .unwind = .{ .block = @fromBackingInt(to[1]) },
+            } });
+        } else try b.end(.{ .cond_br = .{
+            .condition = f.blocks.items[0].params[2],
+            .then = .{ .block = @fromBackingInt(to[0]), .args = args },
+            .@"else" = .{ .block = @fromBackingInt(to[1]), .args = if (to[0] == to[1]) args else try arena.dupe(Value, &.{ pick.one(refs), pick.one(refs) }) },
+        } });
+    }
 }
 
 /// The first function and the data after `static.evaluate`.

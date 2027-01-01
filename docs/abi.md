@@ -188,7 +188,7 @@ nothing is left, the driver does not call the function.
   The new capacity is that of stock Go, which rounds up to the sizes of its own allocator, because programs can see it.
   A test compares them. Stock Go gives short slices that stay on the stack other capacities, which zgo does not copy.
 - Elements without references are copied and cleared by the operations `move` and `clear`. The runtime does it for the
-  others, because it will count them (T22).
+  others, because it counts them. `append` leaves the old elements where they are and counts those in the new array.
 - A slice or string with nothing in it never has the address behind its object, which would keep the next object alive.
 - `a + b + c` makes one string. Lowering collects the operands of such a chain, as long as each result is only used by
   the next one in the same block.

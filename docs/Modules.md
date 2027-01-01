@@ -169,7 +169,8 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 ## MIR
 
 - **Path:** [src/mir](../src/mir), and [src/graph.zig](../src/graph.zig) for GSIR too
-- **Purpose:** the form of a program in which references are counted, which [[mir]] describes.
+- **Purpose:** the form of a program in which references are counted, which [[mir]] describes. `ownership.zig` places
+  [[mir#Counting|the counts]].
 - **Entry points in `mir.zig`:** the types of the contents (`Module`, `Function`, `Op` and others),
   `Builder`, and
   - `parse(arena, text, problem)` and `write(module, writer)`: the text form.

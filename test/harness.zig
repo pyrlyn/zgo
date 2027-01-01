@@ -36,10 +36,14 @@ pub fn main(init: std.process.Init) !u8 {
     try init.environ_map.put("GOWORK", "off");
     try init.environ_map.put("GOTOOLCHAIN", "local");
 
+    var leak_check = try init.environ_map.clone(arena);
+    try leak_check.put("ZGODEBUG", "leakcheck=1");
+
     const harness: Harness = .{
         .io = io,
         .arena = arena,
         .environ = init.environ_map,
+        .leak_check = &leak_check,
         .go = &.{"go"},
         .zgo = args[1..2],
         .work = args[2],
@@ -132,8 +136,7 @@ const Directives = struct {
     opt: []const u8 = "02",
     /// Compare stderr too.
     stderr: bool = false,
-    /// The program leaks reference cycles. For the leak gate of PLAN.md 13.4;
-    /// nothing reads it yet.
+    /// The program leaks reference cycles, so it may end with live objects.
     cyclic: bool = false,
     /// Why zgo must refuse to build the program.
     unsupported: ?[]const u8 = null,
@@ -267,6 +270,8 @@ const Harness = struct {
     /// Holds everything until the process exits. Must be thread-safe.
     arena: Allocator,
     environ: ?*const std.process.Environ.Map,
+    /// With the setting that makes programs of zgo fail if they leak objects.
+    leak_check: ?*const std.process.Environ.Map,
     /// The command lines to which `build` and its arguments are added.
     go: []const []const u8,
     zgo: []const []const u8,
@@ -349,12 +354,13 @@ const Harness = struct {
         argv: []const []const u8,
         cwd: []const u8,
         timeout: Io.Duration,
+        environ: ?*const std.process.Environ.Map,
     ) !Outcome {
         const io = h.io;
         var child = try std.process.spawn(io, .{
             .argv = argv,
             .cwd = .{ .path = cwd },
-            .environ_map = h.environ,
+            .environ_map = environ,
             .stdin = .ignore,
             .stdout = .pipe,
             .stderr = .pipe,
@@ -489,12 +495,12 @@ const Checker = struct {
     fn runGo(c: *Checker, build: []const []const u8, cwd: []const u8, exe: []const u8) !?Expected {
         const h = c.h;
         const command = c.commandLine(build, cwd, exe);
-        const built = try h.execute(c.slot, build, cwd, h.build_timeout);
+        const built = try h.execute(c.slot, build, cwd, h.build_timeout, h.environ);
         if (!built.exited(0)) {
             c.fail(.{ .kind = .@"bad test", .detail = c.describe("go build", built), .command = command });
             return null;
         }
-        const ran = try h.execute(c.slot, &.{exe}, ".", h.run_timeout);
+        const ran = try h.execute(c.slot, &.{exe}, ".", h.run_timeout, h.environ);
         const differs = c.directives.differs != null;
         const ok = switch (ran.end) {
             .term => |term| term == .exited and (differs or term.exited == c.directives.exit),
@@ -549,7 +555,7 @@ const Checker = struct {
             else => |e| return e,
         };
         const build_command = c.commandLine(build, cwd, null);
-        const built = try h.execute(c.slot, build, cwd, h.build_timeout);
+        const built = try h.execute(c.slot, build, cwd, h.build_timeout, h.environ);
         if (!built.exited(0)) {
             const kind: Kind = switch (built.end) {
                 .hang => .hang,
@@ -578,8 +584,10 @@ const Checker = struct {
             .command = build_command,
         });
 
-        const command = c.commandLine(build, cwd, exe);
-        const ran = h.execute(c.slot, &.{exe}, ".", h.run_timeout) catch |err| return c.fail(.{
+        const environ = if (c.directives.cyclic) h.environ else h.leak_check;
+        const setting = if (c.directives.cyclic) "" else "ZGODEBUG=leakcheck=1 ";
+        const command = h.print("{s} && {s}{s}", .{ build_command, setting, c.commandLine(&.{exe}, ".", null) });
+        const ran = h.execute(c.slot, &.{exe}, ".", h.run_timeout, environ) catch |err| return c.fail(.{
             .kind = .@"build failed",
             .level = level,
             .detail = h.print("zgo build succeeded, but its output does not start: {t}", .{err}),
@@ -747,10 +755,14 @@ const Case = struct {
             .{case.go},
         );
         const zgo = try std.fmt.allocPrint(arena, "level=$2 out=$4\n{s}", .{case.zgo});
+        var leak_check: std.process.Environ.Map = .init(arena);
+        try leak_check.put("PATH", "/bin:/usr/bin");
+        try leak_check.put("ZGODEBUG", "leakcheck=1");
         const harness: Harness = .{
             .io = io,
             .arena = arena,
             .environ = null,
+            .leak_check = &leak_check,
             .go = &.{ "/bin/sh", "-c", go, "go" },
             .zgo = &.{ "/bin/sh", "-c", zgo, "zgo" },
             .work = root,
@@ -817,6 +829,12 @@ test "every optimization level is checked" {
         "printf '#!/bin/sh\\necho %s\\n' $w > \"$out\"; chmod +x \"$out\"";
     try Case.expect(.{ .zgo = zgo }, "-O2 wrong output: stdout, line 1:\n");
     try Case.expect(.{ .source = "// opt: 0 1\n\npackage main\n", .zgo = zgo }, "");
+}
+
+test "a program must not leak unless it is cyclic" {
+    const leak = Case.builds("echo hello; if [ \"$ZGODEBUG\" = leakcheck=1 ]; then exit 2; fi");
+    try Case.expect(.{ .source = "// opt: 0\n\npackage main\n", .zgo = leak }, "-O0 wrong exit code: the program exited with code 2, with nothing on stderr\n");
+    try Case.expect(.{ .source = "// opt: 0\n// cyclic\n\npackage main\n", .zgo = leak }, "");
 }
 
 test "an unsupported program must be refused with a message" {
@@ -972,6 +990,7 @@ test "relative work and zgo paths work for directory programs" {
         .io = io,
         .arena = arena,
         .environ = null,
+        .leak_check = null,
         .go = &.{"go"},
         .zgo = &.{rel_zgo},
         .work = rel_work,

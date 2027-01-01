@@ -101,6 +101,7 @@ const Program = struct {
                 package.file = try programs.load(arena, dir, path);
                 package.lowered = try lowered(arena, &package.file);
                 if (i == 0) try addWrappers(&package.lowered.module, path);
+                try mir.ownership.insert(testing.allocator, &package.lowered.module);
                 try verifyMir(&package.lowered.module);
                 _ = try compile(arena, &package.lowered.module, package, .{ .triple = triple });
                 if (is_host) for_host.* = package.*;

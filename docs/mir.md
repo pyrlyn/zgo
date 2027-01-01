@@ -95,12 +95,10 @@ An owned value can be borrowed, and an unmanaged value can be anything. The runt
 are not counted. A value that is not unmanaged cannot become it.
 
 Where a function or a block has an `owned` parameter, and where a function has an `owned` result, the value is
-consumed. Otherwise it is borrowed.
+consumed. Otherwise it is borrowed. No function has a `borrowed` result, since nothing would say how long it is good.
 
-> [!note]
-> The verifier does not check yet that a consumed value is owned, that it is consumed once, and that borrowed objects
-> live long enough. Lowering will write plain MIR, in which a borrowed value can be consumed, and T21 inserts the
-> `retain` there. The check of the result is a part of T21.
+[[#Counting]] says when these rules hold: lowering writes a module in which a borrowed value can be consumed and an
+owned one forgotten, and a pass places the counts.
 
 ## Operations
 
@@ -157,7 +155,7 @@ Lowering adds what Go asks for: the check of the divisor, and the results of lon
 | `make (%a, ...)` | a struct or array of the parts | an `owned` result consumes the parts, another one borrows them |
 | `extract %a, N` | part N | borrows the operand, produces `borrowed`, or `unmanaged` if that is |
 | `insert %a, N, %b` | `%a` with another part N | an `owned` result consumes `%a` and `%b`, and then the replaced part must not have references. Another result borrows them |
-| `unpack %a` | all parts, as several results | consumes an owned operand, borrows others. The parts have its kind |
+| `unpack %a` | all parts, as several results | consumes the operand if the parts are `owned`, which all of them are then. Otherwise it borrows it |
 
 ### Memory
 
@@ -169,10 +167,11 @@ An address is a `ptr` or a `ref`. The operations borrow it, and it must not be n
 | `alloc @"type", %n, SITE` | a new object with `%n` elements of the type with this descriptor, all zero. The number of the site is for profiles | produces `owned` |
 | `offset %a, %n` | the address `%n` bytes behind `%a` | borrows `%a`, produces `borrowed`, or `unmanaged` if that is |
 | `load %a` | the value at the address | produces `borrowed` or `unmanaged` |
-| `store %v, %a` | writes the value. What was there is not released, so this is for new memory and values without references | consumes an owned `%v`, borrows others |
+| `store %v, %a` | writes the value. The memory does not count its references, so it cannot be in an object unless there are none | borrows both |
 | `move %a, %b, %n` | copies `%n` bytes from `%b` to `%a`. They can overlap. Nothing is counted, so they have no references | borrows both |
 | `clear %a, %n` | sets `%n` bytes to 0. They have no references either | borrows `%a` |
-| `ref_store %v, %a` | writes the value, and then releases the one that was there | consumes `%v` |
+| `ref_store %v, %a` | writes the value, and then releases the one that was there | consumes `%v`, borrows `%a` |
+| `keep %a` | nothing. The objects are alive until here, for a use that only memory shows, such as a value that a `store` has put there for a call | borrows the operand |
 
 ### Counts
 
@@ -194,7 +193,7 @@ An address is a `ptr` or a `ref`. The operations borrow it, and it must not be n
 
 A signature is `(T, ...) -> (T, ...)`. `nounwind` behind it means that no panic leaves the function, and `noreturn` that
 it does not return. `c_abi` stands for the calling convention of C, which the functions of the runtime have; the others
-have [[abi|the one of zgo]]. Maps, channels and strings need no operations: they are calls of runtime functions,
+have [[abi|the one of zgo]]. `preserves` means that the call releases nothing that was there before it. Maps, channels and strings need no operations: they are calls of runtime functions,
 whose signatures say what they consume. Deferred calls need none either: lowering writes them as other calls, where the
 function ends ([[abi#Deferred calls]]).
 
@@ -216,11 +215,50 @@ function ends ([[abi#Deferred calls]]).
 An `invoke` consumes its owned arguments with a panic too. If an operation has two ways to one block, both give it the
 same values.
 
+## Counting
+
+`ownership.insert` in [ownership.zig](../src/mir/ownership.zig) places the counts. The module is **counted** then, and
+the verifier checks the rules of the kinds as well.
+
+- An owned value goes to the last operation that consumes it. Any other one gets a `retain` of it.
+- An owned value that nothing consumes is released behind its last use. If only some ways out of a block need it, the
+  others release it where they begin, or in a new block between the two. That is how a panic releases it too.
+- Nothing is released where every way ends in `unreachable`, because the program ends there.
+- A borrowed value is good as long as what it comes from. The address of a field keeps the object, `select` both of its
+  values, and `load` what keeps the memory.
+- Memory can change, and with it what keeps the result of a `load`. If something uses such a result behind a
+  `ref_store`, a `keep`, a `yield` or a call that does not `preserve`, a `retain` follows the `load`.
+- A parameter of a block that is borrowed becomes `owned`, except in the entry. The caller keeps the arguments.
+- An `i64` from `ptrtoint` counts as the address if it becomes one again in the function, or is for a call. So an
+  object is there during a call that gets its address as a `uintptr`.
+
+```mir
+counted
+
+func @"other"() nounwind
+func @"main.second"(ref borrowed, i1) -> (ref owned) {
+b0(%0: ref borrowed, %1: i1):
+    %2: ref borrowed = load %0
+    %3: ref owned = retain %2
+    call @"other", ()
+    cond_br %1, then b1, else b2
+b1:
+    ret (%3)
+b2:
+    release %3
+    %4: ref unmanaged = zero
+    ret (%4)
+}
+```
+
+This is correct, and not yet fast: every use that needs a count gets one of its own. Later passes remove counts in pairs.
+
 ## Text form
 
 `zgo dump mir FILE` reads the text of a module, checks it and prints it. The text has everything of a module, so
 reading it gives the same module.
 
+- `counted` in a line before everything else says that the counts are in the module.
 - `//` starts a comment, up to the end of the line. Each operation is in one line.
 - `func @"path.f"(...) as "main.f" !FILE:LINE:COLUMN` has a name for debuggers and stack traces, and the position of the
   function. Without a name the compiler has made the function, and debuggers call that artificial.
@@ -241,7 +279,7 @@ reading it gives the same module.
 
 ## Verifier and passes
 
-`verify` checks every rule in this note, apart from what the note above says. `runPasses` runs a list of passes, and in
+`verify` checks every rule in this note. `runPasses` runs a list of passes, and in
 a debug build of zgo it also runs the verifier before the first one and after each.
 
 Golden tests compare a text with patterns in comments, as LLVM's FileCheck does. [match.zig](../src/mir/match.zig)

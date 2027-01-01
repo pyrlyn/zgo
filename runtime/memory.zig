@@ -11,6 +11,9 @@ pub const max_size = 1 << 48;
 /// The scheduler (T31) will give each P one. Until then a program has one thread.
 pub var objects: rc.Objects = .{};
 
+/// Whether a program that comes to its end has to have freed all objects.
+pub var finds_leaks = false;
+
 /// Every object without a size has this address.
 var nothing: u8 = 0;
 
@@ -46,10 +49,23 @@ pub fn configure(settings: []const u8) void {
     var all = std.mem.splitScalar(u8, settings, ',');
     while (all.next()) |setting| {
         const name, const value = std.mem.cutScalar(u8, setting, '=') orelse continue;
+        if (std.mem.eql(u8, name, "leakcheck")) finds_leaks = std.mem.eql(u8, value, "1");
         if (!std.mem.eql(u8, name, "releasebudget")) continue;
         const budget = std.fmt.parseInt(u64, value, 10) catch continue;
         objects.budget = if (budget == 0) std.math.maxInt(u64) else budget;
     }
+}
+
+/// Adds a reference to the object that the address lies in.
+pub fn retain(address: usize) void {
+    rc.retain(address, 1);
+}
+
+/// Adds a reference to everything that values of the type refer to.
+pub fn retainAll(t: *const Type, values: [*]const u8, size: u64) void {
+    const words: [*]const usize = @ptrCast(@alignCast(values));
+    var references = t.references(size);
+    while (references.next()) |offset| retain(words[offset / abi.word]);
 }
 
 pub fn outOfMemory() noreturn {

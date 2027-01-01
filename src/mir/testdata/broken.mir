@@ -331,8 +331,11 @@ b0:
 %9: i64 = unpack %5
 === @"f", b0, operation 0 (unpack): a value has the type i64 instead of ref
 %9: i64, %10: i64 = unpack %5
-=== @"f", b0, operation 0 (unpack): the kind of a part is not that of the aggregate
-%9: i64, %10: ref borrowed = unpack %5
+=== @"f", b0, operation 0 (unpack): the result is unmanaged, but %5 is not
+%9: i64, %10: ref unmanaged = unpack %5
+=== @"f", b0, operation 1 (unpack): some of the parts are owned, but not all
+%9: {ref, ref} borrowed = make (%2, %3)
+%10: ref owned, %11: ref borrowed = unpack %9
 === @"f", b0, operation 0 (stack): the result is not a ref unmanaged
 %9: ptr = stack i64
 === @"f", b0, operation 0 (stack): the result is not a ref unmanaged
@@ -373,6 +376,12 @@ clear %2, %7
 ref_store %3, %0
 === @"f", b0, operation 0 (ref_store): the value has no references
 ref_store %0, %2
+=== @"f", b0, operation 0 (store): a store in an object does not count its references
+store %3, %2
+=== @"f": nothing says how long a borrowed result is good
+func @"f"() -> (ref borrowed)
+=== @"f", b0, operation 0 (keep): the value has no counted objects
+keep %4
 === @"f", b0, operation 0 (retain): the value has no counted objects
 %9: i64 = retain %0
 === @"f", b0, operation 0 (retain): the value has no counted objects
@@ -546,4 +555,115 @@ variable "x" type 1 value %0 !0:1:1
 b0:
 %0: ref unmanaged = stack i64
 ret ()
+}
+=== @"f", b0, operation 0 (ret): %0 is never consumed
+counted
+func @"f"(ref owned) {
+b0(%0: ref owned):
+ret ()
+}
+=== @"f", b0, operation 0 (ret): %0 is borrowed, so nothing can consume it
+counted
+func @"f"(ref borrowed) -> (ref owned) {
+b0(%0: ref borrowed):
+ret (%0)
+}
+=== @"f", b0, operation 1 (release): %0 is used, but %0 is consumed
+counted
+func @"f"(ref owned) {
+b0(%0: ref owned):
+release %0
+release %0
+ret ()
+}
+=== @"f", b0, operation 0 (make): %0 is used, but %0 is consumed
+counted
+func @"f"(ref owned) {
+b0(%0: ref owned):
+%1: {ref, ref} owned = make (%0, %0)
+release %1
+ret ()
+}
+=== @"f", b0, operation 3 (load): %2 is used, but %0 is consumed
+counted
+func @"f"(ref owned) {
+b0(%0: ref owned):
+%1: i64 = int 8
+%2: ref borrowed = offset %0, %1
+release %0
+%3: i64 = load %2
+ret ()
+}
+=== @"f", b0, operation 3 (inttoptr): %2 is used, but %0 is consumed
+counted
+func @"f"(ref owned) {
+b0(%0: ref owned):
+%1: i64 = ptrtoint %0
+%2: i64 = add %1, %1
+release %0
+%3: ref borrowed = inttoptr %2
+ret ()
+}
+=== @"f", b0, operation 0 (call): %0 is used, but %0 is consumed
+counted
+func @"g"(ref owned, ref borrowed) nounwind
+func @"f"(ref owned) {
+b0(%0: ref owned):
+call @"g", (%0, %0)
+ret ()
+}
+=== @"f": %1 is used after its memory can have changed
+counted
+func @"g"() nounwind
+func @"f"(ref borrowed) {
+b0(%0: ref borrowed):
+%1: ref borrowed = load %0
+call @"g", ()
+%2: i64 = load %1
+ret ()
+}
+=== @"f": %1 is used after its memory can have changed
+counted
+func @"f"(ref borrowed, i1) {
+b0(%0: ref borrowed, %2: i1):
+%1: ref borrowed = load %0
+br to b1
+b1:
+%3: i64 = load %1
+%4: ref unmanaged = zero
+ref_store %4, %0
+cond_br %2, then b1, else b2
+b2:
+ret ()
+}
+=== @"f", b0, operation 0 (cond_br): %0 is not consumed on the way to b2
+counted
+func @"f"(ref owned, i1) {
+b0(%0: ref owned, %1: i1):
+cond_br %1, then b1, else b2
+b1:
+release %0
+br to b2
+b2:
+ret ()
+}
+=== @"f", b1, operation 1 (br): %0 is consumed, but b1 uses it
+counted
+func @"f"(ref owned) {
+b0(%0: ref owned):
+br to b1
+b1:
+release %0
+br to b1
+}
+=== @"f", b0, operation 0 (nil_check): %1 is not consumed on the way to b1
+counted
+func @"f"(ptr, ref owned) {
+b0(%0: ptr, %1: ref owned):
+nil_check %0, to b1, unwind b2
+b1:
+ret ()
+b2:
+release %1
+resume
 }

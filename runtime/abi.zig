@@ -157,6 +157,12 @@ pub const Type = extern struct {
         unused: u6 = 0,
     };
 
+    /// Whether a word of values of the type is a reference.
+    pub fn isReference(t: *const Type, i: u64) bool {
+        const at = i % (t.unit / word);
+        return at < t.pointer_bytes / word and t.pointers.?[at / 8] >> @intCast(at % 8) & 1 != 0;
+    }
+
     /// The offsets of the references in `len` bytes of values of the type. Only a
     /// part of the last one has to be there.
     pub fn references(t: *const Type, len: u64) References {
@@ -316,6 +322,9 @@ test "the references of arrays" {
     }
     it = t.references(2 * 24 + 8);
     for ([_]?u64{ 8, 32, null }) |expected| try std.testing.expectEqual(expected, it.next());
+    for ([_]bool{ false, true, false, false, true, false }, 0..) |expected, i| {
+        try std.testing.expectEqual(expected, t.isReference(i));
+    }
     t.pointer_bytes = 0;
     it = t.references(3 * 24);
     try std.testing.expectEqual(null, it.next());

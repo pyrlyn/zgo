@@ -11,6 +11,7 @@ pub const parse = text.parse;
 pub const write = text.write;
 pub const verify = @import("verify.zig").verify;
 pub const Liveness = @import("liveness.zig").Liveness;
+pub const ownership = @import("ownership.zig");
 
 pub const Error = Allocator.Error || error{BadMir};
 
@@ -106,6 +107,9 @@ pub const Signature = struct {
     noreturn: bool = false,
     /// It has the calling convention of C, like the functions of the runtime.
     c_abi: bool = false,
+    /// It releases nothing that was there before the call. So what the caller has
+    /// loaded from memory is still good behind it.
+    preserves: bool = false,
 };
 
 /// Where to go on, and the values of the parameters of that block.
@@ -207,6 +211,7 @@ pub const Op = union(enum) {
     load: struct { address: Value },
     store: struct { value: Value, address: Value },
     ref_store: struct { value: Value, address: Value },
+    keep: Unary,
     move: struct { to: Value, from: Value, bytes: Value },
     clear: struct { address: Value, bytes: Value },
 
@@ -266,6 +271,50 @@ pub const Op = union(enum) {
                 inline for (@typeInfo(Payload).@"struct".field_names) |name| try collect(T, gpa, list, @field(payload, name));
             },
         }
+    }
+
+    /// The operation with others instead of its values or edges, as many as `uses`
+    /// or `edges` adds and in the same order.
+    pub fn replace(op: Op, comptime T: type, arena: Allocator, items: []const T) Allocator.Error!Op {
+        var rest = items;
+        switch (op) {
+            inline else => |payload, tag| {
+                var new = payload;
+                try put(T, arena, &rest, &new);
+                std.debug.assert(rest.len == 0);
+                return @unionInit(Op, @tagName(tag), new);
+            },
+        }
+    }
+
+    fn put(comptime T: type, arena: Allocator, rest: *[]const T, place: anytype) Allocator.Error!void {
+        switch (@TypeOf(place.*)) {
+            T => {
+                place.* = rest.*[0];
+                rest.* = rest.*[1..];
+            },
+            []const Value => if (T == Value) {
+                const len = place.len;
+                place.* = try arena.dupe(Value, rest.*[0..len]);
+                rest.* = rest.*[len..];
+            },
+            []const Case => {
+                const cases = try arena.dupe(Case, place.*);
+                for (cases) |*case| try put(T, arena, rest, &case.to);
+                place.* = cases;
+            },
+            Signature, Symbol, Bytes => {},
+            else => |Payload| if (@typeInfo(Payload) == .@"struct") {
+                inline for (@typeInfo(Payload).@"struct".field_names) |name| try put(T, arena, rest, &@field(place, name));
+            },
+        }
+    }
+
+    /// Whether the last edge is for a panic.
+    pub fn unwinds(op: Op) bool {
+        return switch (op) {
+            inline else => |payload| @typeInfo(@TypeOf(payload)) == .@"struct" and @hasField(@TypeOf(payload), "unwind"),
+        };
     }
 };
 
@@ -379,6 +428,8 @@ pub const Module = struct {
     files: std.ArrayList([]const u8) = .empty,
     data: std.ArrayList(Data) = .empty,
     functions: std.ArrayList(Function) = .empty,
+    /// Whether the counts of references are in it. The verifier checks them then.
+    counted: bool = false,
 
     const AggregateInfo = struct { aggregate: Aggregate, has_references: bool, layout: Layout };
 
