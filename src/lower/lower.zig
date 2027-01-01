@@ -1318,9 +1318,31 @@ const Body = struct {
     /// An address that is not null.
     fn checked(body: *Body, p: Operand) Error!Value {
         const v = try body.value(p);
-        if (p.kind() == .global or p.kind() == .function or (p.kind() == .local and body.not_null.isSet(p.index()))) return v;
-        try body.failIf(try body.add(.{ .eq = .{ .a = v, .b = try body.add(.zero, body.typed(v).type) } }, .i1), .zgo_panic_nil, &.{});
+        const made = body.beforeConversions(p);
+        if (made.kind() == .global or made.kind() == .function or (made.kind() == .local and body.not_null.isSet(made.index()))) return v;
+        // `unsafe.Add` makes a small address of nil, and gc panics for those below 4096.
+        const is_nil = if (body.l.file.underlying(body.typeOf(made)) == .unsafe_pointer)
+            try body.add(.{ .ult = .{ .a = try body.add(.{ .ptrtoint = .{ .a = v } }, .i64), .b = try body.int(.i64, 4096) } }, .i1)
+        else
+            try body.add(.{ .eq = .{ .a = v, .b = try body.add(.zero, body.typed(v).type) } }, .i1);
+        try body.failIf(is_nil, .zgo_panic_nil, &.{});
         return v;
+    }
+
+    /// The pointer of which conversions have made this one.
+    fn beforeConversions(body: *Body, p: Operand) Operand {
+        var made = p;
+        while (made.kind() == .local) {
+            const in = body.definitions[made.index()] orelse break;
+            const x = switch (in.op) {
+                .changetype, .convert => |x| x,
+                else => break,
+            };
+            const t = body.l.file.underlying(body.typeOf(x));
+            if (t != .unsafe_pointer and body.l.file.typ(t).* != .pointer) break;
+            made = x;
+        }
+        return made;
     }
 
     /// An address of this type. A `ptr` is one outside of the heap, such as a

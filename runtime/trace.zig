@@ -56,8 +56,19 @@ pub fn printParked(w: *Writer, g: *const Goroutine) Writer.Error!void {
     return printCalls(w, g, g.reason.text(), .{ .stack = g.stack, .frame = g.frame() });
 }
 
+/// Prints a goroutine that another thread runs.
+pub fn printElsewhere(w: *Writer, g: *const Goroutine) Writer.Error!void {
+    try printHead(w, g, "running");
+    try w.writeAll("\tgoroutine running on other thread; stack unavailable\n");
+    try printCreation(w, g);
+}
+
+fn printHead(w: *Writer, g: *const Goroutine, state: []const u8) Writer.Error!void {
+    return w.print("\ngoroutine {d} [{s}{s}]:\n", .{ g.id, state, if (g.locks > 0) ", locked to thread" else "" });
+}
+
 fn printCalls(w: *Writer, g: *const Goroutine, state: []const u8, calls: Calls) Writer.Error!void {
-    try w.print("\ngoroutine {d} [{s}{s}]:\n", .{ g.id, state, if (g.locks > 0) ", locked to thread" else "" });
+    try printHead(w, g, state);
     var all = calls;
     var count: usize = 0;
     while (all.next()) |_| count += 1;
@@ -70,6 +81,10 @@ fn printCalls(w: *Writer, g: *const Goroutine, state: []const u8, calls: Calls) 
         }
         try call.print(w);
     }
+    return printCreation(w, g);
+}
+
+fn printCreation(w: *Writer, g: *const Goroutine) Writer.Error!void {
     var creation: Calls = .{ .stack = g.stack, .frame = 0, .list = &.{g.created_at} };
     const call = creation.next() orelse return;
     try w.print("created by {s} in goroutine {d}\n", .{ call.name(), g.parent });

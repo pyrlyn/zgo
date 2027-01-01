@@ -6,7 +6,7 @@ const abi = @import("runtime.zig").abi;
 const rc = @import("runtime.zig").rc;
 const trace = @import("runtime.zig").trace;
 const panics = @import("panic.zig");
-const overflow = @import("sched/overflow.zig");
+const signals = @import("signal.zig");
 const scheduler = @import("sched/scheduler.zig");
 const timer = @import("timer/timer.zig");
 const String = abi.String;
@@ -23,7 +23,7 @@ extern fn zgo_call_timer(function: *const anyopaque, argument: *const abi.Interf
 /// From `zgo build -stack`.
 extern const zgo_stack_size: u64;
 
-/// Threads have their own signal stacks (see sched/overflow.zig). Those of std are
+/// Threads have their own signal stacks (see signal.zig). Those of std are
 /// thread-local, and glibc takes such memory from the small stack of the thread.
 pub const std_options: std.Options = .{ .signal_stack_size = null };
 
@@ -35,7 +35,7 @@ export fn main(argc: c_int, argv: [*]const [*:0]const u8) callconv(.c) c_int {
     panics.hooks = .{ .makeError = &zgo_make_error, .textOf = &zgo_text_of };
     timer.callFunction = &zgo_call_timer;
     if (std.c.getenv("ZGODEBUG")) |settings| memory.configure(std.mem.span(settings));
-    overflow.watch();
+    signals.start();
     const stack_size = stackSize();
     scheduler.start(.{
         .processors = processorCount(),

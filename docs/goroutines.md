@@ -34,11 +34,20 @@ changes of the thread. The thread ends with the goroutine. Functions `init` run 
 them has called `LockOSThread`. A new thread can inherit what a locked one has changed, such as its namespace on Linux. Stock Go has
 a thread for that which starts the others, and zgo has not.
 
+**System calls.** Package `syscall` calls `entersyscall` before a call that can wait, and `exitsyscall` after it. The thread and the
+goroutine stay in the call, and another thread can take the processor. Until then the call costs two writes and an atomic
+exchange. The thread that looks for goroutines that [[#Preemption|run for too long]] also looks for such calls, every 20 µs at
+first and less often while it finds none, up to every 10 ms. It takes the processor if it sees the same call twice and a goroutine
+waits, or after 10 ms. `beginWaitingCall` is for calls that are known to wait, and gives the processor away at once.
+After the call, the goroutine goes on with its processor, or with an idle one. If there is none, it waits in the shared list.
+
+So a program has a thread for each call that waits. Files and sockets for which [[timers#Files|kqueue or epoll]] can wait need none.
+
 **Fewer processors.** `GOMAXPROCS` returns when no more threads have a processor than it allows. The others move their goroutines to the shared
 list at the next poll.
 
 **The end.** When `main` returns, the program ends, and the other goroutines with it. When no goroutine can run and there is
-no [[timers#Who waits|timer and no file]] to wait for, nothing can wake one: the program prints the error of stock Go with the calls of each goroutine, and exits with code 2.
+no [[timers#Who waits|timer, no file]] and no system call to wait for, nothing can wake one: the program prints the error of stock Go with the calls of each goroutine, and exits with code 2.
 
 ```
 fatal error: all goroutines are asleep - deadlock!
@@ -113,8 +122,8 @@ Those are from the same Mac with 8 processors, on 1 January 2027, while it did o
 ## Overflow
 
 Below each stack is a **guard** of 64 KiB, which nothing can read or write. The code of a function with a large frame touches
-it at least every 32 KiB (`probe-stack` in LLVM), so no frame can skip the guard. The fault runs a handler on a stack of its own
-([overflow.zig](../runtime/sched/overflow.zig)), which prints what stock Go prints and ends the program with the exit code 2:
+it at least every 32 KiB (`probe-stack` in LLVM), so no frame can skip the guard. The fault runs the [[signals|handler of signals]] on a stack of its own.
+It calls [overflow.zig](../runtime/sched/overflow.zig), which prints what stock Go prints and ends the program with the exit code 2:
 
 ```
 runtime: goroutine stack exceeds 8388608-byte limit
@@ -129,8 +138,7 @@ main.main(...)
 	/home/me/hello/main.go:63 +0x17c
 ```
 
-The trace has the first 50 and the last 50 calls, as in stock Go. Every other fault of memory ends the program with its
-signal, until T43 makes panics of them.
+The trace has the first 50 and the last 50 calls, as in stock Go. [[signals#Faults]] has the other faults.
 
 ## The switch
 

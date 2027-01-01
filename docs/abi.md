@@ -259,6 +259,8 @@ struct panics too when the field is far away from address 0.
 
 - The address in a pointer is checked before every `load`, `store`, `&p.f` and `&p[i]`. The check is left out for the
   address of a variable, a field or an element, which is never null.
+- If the pointer comes from an `unsafe.Pointer` in the same function, an address below 4096 counts as null too, as in `gc`: `unsafe.Add` makes
+  one from a nil pointer and the offset of a field.
 - An index is extended to 64 bits, and compared with the length without a sign. That finds a negative one too.
 - `s[low:high:max]` checks `max`, then `high`, then `low`, as `gc` does, so that the message is about the same one.
 - A comparison of two constants is left out. The rest is up to LLVM's optimizations.
