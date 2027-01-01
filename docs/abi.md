@@ -147,6 +147,7 @@ return is `owned`. One without any bytes behind it can be null.
 | --- | --- |
 | `zgo_alloc(ptr type, i64 count) -> ref` | a new object with zero values. The operation `alloc` calls it |
 | `zgo_retain(ref, i64 count)`, `zgo_release(ref)` | adds and removes references to the object that the address is in ([[arc#Counts]]) |
+| `zgo_check(ref, i64 size)` | ends the program if the bytes are on the heap but not in one live object. Only `libzgort-rcdebug.a` has it, for code of `-rcdebug` ([[arc#Debugging]]) |
 | `zgo_make_slice(ptr type, i64 len, i64 cap) -> ref` | `make([]T, len, cap)`. It panics if a number is out of range |
 | `zgo_grow(ptr type, ref, i64 len, i64 cap, i64 count) -> (ref, i64)` | the elements in a larger array and its capacity, for an `append` of `count` more. It consumes the old array, and moves the elements if that was the only reference |
 | `zgo_copy(ptr type, ref to, ref from, i64 count)` | copies elements with references. They can overlap |

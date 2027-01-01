@@ -11,10 +11,28 @@ const testing = std.testing;
 const Header = abi.Header;
 const Type = abi.Type;
 
+/// Whether this is the runtime of `zgo build -rcdebug`.
+pub const has_checks = @hasDecl(root, "checks_references");
+pub const debug = if (has_checks) @import("debug.zig") else struct {};
+/// What comes before the header of an object.
+const size_in_front = if (has_checks) debug.size_in_front else 0;
+
 /// Of the object that an address lies in. Null outside of the heap, where
 /// nothing counts references.
 fn headerOf(address: usize) ?*Header {
-    return @ptrFromInt(heap.find(address) orelse return null);
+    return @ptrFromInt((heap.find(address) orelse return null) + size_in_front);
+}
+
+/// Up to the end of the slot. There can be less for values.
+fn sizeOf(header: *Header) usize {
+    return heap.sizeAt(@intFromPtr(header) - size_in_front) - size_in_front - @sizeOf(Header);
+}
+
+/// Stops the program if these bytes are on the heap, but not in one object. Only for
+/// `-rcdebug`.
+pub fn check(address: usize, size: u64) void {
+    if (!has_checks or size == 0) return;
+    debug.check(headerOf(address) orelse return, address, size);
 }
 
 /// How many references `retain` has added, for tests. A test program asks for
@@ -26,6 +44,11 @@ const counts_added = builtin.is_test or @hasDecl(root, "counts_added_references"
 /// or something else that keeps the object alive.
 pub fn retain(address: usize, n: u64) void {
     const header = headerOf(address) orelse return;
+    if (has_checks) {
+        debug.lock();
+        debug.retain(header, address, n);
+    }
+    defer if (has_checks) debug.unlock();
     const old = @atomicRmw(u64, &header.count, .Add, n, .monotonic);
     assert(old > 0);
     if (counts_added) _ = @atomicRmw(u64, &added, .Add, n, .monotonic);
@@ -40,7 +63,12 @@ pub fn isUnique(address: usize) bool {
 }
 
 /// Whether that was the last reference.
-fn removeReference(header: *Header) bool {
+fn removeReference(header: *Header, address: usize) bool {
+    if (has_checks) {
+        debug.lock();
+        debug.release(header, address);
+    }
+    defer if (has_checks) debug.unlock();
     // Nobody else can add one to the only one there is. This also makes what other
     // threads did before they removed theirs visible.
     if (@atomicLoad(u64, &header.count, .acquire) == 1) return true;
@@ -80,21 +108,23 @@ pub const Objects = struct {
         const has_references = t.pointer_bytes > 0;
         // At least as much as the new object can add to it some day.
         if (o.current != null) o.drain(100 + if (has_references) 2 * (size / abi.word) else 0);
-        const len = @sizeOf(Header) + size;
+        const len = size_in_front + @sizeOf(Header) + size;
         const memory = o.cache.allocate(len) orelse return null;
         const bytes: [*]u8 = @ptrFromInt(memory.address);
+        if (has_checks) debug.open(memory.address);
         if (!memory.is_zero) @memset(bytes[0..if (has_references) heap.sizeAt(memory.address) else len], 0);
-        const header: *Header = @ptrCast(@alignCast(bytes));
+        const header: *Header = @ptrCast(@alignCast(bytes + size_in_front));
         header.* = .{ .count = 1, .type = t };
+        if (has_checks) debug.add(header, size);
         o.live += 1;
-        return bytes + @sizeOf(Header);
+        return bytes + size_in_front + @sizeOf(Header);
     }
 
     /// Removes one reference to the object that the address lies in. Without any,
     /// the object is freed, and what it refers to is released.
     pub fn release(o: *Objects, address: usize) void {
         const header = headerOf(address) orelse return;
-        if (!removeReference(header)) return;
+        if (!removeReference(header, address)) return;
         if (header.type.pointer_bytes == 0 and header.type.drop == null) return o.free(header);
         header.count = @intFromPtr(o.dead);
         o.dead = header;
@@ -114,7 +144,7 @@ pub const Objects = struct {
                 o.dead = @ptrFromInt(header.count);
                 if (header.type.drop) |drop| drop(@ptrCast(@as([*]Header, @ptrCast(header)) + 1));
                 // The object can be shorter than its slot, but then the rest is zero.
-                o.references = header.type.references(heap.sizeAt(@intFromPtr(header)) - @sizeOf(Header));
+                o.references = header.type.references(sizeOf(header));
                 o.current = header;
                 break :next header;
             };
@@ -137,7 +167,10 @@ pub const Objects = struct {
 
     fn free(o: *Objects, header: *Header) void {
         o.live -= 1;
-        o.cache.free(@intFromPtr(header));
+        if (has_checks) {
+            debug.bury(header);
+            while (debug.exhume()) |object| o.cache.free(object);
+        } else o.cache.free(@intFromPtr(header));
     }
 };
 

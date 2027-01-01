@@ -41,6 +41,22 @@ fn printCalls(w: *Writer, calls: Calls) Writer.Error!void {
     }
 }
 
+/// The first calls of a stack trace, for `printStack`. The rest is 0.
+pub fn collect(comptime len: usize, first: usize) [len]usize {
+    var stack: [len]usize = @splat(0);
+    var calls: Calls = .{ .frame = first };
+    for (&stack) |*address| address.* = calls.take() orelse break;
+    return stack;
+}
+
+/// Prints the calls of the program in a stack.
+pub fn printStack(w: *Writer, stack: []const usize) Writer.Error!void {
+    for (stack) |address| {
+        var calls: Calls = .{ .first = .{ address, 0 }, .frame = 0 };
+        while (calls.next()) |call| try call.print(w);
+    }
+}
+
 /// The calls of Go in the stack of the current goroutine, from the last one on.
 const Calls = struct {
     /// Addresses after calls that come before those in the frames, or 0.
@@ -69,7 +85,8 @@ const Calls = struct {
         };
         const frame = calls.frame;
         // Code of C can use the register for something else.
-        if (!goroutine.current.?.stack.contains(frame) or frame % @alignOf(usize) != 0) return null;
+        const g = goroutine.current orelse return null;
+        if (!g.stack.contains(frame) or frame % @alignOf(usize) != 0) return null;
         const saved: *const [2]usize = @ptrFromInt(frame);
         // The stack grows down.
         calls.frame = if (saved[0] > frame) saved[0] else 0;

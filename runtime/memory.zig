@@ -68,6 +68,12 @@ pub fn retainAll(t: *const Type, values: [*]const u8, size: u64) void {
     while (references.next()) |offset| retain(words[offset / abi.word]);
 }
 
+/// The bytes of a string of the program.
+pub fn textOf(string: abi.String) []const u8 {
+    rc.check(@intFromPtr(string.ptr), string.len);
+    return string.get();
+}
+
 pub fn outOfMemory() noreturn {
     std.debug.print("fatal error: runtime: out of memory\n", .{});
     std.process.exit(2);

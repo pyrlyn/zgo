@@ -1,0 +1,209 @@
+== none
+exit 0
+== double free
+fatal error: rcdebug: release of a freed object
+
+goroutine 1 [running]:
+main.doubleFree(...)
+	main.go:34
+main.main(...)
+	main.go:99
+
+The object of 16 bytes for main.node, allocated by:
+main.newNode(...)
+	main.go:17
+main.doubleFree(...)
+	main.go:32
+main.main(...)
+	main.go:99
+
+Its last reference was released by:
+main.doubleFree(...)
+	main.go:34
+main.main(...)
+	main.go:99
+exit 2
+== use after free
+fatal error: rcdebug: use of a freed object
+
+goroutine 1 [running]:
+main.useAfterFree(...)
+	main.go:40
+main.main(...)
+	main.go:101
+
+The object of 16 bytes for main.node, allocated by:
+main.newNode(...)
+	main.go:17
+main.freed(...)
+	main.go:28
+main.useAfterFree(...)
+	main.go:39
+main.main(...)
+	main.go:101
+
+Its last reference was released by:
+main.freed(...)
+	main.go:28
+main.useAfterFree(...)
+	main.go:39
+main.main(...)
+	main.go:101
+exit 2
+== write after free
+fatal error: rcdebug: use of a freed object
+
+goroutine 1 [running]:
+main.writeAfterFree(...)
+	main.go:45
+main.main(...)
+	main.go:103
+
+The object of 16 bytes for main.node, allocated by:
+main.newNode(...)
+	main.go:17
+main.freed(...)
+	main.go:28
+main.writeAfterFree(...)
+	main.go:44
+main.main(...)
+	main.go:103
+
+Its last reference was released by:
+main.freed(...)
+	main.go:28
+main.writeAfterFree(...)
+	main.go:44
+main.main(...)
+	main.go:103
+exit 2
+== retain after free
+fatal error: rcdebug: new reference to a freed object
+
+goroutine 1 [running]:
+main.retainAfterFree(...)
+	main.go:51
+main.main(...)
+	main.go:105
+
+The object of 16 bytes for main.node, allocated by:
+main.newNode(...)
+	main.go:17
+main.freed(...)
+	main.go:28
+main.retainAfterFree(...)
+	main.go:50
+main.main(...)
+	main.go:105
+
+Its last reference was released by:
+main.freed(...)
+	main.go:28
+main.retainAfterFree(...)
+	main.go:50
+main.main(...)
+	main.go:105
+exit 2
+== change after free
+fatal error: rcdebug: something has changed the byte at offset 0 of a freed object
+
+goroutine 1 [running]:
+main.changeAfterFree(...)
+	main.go:61
+main.main(...)
+	main.go:107
+
+The object of 16 bytes for main.node, allocated by:
+main.newNode(...)
+	main.go:17
+main.freed(...)
+	main.go:28
+main.changeAfterFree(...)
+	main.go:59
+main.main(...)
+	main.go:107
+
+Its last reference was released by:
+main.freed(...)
+	main.go:28
+main.changeAfterFree(...)
+	main.go:59
+main.main(...)
+	main.go:107
+exit 2
+== outside
+fatal error: rcdebug: use of 8 bytes at offset 16, outside of the object
+
+goroutine 1 [running]:
+main.outside(...)
+	main.go:67
+main.main(...)
+	main.go:109
+
+The object of 16 bytes for main.node, allocated by:
+main.newNode(...)
+	main.go:17
+main.outside(...)
+	main.go:66
+main.main(...)
+	main.go:109
+exit 2
+== leak
+rcdebug: 3 objects are leaked, and 3 more are only reachable from them
+
+The object of 16 bytes for main.node, and 2 more, allocated by:
+main.newNode(...)
+	main.go:17
+main.leak(...)
+	main.go:72
+main.main(...)
+	main.go:111
+exit 2
+== cycle
+rcdebug: 2 objects are kept alive by cycles
+
+The object of 16 bytes for main.node, allocated by:
+main.newNode(...)
+	main.go:17
+main.cycle(...)
+	main.go:80
+main.main(...)
+	main.go:113
+
+The object of 16 bytes for main.node, allocated by:
+main.newNode(...)
+	main.go:17
+main.cycle(...)
+	main.go:79
+main.main(...)
+	main.go:113
+exit 0
+== leak and cycle
+rcdebug: 3 objects are leaked, and 3 more are only reachable from them
+
+The object of 16 bytes for main.node, and 2 more, allocated by:
+main.newNode(...)
+	main.go:17
+main.leak(...)
+	main.go:72
+main.main(...)
+	main.go:115
+
+rcdebug: 2 objects are kept alive by cycles
+
+The object of 16 bytes for main.node, allocated by:
+main.newNode(...)
+	main.go:17
+main.cycle(...)
+	main.go:80
+main.main(...)
+	main.go:116
+
+The object of 16 bytes for main.node, allocated by:
+main.newNode(...)
+	main.go:17
+main.cycle(...)
+	main.go:79
+main.main(...)
+	main.go:116
+exit 2

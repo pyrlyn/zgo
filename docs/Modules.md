@@ -151,6 +151,7 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
   [test/data](../test/data) works with strings, slices, structs and arrays, and prints about 5,000 results.
   `lines.zig` reads the objects of three targets. `title.zig` compares the names with those that [test/names](../test/names) prints when stock Go builds it, and
   [test/debug](../test/debug) stops in LLDB and GDB, whichever can start a program, at `-O0` and `-O2`, and reads variables at `-O0`.
+  [test/rcdebug](../test/rcdebug) makes each mistake that `-rcdebug` finds.
 
 ## Runtime
 
@@ -159,7 +160,7 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 - **Files:** `entry.zig` is the root of the static library `libzgort.a`, with the function `main` and the arguments of the
   program. `runtime.zig` has everything else, and is the root of the tests. `abi.zig` declares what the compiler and the runtime share, and is also a module
   of the compiler. `compare.zig` has the comparisons and hashes to which type descriptors refer, `interface.zig` finds and keeps itabs, `arithmetic.zig` has the
-  division of complex numbers, `memory.zig` new objects, `rc/objects.zig` [[arc#Counts|their counts]] and
+  division of complex numbers, `memory.zig` new objects, `rc/objects.zig` [[arc#Counts|their counts]], `rcdebug.zig` and `rc/debug.zig` [[arc#Debugging|the checks of them]], and
   `alloc/heap.zig` the memory for them, which [[heap]] describes, `slice.zig` and `string.zig` what Go does with slices
   and strings, `print.zig` the builtins `print` and `println`, `panic.zig` the end of a program after a panic, and
   `trace.zig` its stack trace. `sched/` has the stacks of [[goroutines]] and the switch between them.

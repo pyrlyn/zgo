@@ -214,16 +214,29 @@ const Kind = enum {
     @"wrong exit code",
     hang,
     crash,
+    leak,
     @"stale marker",
     /// The program or its directives are wrong, or stock Go disagrees with
     /// them, so nothing can be said about zgo.
     @"bad test",
 };
 
+/// How zgo builds a program.
+const Setting = struct {
+    /// From '0' to '3'.
+    level: u8,
+    /// With `-rcdebug`.
+    checks: bool = false,
+
+    pub fn format(setting: Setting, w: *Io.Writer) Io.Writer.Error!void {
+        try w.print("-O{c}{s}", .{ setting.level, if (setting.checks) " -rcdebug" else "" });
+    }
+};
+
 const Failure = struct {
     kind: Kind,
     /// Null when the failure does not depend on zgo.
-    level: ?u8 = null,
+    setting: ?Setting = null,
     detail: []const u8,
     /// A shell command that repeats the failure.
     command: []const u8 = "",
@@ -412,6 +425,14 @@ const Harness = struct {
     }
 };
 
+/// Divides stderr into what a program has written, and the report of `-rcdebug` about
+/// the objects that are left when it ends.
+fn cutReport(stderr: []const u8) struct { []const u8, []const u8 } {
+    const start = "rcdebug: ";
+    const at = if (std.mem.startsWith(u8, stderr, start)) 0 else 1 + (std.mem.find(u8, stderr, "\n" ++ start) orelse return .{ stderr, "" });
+    return .{ stderr[0..at], stderr[at..] };
+}
+
 /// Removes the arguments and code offsets from the stack trace in `stderr`, if
 /// there is one, because they depend on the compiler.
 fn withoutValues(arena: Allocator, stderr: []const u8) Allocator.Error![]const u8 {
@@ -487,8 +508,15 @@ const Checker = struct {
             const build = try std.mem.concat(h.arena, []const u8, &.{
                 h.zgo, &.{ "build", h.print("-O{c}", .{level}), "-o", exe, operand },
             });
-            try c.checkZgo(build, cwd, exe, level, go, expected);
+            try c.checkZgo(build, cwd, exe, .{ .level = level }, go, expected);
         }
+        if (c.directives.unsupported != null or c.failures.items.len > 0) return;
+        const level = c.directives.opt[c.directives.opt.len - 1];
+        const exe = h.print("{s}/{s}-rcdebug", .{ h.work, c.name });
+        const build = try std.mem.concat(h.arena, []const u8, &.{
+            h.zgo, &.{ "build", h.print("-O{c}", .{level}), "-o", exe, "-rcdebug", operand },
+        });
+        try c.checkZgo(build, cwd, exe, .{ .level = level, .checks = true }, go, expected);
     }
 
     /// Returns what stock Go does, or null after reporting a bad test.
@@ -544,7 +572,7 @@ const Checker = struct {
         build: []const []const u8,
         cwd: []const u8,
         exe: []const u8,
-        level: u8,
+        setting: Setting,
         go: Expected,
         expected: Expected,
     ) !void {
@@ -572,34 +600,54 @@ const Checker = struct {
             };
             return c.fail(.{
                 .kind = kind,
-                .level = level,
+                .setting = setting,
                 .detail = c.describe("zgo build", built),
                 .command = build_command,
             });
         }
         if (c.directives.unsupported != null) return c.fail(.{
             .kind = .@"stale marker",
-            .level = level,
+            .setting = setting,
             .detail = "zgo builds this program now; remove `unsupported`",
             .command = build_command,
         });
 
-        const environ = if (c.directives.cyclic) h.environ else h.leak_check;
-        const setting = if (c.directives.cyclic) "" else "ZGODEBUG=leakcheck=1 ";
-        const command = h.print("{s} && {s}{s}", .{ build_command, setting, c.commandLine(&.{exe}, ".", null) });
-        const ran = h.execute(c.slot, &.{exe}, ".", h.run_timeout, environ) catch |err| return c.fail(.{
+        const finds_leaks = !c.directives.cyclic and !setting.checks;
+        const environ = if (finds_leaks) h.leak_check else h.environ;
+        const variable = if (finds_leaks) "ZGODEBUG=leakcheck=1 " else "";
+        const command = h.print("{s} && {s}{s}", .{ build_command, variable, c.commandLine(&.{exe}, ".", null) });
+        var ran = h.execute(c.slot, &.{exe}, ".", h.run_timeout, environ) catch |err| return c.fail(.{
             .kind = .@"build failed",
-            .level = level,
+            .setting = setting,
             .detail = h.print("zgo build succeeded, but its output does not start: {t}", .{err}),
             .command = command,
         });
         if (c.directives.differs != null and go.matches(ran)) return c.fail(.{
             .kind = .@"stale marker",
-            .level = level,
+            .setting = setting,
             .detail = "zgo behaves like Go now; remove `differs`",
             .command = command,
         });
-        if (expected.matches(ran)) return;
+        const with_report = ran;
+        var report_of_leaks: []const u8 = "";
+        if (setting.checks) ran.stderr, report_of_leaks = cutReport(ran.stderr);
+        if (expected.matches(ran)) {
+            // A program without cycles has no report at all.
+            const has_cycles = std.mem.find(u8, report_of_leaks, "kept alive by cycles") != null;
+            if (!c.directives.cyclic and report_of_leaks.len > 0) c.fail(.{
+                .kind = .leak,
+                .setting = setting,
+                .detail = c.describe("the program", with_report),
+                .command = command,
+            });
+            if (setting.checks and c.directives.cyclic and !has_cycles) c.fail(.{
+                .kind = .@"stale marker",
+                .setting = setting,
+                .detail = "the program leaves no cycles now; remove `cyclic`",
+                .command = command,
+            });
+            return;
+        }
 
         const kind: Kind, const detail = switch (ran.end) {
             .hang => .{ .hang, c.describe("the program", ran) },
@@ -615,7 +663,7 @@ const Checker = struct {
             else
                 .{ .@"wrong stderr", c.firstDifference("stderr", expected.stderr.?, ran.stderr) },
         };
-        c.fail(.{ .kind = kind, .level = level, .detail = detail, .command = command });
+        c.fail(.{ .kind = kind, .setting = setting, .detail = detail, .command = command });
     }
 
     /// Says how a process ended, with the start of its stderr.
@@ -709,7 +757,7 @@ fn report(
         }
         for (result.failures) |failure| {
             try w.print("FAIL {s}", .{name});
-            if (failure.level) |level| try w.print(" -O{c}", .{level});
+            if (failure.setting) |setting| try w.print(" {f}", .{setting});
             try w.print(": {t}\n    {s}\n", .{ failure.kind, failure.detail });
             if (failure.command.len > 0) try w.print("    $ {s}\n", .{failure.command});
         }
@@ -775,7 +823,7 @@ const Case = struct {
         // The failures without the details, and the first line of those.
         var got: Io.Writer.Allocating = .init(arena);
         for (results[0].failures) |failure| {
-            if (failure.level) |level| try got.writer.print("-O{c} ", .{level});
+            if (failure.setting) |setting| try got.writer.print("{f} ", .{setting});
             const detail = failure.detail[0 .. std.mem.indexOfScalar(u8, failure.detail, '\n') orelse failure.detail.len];
             try got.writer.print("{t}: {s}\n", .{ failure.kind, detail });
         }
@@ -834,7 +882,28 @@ test "every optimization level is checked" {
 test "a program must not leak unless it is cyclic" {
     const leak = Case.builds("echo hello; if [ \"$ZGODEBUG\" = leakcheck=1 ]; then exit 2; fi");
     try Case.expect(.{ .source = "// opt: 0\n\npackage main\n", .zgo = leak }, "-O0 wrong exit code: the program exited with code 2, with nothing on stderr\n");
-    try Case.expect(.{ .source = "// opt: 0\n// cyclic\n\npackage main\n", .zgo = leak }, "");
+    const cyclic = "// opt: 0\n// cyclic\n\npackage main\n";
+    try Case.expect(.{ .source = cyclic, .zgo = leak }, "-O0 -rcdebug stale marker: the program leaves no cycles now; remove `cyclic`\n");
+
+    // The report of `-rcdebug` is not what the program prints.
+    const report_cycle = "if [ \"$5\" = -rcdebug ]; then report='rcdebug: 2 objects are kept alive by cycles'; fi\n" ++
+        "printf '#!/bin/sh\\necho hello; echo err >&2; echo \"%s\" >&2\\n' \"$report\" > \"$out\"; chmod +x \"$out\"";
+    const go = "echo hello; echo err >&2";
+    try Case.expect(.{ .source = cyclic, .go = go, .zgo = report_cycle }, "");
+    try Case.expect(.{ .source = "// opt: 1\n\npackage main\n", .go = go, .zgo = report_cycle }, "-O1 -rcdebug leak: the program exited with code 0\n");
+}
+
+test cutReport {
+    inline for (.{
+        .{ "", "", "" },
+        .{ "a\nb rcdebug: c\n", "a\nb rcdebug: c\n", "" },
+        .{ "rcdebug: a\n", "", "rcdebug: a\n" },
+        .{ "a\nrcdebug: b\nrcdebug: c\n", "a\n", "rcdebug: b\nrcdebug: c\n" },
+    }) |case| {
+        const program, const written = cutReport(case[0]);
+        try std.testing.expectEqualStrings(case[1], program);
+        try std.testing.expectEqualStrings(case[2], written);
+    }
 }
 
 test "an unsupported program must be refused with a message" {
@@ -945,13 +1014,13 @@ test "the report has the failing command and a summary" {
     const ok = try report(&w, "test/run", programs, &.{
         .{},
         .{ .unsupported = "no maps" },
-        .{ .failures = &.{.{ .kind = .crash, .level = '2', .detail = "boom", .command = "zgo build c.go" }} },
+        .{ .failures = &.{.{ .kind = .crash, .setting = .{ .level = '2', .checks = true }, .detail = "boom", .command = "zgo build c.go" }} },
     }, true);
     try std.testing.expect(!ok);
     try std.testing.expectEqualStrings(
         \\ok a.go
         \\unsupported b.go: no maps
-        \\FAIL c.go -O2: crash
+        \\FAIL c.go -O2 -rcdebug: crash
         \\    boom
         \\    $ zgo build c.go
         \\test/run: 3 programs, 1 passed, 1 unsupported, 1 failed

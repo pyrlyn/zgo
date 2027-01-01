@@ -49,19 +49,22 @@ pub fn build(b: *std.Build) void {
     const llvm_version = linkLlvm(b, exe.root_module);
     b.installArtifact(exe);
 
-    const runtime = b.addLibrary(.{
-        .name = "zgort",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("runtime/entry.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-            .pic = true,
-            // For stack traces.
-            .omit_frame_pointer = false,
-        }),
-    });
-    b.installArtifact(runtime);
+    inline for (.{ .{ "zgort", "runtime/entry.zig" }, .{ "zgort-rcdebug", "runtime/rcdebug.zig" } }) |library| {
+        const name, const root = library;
+        const runtime = b.addLibrary(.{
+            .name = name,
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(root),
+                .target = target,
+                .optimize = optimize,
+                .link_libc = true,
+                .pic = true,
+                // For stack traces.
+                .omit_frame_pointer = false,
+            }),
+        });
+        b.installArtifact(runtime);
+    }
 
     const go_build = goCommand(b, &.{ "build", "-trimpath", "-o" });
     // Go tracks its own inputs and caches its own output.
@@ -170,6 +173,14 @@ pub fn build(b: *std.Build) void {
     _ = debug_test.addOutputDirectoryArg("debug");
     debug_test.has_side_effects = true;
     test_step.dependOn(&debug_test.step);
+
+    const rcdebug_test = std.Build.Step.Run.create(b, "zgo build -rcdebug");
+    rcdebug_test.step.dependOn(b.getInstallStep());
+    rcdebug_test.addFileArg(b.path("test/rcdebug/test.sh"));
+    rcdebug_test.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
+    _ = rcdebug_test.addOutputDirectoryArg("rcdebug");
+    rcdebug_test.has_side_effects = true;
+    test_step.dependOn(&rcdebug_test.step);
 
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("runtime/runtime.zig"),

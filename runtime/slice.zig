@@ -38,6 +38,7 @@ export fn zgo_grow(elem: *const Type, old: ?[*]u8, len: u64, cap: u64, count: u6
     const new_cap = roundUp(wanted, elem.pointer_bytes > 0) / elem.size;
     const new = memory.allocate(elem, new_cap * elem.size);
     if (len > 0) {
+        rc.check(@intFromPtr(old), len * elem.size);
         const elements = old.?[0 .. len * elem.size];
         @memcpy(new, elements);
         if (elem.pointer_bytes > 0) {
@@ -84,6 +85,8 @@ const size_classes = [_]u16{
 /// For elements with references. Both can be in one array and overlap.
 export fn zgo_copy(elem: *const Type, to: ?[*]usize, from: ?[*]const usize, count: u64) callconv(.c) void {
     if (count == 0 or to.? == from.?) return;
+    rc.check(@intFromPtr(to), count * elem.size);
+    rc.check(@intFromPtr(from), count * elem.size);
     const words = count * elem.size / abi.word;
     const is_backward = @intFromPtr(to.?) > @intFromPtr(from.?);
     // No reference is in memory without its count, not even for a moment.
@@ -104,6 +107,8 @@ export fn zgo_copy(elem: *const Type, to: ?[*]usize, from: ?[*]const usize, coun
 export fn zgo_move(elem: *const Type, to: ?[*]usize, from: ?[*]usize, count: u64) callconv(.c) void {
     defer memory.objects.release(@intFromPtr(from));
     if (!rc.isUnique(@intFromPtr(from))) return zgo_copy(elem, to, from, count);
+    rc.check(@intFromPtr(to), count * elem.size);
+    rc.check(@intFromPtr(from), count * elem.size);
     for (0..count * elem.size / abi.word) |i| {
         const old = to.?[i];
         to.?[i] = from.?[i];
@@ -114,6 +119,7 @@ export fn zgo_move(elem: *const Type, to: ?[*]usize, from: ?[*]usize, count: u64
 
 /// The same for elements that get the zero value.
 export fn zgo_clear(elem: *const Type, elements: ?[*]usize, count: u64) callconv(.c) void {
+    rc.check(@intFromPtr(elements), count * elem.size);
     for (0..count * elem.size / abi.word) |i| {
         const old = elements.?[i];
         elements.?[i] = 0;

@@ -19,6 +19,8 @@ pub const Options = struct {
     directories: ?*const debugging.Directories = null,
     /// Everything that debuggers can use.
     debug: bool = false,
+    /// Check the address of each access to memory. Only the runtime of `-rcdebug` can do that.
+    checks: bool = false,
 };
 
 pub const Object = struct {
@@ -79,7 +81,7 @@ fn generate(
     if (debug) |*d| if (descriptors) |*all| if (options.debug) {
         d.types = .{ .arena = arena, .b = d.b, .file = all.file, .layouts = &all.layouts, .names = &all.names, .files = d.files };
     };
-    try function.generate(module, gpa, m, if (debug) |*d| d else null, bad_function);
+    try function.generate(module, gpa, m, if (debug) |*d| d else null, options.checks, bad_function);
     if (debug) |*d| if (d.types) |*all| try all.globals(module);
     if (debug) |*d| d.b.finish();
     if (descriptors) |*d| try d.finish();

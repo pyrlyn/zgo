@@ -21,6 +21,8 @@ const Options = struct {
     level: u2 = 2,
     /// Keep what a debugger needs.
     debug: bool = false,
+    /// Find wrong counts of references.
+    checks: bool = false,
     /// Of goroutines, in bytes.
     stack_size: u64 = abi.stack_size.default,
     packages: []const []const u8 = &.{},
@@ -40,6 +42,8 @@ const Options = struct {
                 options.output = args[i];
             } else if (std.mem.eql(u8, arg, "-g")) {
                 options.debug = true;
+            } else if (std.mem.eql(u8, arg, "-rcdebug")) {
+                options.checks = true;
             } else if (std.mem.cutPrefix(u8, arg, "-stack=")) |size| {
                 options.stack_size = abi.stack_size.parse(size) orelse {
                     try err.writeAll("zgo build: -stack= needs " ++ abi.stack_size.allowed ++ "\n");
@@ -80,7 +84,7 @@ pub fn run(init: std.process.Init, args: []const []const u8, err: *Io.Writer) !u
         .arena = arena,
         .gpa = init.gpa,
         .front = &front,
-        .options = .{ .level = options.level, .directories = &directories, .debug = options.debug },
+        .options = .{ .level = options.level, .directories = &directories, .debug = options.debug, .checks = options.checks },
     };
     if (!try build.compile(front.names[0])) return 1;
     try build.addEntry(options.stack_size);
@@ -241,7 +245,8 @@ const Build = struct {
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(build.arena, &.{ "zig", "cc", "-o", output });
         try argv.appendSlice(build.arena, build.objects.items);
-        try argv.append(build.arena, try std.fs.path.resolve(build.arena, &.{ bin, "../lib/libzgort.a" }));
+        const runtime = if (build.options.checks) "../lib/libzgort-rcdebug.a" else "../lib/libzgort.a";
+        try argv.append(build.arena, try std.fs.path.resolve(build.arena, &.{ bin, runtime }));
         // On macOS the program would only refer to the objects, which are gone then. On
         // Linux it can keep the lines, as `zig cc` would remove all symbols with them.
         if (builtin.os.tag == .macos and !build.options.debug) try argv.append(build.arena, "-Wl,-S");
