@@ -14,7 +14,6 @@ func Breakpoint()
 func CPUProfile() []byte
 func GC()
 func GOROOT() string
-func Goexit()
 func NumCgoCall() int64
 func SetCPUProfileRate(hz int)
 func SetCgoTraceback(version int, traceback, context, symbolizer unsafe.Pointer)
@@ -39,17 +38,6 @@ func addCleanup()
 
 func (c Cleanup) Stop() {
 	// No Cleanup can have a function yet.
-}
-
-// A TypeAssertionError says why a value does not have a type.
-type TypeAssertionError struct {
-	missingMethod string
-}
-
-// Error is for a value that the runtime has not made, as it makes none yet.
-func (e *TypeAssertionError) Error() string { return "interface conversion" }
-func (*TypeAssertionError) RuntimeError() {
-	// It only marks the type.
 }
 
 // Calls and functions.

@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const panicking = @import("../panic.zig");
 const stacks = @import("stack.zig");
 const Stack = stacks.Stack;
 const Thread = @import("scheduler.zig").Thread;
@@ -20,6 +21,10 @@ pub const Goroutine = struct {
     state: enum { parked, running, ended } = .parked,
     /// Where the thread goes on when it parks.
     back: *Saved = undefined,
+
+    /// The newest one that is not recovered, and what the unwinder has of all of them.
+    panics: ?*panicking.Panic = null,
+    exception: panicking.Exception = undefined,
 
     // The scheduler has the following ones.
 

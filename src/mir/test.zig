@@ -75,6 +75,7 @@ fn expectSameModule(a: *const mir.Module, b: *const mir.Module) !void {
         try expectSame(a, b, f.signature, g.signature);
         try testing.expectEqual(f.shared, g.shared);
         try testing.expectEqualStrings(f.title, g.title);
+        try testing.expectEqual(f.framed, g.framed);
         try testing.expectEqual(f.pos, g.pos);
         try expectSame(a, b, f.values.items, g.values.items);
         try expectSame(a, b, f.variables.items, g.variables.items);
@@ -150,6 +151,7 @@ test "the text of any operation gives the same operation" {
             m.functionAt(f).signature = try r.any(mir.Signature);
             m.functionAt(f).shared = random.boolean();
             m.functionAt(f).title = try r.any([]const u8);
+            m.functionAt(f).framed = random.boolean();
             m.functionAt(f).pos = try r.any(mir.Position);
         }
         for (0..3) |_| try m.files.append(arena, try (Random{ .b = .{ .module = &m, .function = @fromBackingInt(0) }, .random = random }).any([]const u8));
@@ -646,6 +648,107 @@ test "why objects are on the heap" {
     }
 }
 
+test "functions that no panic leaves" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var program: mir.unwind.Program = .{ .arena = arena };
+    var first = try read(arena,
+        \\func @"quiet"(i64) -> (i64) nounwind
+        \\func @"loud"() noreturn
+        \\func @"calls itself"(i64) -> (i64) {
+        \\b0(%0: i64):
+        \\invoke @"other", (%0), to b1, unwind b2
+        \\b1(%1: i64):
+        \\invoke @"quiet", (%1), to b3(%0), unwind b2
+        \\b2:
+        \\resume
+        \\b3(%2: i64, %3: i64):
+        \\%4: i64 = add %2, %3
+        \\ret (%4)
+        \\}
+        \\func @"other"(i64) -> (i64) {
+        \\b0(%0: i64):
+        \\invoke @"calls itself", (%0), to b1, unwind b2
+        \\b1(%1: i64):
+        \\ret (%1)
+        \\b2:
+        \\resume
+        \\}
+        \\func @"handles"() {
+        \\b0:
+        \\invoke @"loud", (), to b1, unwind b2
+        \\b1:
+        \\unreachable
+        \\b2:
+        \\ret ()
+        \\}
+        \\func @"panics"() {
+        \\b0:
+        \\invoke @"handles", (), to b1, unwind b3
+        \\b1:
+        \\invoke @"loud", (), to b2, unwind b3
+        \\b2:
+        \\unreachable
+        \\b3:
+        \\resume
+        \\}
+    );
+    try mir.unwind.run(testing.allocator, &program, &first);
+    try testing.expectEqualStrings(
+        \\func @"quiet"(i64) -> (i64) nounwind
+        \\
+        \\func @"loud"() noreturn
+        \\
+        \\func @"calls itself"(i64) -> (i64) nounwind {
+        \\b0(%0: i64):
+        \\    %1: i64 = call @"other", (%0)
+        \\    %5: i64 = call @"quiet", (%1)
+        \\    br to b1(%5, %0)
+        \\b1(%2: i64, %3: i64):
+        \\    %4: i64 = add %2, %3
+        \\    ret (%4)
+        \\}
+        \\
+        \\func @"other"(i64) -> (i64) nounwind {
+        \\b0(%0: i64):
+        \\    %1: i64 = call @"calls itself", (%0)
+        \\    ret (%1)
+        \\}
+        \\
+        \\func @"handles"() nounwind {
+        \\b0:
+        \\    invoke @"loud", (), to b1, unwind b2
+        \\b1:
+        \\    unreachable
+        \\b2:
+        \\    ret ()
+        \\}
+        \\
+        \\func @"panics"() {
+        \\b0:
+        \\    call @"handles", ()
+        \\    invoke @"loud", (), to b1, unwind b2
+        \\b1:
+        \\    unreachable
+        \\b2:
+        \\    resume
+        \\}
+        \\
+    , try print(arena, &first));
+    // Another module only has the names.
+    var second = try read(arena,
+        \\func @"handles"()
+        \\func @"panics"()
+        \\func @"f"() nounwind {
+        \\b0:
+        \\ret ()
+        \\}
+    );
+    try mir.unwind.run(testing.allocator, &program, &second);
+    for (second.functions.items, [_]bool{ true, false, true }) |f, is_quiet| try testing.expectEqual(is_quiet, f.signature.nounwind);
+}
+
 test "counts in random functions are right" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -655,6 +758,10 @@ test "counts in random functions are right" {
         const arena = arena_state.allocator();
         var m: mir.Module = .{ .arena = arena };
         try addRandomFunction(&m, prng.random());
+        if (i % 3 == 0) {
+            var ways: mir.unwind.Program = .{ .arena = arena };
+            try mir.unwind.run(testing.allocator, &ways, &m);
+        }
         const text = try print(arena, &m);
         errdefer std.debug.print("{s}\n", .{text});
         _ = try read(arena, text);

@@ -48,19 +48,3 @@ func (p *Pinner) Pin(pointer any) {
 
 // Unpin lets all objects go.
 func (p *Pinner) Unpin() { p.pinner = nil }
-
-// An Error is a value with which the runtime panics.
-type Error interface {
-	error
-	RuntimeError()
-}
-
-// A PanicNilError is the value of panic(nil).
-type PanicNilError struct {
-	_ [0]*PanicNilError // No other type can be converted to it.
-}
-
-func (*PanicNilError) Error() string { return "runtime error: panic called with nil argument" }
-func (*PanicNilError) RuntimeError() {
-	// It only marks the type.
-}

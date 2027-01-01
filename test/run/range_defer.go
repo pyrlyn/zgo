@@ -1,24 +1,20 @@
-// unsupported: zgo has no panic yet
+// stderr
 
 // Loops over functions: a defer in the body runs when the function around the
 // loop returns. go/ssa drops that if there is no other defer, and it does not
 // convert the body to a named type (docs/go-ssa-audit.md).
 package main
 
-import "os"
-
-func print(s string) { os.Stdout.WriteString(s + "\n") }
-
 func letters(yield func(string) bool) {
-	defer print("letters end")
+	defer println("letters end")
 	_ = yield("a") && yield("b") && yield("c")
 }
 
 func onlyInBody() {
 	for s := range letters {
-		defer print("defer " + s)
+		defer println("defer " + s)
 	}
-	print("after the loop")
+	println("after the loop")
 }
 
 func early() (result string) {
@@ -49,9 +45,9 @@ func numbers(y yield) { _ = y(1) && y(2) }
 
 func main() {
 	onlyInBody()
-	print(early())
-	print(recovers())
+	println(early())
+	println(recovers())
 	for i := range numbers {
-		print("number " + string(rune('0'+i)))
+		println("number " + string(rune('0'+i)))
 	}
 }

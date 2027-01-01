@@ -20,6 +20,9 @@ const struct {
 const uint64_t zgo_stack_size = 256 << 10;
 
 void zgo_clear_variables(void) {}
+// Nothing here panics.
+void zgo_make_error(void) {}
+void zgo_text_of(void) {}
 
 void zgo_main(void) {
     struct string text = zgo_rune_to_string('x');

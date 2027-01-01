@@ -11,9 +11,9 @@ const Type = abi.Type;
 /// The elements of `make([]T, len, cap)`.
 export fn zgo_make_slice(elem: *const Type, len: i64, cap: i64) callconv(.c) [*]u8 {
     // Stock Go prefers the length, as `make([]T, n)` has no other number.
-    if (bytesOf(elem, len) == null) fail("runtime error: makeslice: len out of range", .{});
+    if (bytesOf(elem, len) == null) fail("makeslice: len out of range", .{});
     const bytes = bytesOf(elem, cap);
-    if (bytes == null or cap < len) fail("runtime error: makeslice: cap out of range", .{});
+    if (bytes == null or cap < len) fail("makeslice: cap out of range", .{});
     return memory.allocate(elem, bytes.?);
 }
 
@@ -31,10 +31,10 @@ pub const Grown = extern struct { ptr: [*]const u8, cap: u64 };
 /// takes over the caller's reference to the old ones.
 export fn zgo_grow(elem: *const Type, old: ?[*]u8, len: u64, cap: u64, count: u64) callconv(.c) Grown {
     // Both lengths are below 2^63, so the sum fits.
-    const new_len = std.math.cast(i64, len + count) orelse tooLong();
+    const new_len = std.math.cast(i64, len + count) orelse tooLong(old);
     defer memory.objects().release(@intFromPtr(old));
     if (elem.size == 0) return .{ .ptr = memory.allocate(elem, 0), .cap = @intCast(new_len) };
-    const wanted = bytesOf(elem, newCapacity(new_len, @intCast(cap))) orelse tooLong();
+    const wanted = bytesOf(elem, newCapacity(new_len, @intCast(cap))) orelse tooLong(old);
     const new_cap = roundUp(wanted, elem.pointer_bytes > 0) / elem.size;
     const new = memory.allocate(elem, new_cap * elem.size);
     if (len > 0) {
@@ -49,8 +49,10 @@ export fn zgo_grow(elem: *const Type, old: ?[*]u8, len: u64, cap: u64, count: u6
     return .{ .ptr = new, .cap = new_cap };
 }
 
-fn tooLong() noreturn {
-    fail("runtime error: growslice: len out of range", .{});
+/// Nothing that is deferred here runs after a panic.
+fn tooLong(old: ?[*]u8) noreturn {
+    memory.objects().release(@intFromPtr(old));
+    fail("growslice: len out of range", .{});
 }
 
 /// Twice as many elements, and for long slices closer to a quarter more.
@@ -133,6 +135,6 @@ export fn zgo_check_unsafe(address: u64, len: i64, size: u64, is_string: u32) ca
     const bytes = std.math.mul(u64, size, @bitCast(len)) catch std.math.maxInt(u64);
     // The memory ends before address 0.
     const fits = len >= 0 and bytes <= -%address;
-    if (len < 0 or (!fits and address != 0)) fail("runtime error: unsafe.{s}: len out of range", .{what});
-    if (address == 0 and len > 0) fail("runtime error: unsafe.{s}: ptr is nil and len is not zero", .{what});
+    if (len < 0 or (!fits and address != 0)) fail("unsafe.{s}: len out of range", .{what});
+    if (address == 0 and len > 0) fail("unsafe.{s}: ptr is nil and len is not zero", .{what});
 }

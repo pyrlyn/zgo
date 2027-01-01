@@ -20,11 +20,11 @@ It is licensed under the Apache License 2.0.
 
 > [!warning]
 > zgo compiles a small part of Go so far: `zgo build` works for programs of numbers, strings, slices, structs,
-> closures, interfaces, channels, `select`, `defer` and `go` that print with `println`. Maps and `recover` are missing, and with them
+> closures, interfaces, channels, `select`, `defer`, `recover` and `go` that print with `println`. Maps are missing, and with them
 > `fmt`, `os` and most of the standard library. Reference counts free the memory,
-> except that of cycles, and a panic ends the program without the deferred calls.
+> except that of cycles.
 
-Thirty tasks of the plan are done (T01 to T25, T30 to T33 and T58 in
+Thirty-one tasks of the plan are done (T01 to T25, T30 to T34 and T58 in
 [PLAN.md, section 17](../PLAN.md#17-task-index)). They produced:
 
 | Part | Where | What it does today |

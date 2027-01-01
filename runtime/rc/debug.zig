@@ -197,7 +197,7 @@ fn fail(record: ?*Record, comptime format: []const u8, args: anytype) noreturn {
 
 fn writeFailure(w: *Writer, record: ?*Record, comptime format: []const u8, args: anytype) Writer.Error!void {
     try w.print("fatal error: rcdebug: " ++ format ++ "\n", args);
-    try trace.print(w, @frameAddress());
+    try w.print("{f}", .{trace.Running{ .frame = @frameAddress() }});
     if (record) |r| {
         try w.print("\n{f}, allocated by:\n", .{describe(r)});
         try trace.printStack(w, &r.allocation);

@@ -93,8 +93,56 @@ call. So whoever runs a list needs to know nothing about the calls. `rundefers` 
 before it calls it. Then the call can end in a panic, and what is still to be done is on the list.
 
 The list belongs to the function and not to the goroutine: while an iterator runs, its own deferred calls and those of
-the loop around it come in turns, and end at different times. T34 has a landing pad in each function with deferred calls,
-which does what `rundefers` does. Until then a panic ends the program, and **no deferred call runs**.
+the loop around it come in turns, and end at different times. After a panic the function does what `rundefers` does
+too ([[#Panics]]).
+
+## Panics
+
+A panic unwinds the stack. Every call in MIR that can panic says where the function goes on then, and LLVM makes a landing
+pad of that. The code there releases the references that the function still owns, and makes its deferred calls. Then `resume` goes on
+in the caller. This costs nothing as long as nothing panics, except the size of that code and of the tables.
+
+[runtime/panic.zig](../runtime/panic.zig) uses the unwinder of the system on macOS, and the one of LLVM on Linux, which `zig cc` has. The personality is
+`__gcc_personality_v0` of compiler-rt, which knows only cleanups. It calls `_Unwind_ForcedUnwind`, which does not look for a handler first: whether there is one
+depends on what the deferred calls do. For each frame the runtime notes the address, for the stack trace, and the frame pointer.
+
+- A goroutine has a list of `Panic`, the newest first, because a deferred call can panic too. A panic that gets to the frame of an older
+  one goes on with the work of that one.
+- **`recover`** compares frames. The function that called it has to be the deferred one: its caller is the frame that the
+  newest panic has got to. Code without a name in the source can be between the two, such as the wrapper for a method of an
+  interface. A `recover` in the body of a range-over-func loop gives nil, as in stock Go. So that the frames are
+  there, LLVM does not inline a function with `recover` or `defer`, nor the calls that are only made after a panic.
+- After each deferred call the function asks `zgo_recovered`. If the panic is recovered, the rest of the deferred calls run, and the function
+  loads its named results and returns them. That ends the unwinding.
+- **`runtime.Goexit`** does the same with a `Panic` that `recover` does not see. The first function of the goroutine ends it. If a deferred
+  call panics and another one recovers that, `Goexit` goes on.
+- The first function of a goroutine calls `zgo_end_panic` when nothing has recovered the panic. That prints the values of all panics, from the
+  oldest on, and the calls that are gone, from the addresses that the runtime has noted.
+
+The values of run-time errors are made in Go, in [overlay/go1.27/runtime/panic.go](../overlay/go1.27/runtime/panic.go), so that they
+have the types that `runtime.Error` promises. So a program always has package `runtime`, also if it does not import it.
+
+**What it costs.** This compares zgo without (T33) and with landing pads, for the programs in [test/bench/counts](../test/bench/counts), each of which did its work
+300 times. macOS 27 on an M3 Max, `-O2`. The size is that of the functions of the program, without the runtime. The machine had other work, so there are
+instructions instead of times.
+
+| Program | Bytes of code | Million instructions |
+| --- | --- | --- |
+| `cache` | 1260 → 1424 | 1003.8 → 1004.1 |
+| `graph` | 1640 → 1928 | 1242.3 → 1242.7 |
+| `list` | 1052 → 1088 | 458.9 → 458.9 |
+| `parse` | 2148 → 2376 | 832.0 → 836.1 |
+| `search` | 920 → 960 | 871.4 → 871.9 |
+| `shapes` | 1592 → 1712 | 468.7 → 469.1 |
+| `slices` | 2948 → 3128 | 144.8 → 145.4 |
+| `sort` | 1460 → 1596 | 534.2 → 534.6 |
+| `trees` | 488 → 528 | 1490.2 → 1490.6 |
+
+That is 9% more code and at most 0.5% more instructions. The runtime and package `runtime` add 28 KB to each program.
+
+A panic that is recovered is slow: 2.8 µs, and 0.15 µs in stock Go. Nearly all of it is in the unwinder and the dynamic linker of macOS, which
+look for the tables of each frame. With one million of them instead of 100,000, [recover_many.go](../test/run/recover_many.go) has 2.3 MB of memory at most,
+as with one.
 
 ## Methods in interfaces
 
@@ -129,13 +177,17 @@ rejects a signature with an integer below 32 bits, with an aggregate, or with mo
 | Function | What it does |
 | --- | --- |
 | `zgo_complex_div(f64, f64, f64, f64) -> (f64, f64)` | divides complex numbers with Go's rules for zeros, infinities and NaN. A `complex64` is converted before and after it, as `gc` does |
-| `zgo_panic_divide()` | ends the program: integer division by zero |
-| `zgo_panic_shift()` | ends the program: negative shift count |
-| `zgo_panic_nil()` | ends the program: a nil pointer |
-| `zgo_panic_text(ref text, i64 length)` | ends the program with the text: a method with a value receiver is called through a nil pointer, and only the wrapper that go/ssa makes knows its name |
-| `zgo_panic_range(i64 state)` | ends the program: an iterator broke the rules of a range-over-func loop, [[gsir#Terminators|`panicrange`]] |
-| `zgo_panic_bounds(i64 index, i64 limit, i32 check)` | ends the program: an index or the bound of a slice is out of range. `check` is a `BoundsCheck` in [runtime/abi.zig](../runtime/abi.zig), which says what `index` and `limit` are |
-| `zgo_panic_assertion(ptr interface, ptr dynamic, ptr asserted)` | ends the program: a type assertion failed. The arguments are descriptors, and `dynamic` is null for a nil interface |
+| `zgo_panic(ptr type, ref value)` | panics with a value, which it owns. A null type is `panic(nil)` |
+| `zgo_recover() -> (ptr, ref)` | `recover()`, [[#Panics]] |
+| `zgo_recovered(ptr state)` | sets the `i64` to 1 if the deferred call before it has recovered the panic |
+| `zgo_end_panic()` | the end of a goroutine after a panic: ends the program, or returns if it was `runtime.Goexit` |
+| `zgo_panic_divide()` | panics: integer division by zero |
+| `zgo_panic_shift()` | panics: negative shift count |
+| `zgo_panic_nil()` | panics: a nil pointer |
+| `zgo_panic_text(ref text, i64 length)` | panics with the text: a method with a value receiver is called through a nil pointer, and only the wrapper that go/ssa makes knows its name |
+| `zgo_panic_range(i64 state)` | panics: an iterator broke the rules of a range-over-func loop, [[gsir#Terminators|`panicrange`]] |
+| `zgo_panic_bounds(i64 index, i64 limit, i32 check)` | panics: an index or the bound of a slice is out of range. `check` is a `BoundsCheck` in [runtime/abi.zig](../runtime/abi.zig), which says what `index` and `limit` are |
+| `zgo_panic_assertion(ptr interface, ptr dynamic, ptr asserted)` | panics: a type assertion failed. The arguments are descriptors, and `dynamic` is null for a nil interface |
 
 | `zgo_itab(ptr interface, ptr type) -> ptr` | the `Itab` of the type for an interface with methods, or null if the type is null or lacks one of them |
 
@@ -213,15 +265,14 @@ struct panics too when the field is far away from address 0.
 - A slice without capacity keeps the address of what it was made from. The address behind the end could be that of
   another object, which the slice would keep alive.
 
-Until T34 a panic prints what stock Go prints in its first line and the stack trace, and the exit code is 2.
-
 ## Stack traces
 
 An uncaught panic prints the same functions, files and lines as stock Go, at each level of optimization, and also for
 calls that LLVM has inlined. [runtime/trace.zig](../runtime/trace.zig) needs two things for that:
 
 - **Frame pointers.** Each function that calls another one keeps the frame pointer of its caller, and so does the
-  runtime. A function of the source does not end with a jump to another function (`disable-tail-calls`), and LLVM does not make
+  runtime. A function of the source does not end with a jump to another function (`disable-tail-calls`), also if LLVM inlines
+  it into a wrapper, which could (`notail`), and LLVM does not make
   one call of two that are alike (`nomerge`), because then the trace would not have the function or the right line.
 - **Tables.** For each package the compiler writes an `abi.FunctionList` with the functions that have calls: the address, the
   size of the code, the places of the calls, and from which offset of the code on which place is the right one. A place has the name of the
@@ -238,9 +289,10 @@ LLVM relies on these, so a function has one only when something checks it.
 
 | Attribute | Why it holds |
 | --- | --- |
-| `nounwind` | the signature in MIR says so. The verifier of MIR rejects a `call` of a function without it, and only `invoke` has a way for a panic. All functions have it until panics can be recovered (T34): so far a panic ends the program |
+| `nounwind` | the signature in MIR says so. The verifier of MIR rejects a `call` of a function without it, and only `invoke` has a way for a panic. [[mir#Panics]] says which functions have it |
 | `noreturn` | the signature in MIR says so, and the verifier rejects `ret` in such a function |
 | `nomerge` | on all calls. It only keeps LLVM from merging them |
+| `noinline` | on functions with `defer` or `recover`, and on calls that are only made after a panic. It promises nothing |
 | `cold` | on the same functions. It only moves the calls out of the way, and changes no result |
 
 Every function has `probe-stack` too, which makes one with a large frame use the stack at least every 32 KiB, so that

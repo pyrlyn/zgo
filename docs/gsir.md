@@ -412,7 +412,7 @@ A callee is a byte and its content, then the count of arguments and the argument
 | 13 | `print(x, ...)` | writes to standard error in Go's format | |
 | 14 | `println(x, ...)` | | |
 | 15 | `real(x)` | | |
-| 16 | `recover()` | stops the panic if a deferred call called this function directly, otherwise nil. A loop body (flag 4) counts as its parent, and a wrapper (flag 8) that is deferred as the function that it calls. `defer builtin recover()` stops nothing | |
+| 16 | `recover()` | stops the panic if a deferred call called this function directly, otherwise nil. In a loop body (flag 4) it is always nil, and a wrapper (flag 8) that is deferred counts as the function that it calls. `defer builtin recover()` stops nothing | |
 | 17 | `add(p, n)` | `unsafe.Add` | |
 | 18 | `slicefrom(p, n)` | `unsafe.Slice` | `n` negative or too large, nil `p` with `n` not 0 |
 | 19 | `slicedata(s)` | `unsafe.SliceData` | |

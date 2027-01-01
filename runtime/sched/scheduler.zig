@@ -568,10 +568,14 @@ fn reportDeadlock() noreturn {
 }
 
 fn printDeadlock(w: *std.Io.Writer) std.Io.Writer.Error!void {
-    try w.writeAll("fatal error: all goroutines are asleep - deadlock!\n");
     var oldest = newest.?;
     while (oldest.older) |older| oldest = older;
     var next: ?*Goroutine = oldest;
+    if (main_has_ended.load(.monotonic)) next = oldest.newer;
+    try w.writeAll(if (next == null)
+        "fatal error: no goroutines (main called runtime.Goexit) - deadlock!\n"
+    else
+        "fatal error: all goroutines are asleep - deadlock!\n");
     while (next) |g| : (next = g.newer) try trace.printParked(w, g);
     try w.flush();
 }
@@ -669,3 +673,13 @@ pub fn block(reason: Goroutine.Reason) noreturn {
 }
 
 fn keepParked(_: ?*anyopaque) void {}
+
+/// Whether the goroutine of `main` has ended although the program goes on.
+var main_has_ended: std.atomic.Value(bool) = .init(false);
+
+/// Ends the goroutine of `main` without the program. It keeps its stack.
+pub fn endMain() noreturn {
+    main_has_ended.store(true, .monotonic);
+    _ = count.fetchSub(1, .monotonic);
+    block(.runnable);
+}

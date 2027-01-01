@@ -14,7 +14,7 @@ export fn zgo_print(items: [*]const abi.PrintItem, count: u64, line: i32) callco
     write(&stderr.file_writer.interface, items[0..count], line != 0) catch {};
 }
 
-fn write(w: *Writer, items: []const abi.PrintItem, line: bool) Writer.Error!void {
+pub fn write(w: *Writer, items: []const abi.PrintItem, line: bool) Writer.Error!void {
     for (items, 0..) |item, i| {
         if (line and i > 0) try w.writeByte(' ');
         const word = item.words[0];

@@ -79,7 +79,7 @@ pub const Context = struct {
 
     /// Promises something about a function. The caller has to know that it
     /// holds, because LLVM relies on it.
-    pub fn promise(context: *Context, function: *Value, what: enum { nounwind, noreturn, cold }) void {
+    pub fn promise(context: *Context, function: *Value, what: enum { nounwind, noreturn, cold, @"noinline" }) void {
         const name = @tagName(what);
         const kind = c.LLVMGetEnumAttributeKindForName(name.ptr, name.len);
         c.LLVMAddAttributeAtIndex(function, c.attribute_function, c.LLVMCreateEnumAttribute(context.handle, kind, 0));
@@ -90,9 +90,11 @@ pub const Context = struct {
         c.LLVMAddAttributeAtIndex(function, c.attribute_function, c.LLVMCreateStringAttribute(context.handle, name.ptr, @intCast(name.len), value.ptr, @intCast(value.len)));
     }
 
-    /// Keeps LLVM from making one call of this one and others like it.
-    pub fn setNoMerge(context: *Context, call: *Value) void {
-        const kind = c.LLVMGetEnumAttributeKindForName("nomerge", "nomerge".len);
+    /// Keeps LLVM from making one call of this one and others like it, or from replacing the
+    /// call with the code of the function.
+    pub fn restrict(context: *Context, call: *Value, what: enum { nomerge, @"noinline" }) void {
+        const name = @tagName(what);
+        const kind = c.LLVMGetEnumAttributeKindForName(name.ptr, name.len);
         c.LLVMAddCallSiteAttribute(call, c.attribute_function, c.LLVMCreateEnumAttribute(context.handle, kind, 0));
     }
 
@@ -412,8 +414,19 @@ pub const Location = struct {
     }
 };
 
+/// The function that the unwinder asks where `function` has landing pads.
+pub fn setPersonality(function: *Value, personality: *Value) void {
+    c.LLVMSetPersonalityFn(function, personality);
+}
+
 pub fn locationOf(instruction: *Value) ?Location {
     return .{ .handle = c.LLVMInstructionGetDebugLoc(instruction) orelse return null };
+}
+
+/// Keeps LLVM from making a jump of a call, also after it has inlined the function that
+/// makes it. An invoke is never a jump.
+pub fn setNoTail(call: *Value) void {
+    if (c.LLVMIsACallInst(call)) |real| c.LLVMSetTailCallKind(real, .no_tail);
 }
 
 pub fn setLocation(instruction: *Value, location: Location) void {
@@ -665,14 +678,44 @@ pub const Builder = struct {
 
     /// Calls a function of the module with its calling convention.
     pub fn call(builder: Builder, function: *Value, args: []const *Value) *Value {
-        return builder.callAddress(c.LLVMGlobalGetValueType(function), function, args, c.LLVMGetFunctionCallConv(function));
+        return builder.callAddress(.of(function), args);
     }
 
     /// Calls the code at an address, which has to be a function like that.
-    pub fn callAddress(builder: Builder, function_type: *Type, address: *Value, args: []const *Value, convention: c.CallConv) *Value {
-        const result = c.LLVMBuildCall2(builder.handle, function_type, address, args.ptr, @intCast(args.len), "");
-        c.LLVMSetInstructionCallConv(result, convention);
+    pub fn callAddress(builder: Builder, callee: Callee, args: []const *Value) *Value {
+        const result = c.LLVMBuildCall2(builder.handle, callee.type, callee.address, args.ptr, @intCast(args.len), "");
+        c.LLVMSetInstructionCallConv(result, callee.convention);
         return result;
+    }
+
+    pub const Callee = struct {
+        type: *Type,
+        address: *Value,
+        convention: c.CallConv,
+
+        /// A function of the module.
+        pub fn of(function: *Value) Callee {
+            return .{ .type = c.LLVMGlobalGetValueType(function), .address = function, .convention = c.LLVMGetFunctionCallConv(function) };
+        }
+    };
+
+    /// Ends a block with a call. `unwind` starts with a landing pad.
+    pub fn invoke(builder: Builder, callee: Callee, args: []const *Value, then: *BasicBlock, unwind: *BasicBlock) *Value {
+        const result = c.LLVMBuildInvoke2(builder.handle, callee.type, callee.address, args.ptr, @intCast(args.len), then, unwind, "");
+        c.LLVMSetInstructionCallConv(result, callee.convention);
+        return result;
+    }
+
+    /// Has to come after the phis of a block. It catches nothing, so unwinding has to go on.
+    pub fn landingPad(builder: Builder, result_type: *Type) *Value {
+        const result = c.LLVMBuildLandingPad(builder.handle, result_type, null, 0, "");
+        c.LLVMSetCleanup(result, 1);
+        return result;
+    }
+
+    /// Goes on with the value of a landing pad.
+    pub fn @"resume"(builder: Builder, exception: *Value) void {
+        _ = c.LLVMBuildResume(builder.handle, exception);
     }
 
     pub fn binary(builder: Builder, opcode: c.Opcode, a: *Value, b: *Value) *Value {

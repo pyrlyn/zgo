@@ -55,7 +55,7 @@ func TestRun(t *testing.T) {
 	if _, err := os.Stat("broken"); err == nil {
 		t.Error("encode wrote files for a program with an error")
 	}
-	for _, name := range []string{"out/example.com/!app.gsir", "out/unicode/utf8.gsir"} {
+	for _, name := range []string{"out/example.com/!app.gsir", "out/unicode/utf8.gsir", "out/runtime.gsir"} {
 		if data, err := os.ReadFile(name); err != nil || !bytes.HasPrefix(data, []byte("GSIR\x01")) {
 			t.Errorf("%s starts with %.5q, error %v", name, data, err)
 		}

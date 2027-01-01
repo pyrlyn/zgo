@@ -5,6 +5,7 @@ const memory = @import("memory.zig");
 const abi = @import("runtime.zig").abi;
 const rc = @import("runtime.zig").rc;
 const trace = @import("runtime.zig").trace;
+const panics = @import("panic.zig");
 const overflow = @import("sched/overflow.zig");
 const scheduler = @import("sched/scheduler.zig");
 const String = abi.String;
@@ -14,6 +15,9 @@ const String = abi.String;
 extern fn zgo_main() callconv(.c) void;
 /// It makes these too.
 extern const zgo_functions: abi.FunctionLists;
+/// Package runtime has these.
+extern fn zgo_make_error(kind: panics.ErrorKind, text: [*]const u8, len: i64, to: *abi.Interface) callconv(.c) void;
+extern fn zgo_text_of(value: *abi.Interface, text: *String) callconv(.c) panics.TextKind;
 /// From `zgo build -stack`.
 extern const zgo_stack_size: u64;
 
@@ -26,6 +30,7 @@ var arguments: []const [*:0]const u8 = &.{};
 export fn main(argc: c_int, argv: [*]const [*:0]const u8) callconv(.c) c_int {
     arguments = argv[0..@intCast(argc)];
     trace.functions = zgo_functions;
+    panics.hooks = .{ .makeError = &zgo_make_error, .textOf = &zgo_text_of };
     if (std.c.getenv("ZGODEBUG")) |settings| memory.configure(std.mem.span(settings));
     overflow.watch();
     const stack_size = stackSize();

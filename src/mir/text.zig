@@ -51,6 +51,7 @@ fn writeData(m: *const Module, data: mir.Data, w: *Writer) Writer.Error!void {
 fn writeFunction(m: *const Module, f: *const mir.Function, w: *Writer) Writer.Error!void {
     try w.print("func {s}@\"{f}\"", .{ if (f.shared) "shared " else "", std.zig.fmtString(f.name) });
     try writeField(m, f.signature, w);
+    if (f.framed) try w.writeAll(" framed");
     if (f.title.len > 0) try w.print(" as \"{f}\"", .{std.zig.fmtString(f.title)});
     try writePosition(f.pos, w);
     if (f.blocks.items.len == 0) return w.writeByte('\n');
@@ -230,6 +231,7 @@ pub fn parse(arena: Allocator, source: []const u8, problem: *mir.Problem) mir.Er
             _ = p.eat("shared ");
             _ = try p.symbol();
             _ = try p.field(mir.Signature);
+            f.framed = p.eat("framed");
             if (p.eat("as ")) f.title = try p.string();
             f.pos = try p.position();
             if (p.eat("{")) {

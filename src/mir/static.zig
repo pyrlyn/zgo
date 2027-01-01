@@ -309,8 +309,8 @@ const Evaluator = struct {
         for (uses.items) |value| try e.need(value);
         const calls = switch (in.op) {
             // A function of the runtime knows only what it gets.
-            .call => |o| !e.module.functionAt(o.function).signature.c_abi,
-            .call_indirect, .invoke, .invoke_indirect => true,
+            inline .call, .invoke => |o| !e.module.functionAt(o.function).signature.c_abi,
+            .call_indirect, .invoke_indirect => true,
             else => false,
         };
         if (!calls) return;

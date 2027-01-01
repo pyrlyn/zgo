@@ -1,10 +1,8 @@
-// unsupported: zgo has no recover yet
+// stderr
 
 // A deferred method can recover, even if the call goes through a function
 // that the compiler made (docs/go-ssa-audit.md).
 package main
-
-import "os"
 
 type value struct{ name string }
 
@@ -13,7 +11,7 @@ func (v value) Recover() {
 	if recover() != nil {
 		result = "recovered"
 	}
-	os.Stdout.WriteString(v.name + ": " + result + "\n")
+	println(v.name + ": " + result)
 }
 
 type recoverer interface{ Recover() }
@@ -25,7 +23,7 @@ type byInterface struct{ recoverer }
 func try(f func()) {
 	defer func() {
 		if recover() != nil {
-			os.Stdout.WriteString("not recovered\n")
+			println("not recovered")
 		}
 	}()
 	f()
