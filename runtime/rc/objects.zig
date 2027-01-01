@@ -166,7 +166,9 @@ test "a long list needs no stack" {
     var o: Objects = .{ .budget = std.math.maxInt(u64) };
     const list = makeList(&o, len);
     try testing.expectEqual(len, o.live);
-    const thread: std.Thread = try .spawn(.{ .stack_size = 128 << 10 }, Objects.release, .{ &o, @intFromPtr(list) });
+    // Far less than a byte of stack for each object. On Linux the stack also has the
+    // thread's variables, and with them 256 KiB for the handler of signals.
+    const thread: std.Thread = try .spawn(.{ .stack_size = 1 << 20 }, Objects.release, .{ &o, @intFromPtr(list) });
     thread.join();
     try testing.expectEqual(0, o.live);
 }
