@@ -148,6 +148,9 @@ pub fn build(b: *std.Build) void {
     stack_test.has_side_effects = true;
     test_step.dependOn(&stack_test.step);
 
+    const runtime_module = b.createModule(.{ .root_source_file = b.path("runtime/runtime.zig"), .target = target });
+    // Panics need it, which is not in the C library of Linux.
+    runtime_module.linkSystemLibrary("unwind", .{});
     // GDB does not find the lines in what Zig's own backend writes.
     const goroutines = b.addExecutable(.{ .name = "goroutines", .use_llvm = true, .root_module = b.createModule(.{
         .root_source_file = b.path("test/goroutines/main.zig"),
@@ -155,7 +158,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
         .omit_frame_pointer = false,
-        .imports = &.{.{ .name = "runtime", .module = b.createModule(.{ .root_source_file = b.path("runtime/runtime.zig") }) }},
+        .imports = &.{.{ .name = "runtime", .module = runtime_module }},
     }) });
     const goroutines_run = b.addRunArtifact(goroutines);
     goroutines_run.has_side_effects = true;
@@ -175,7 +178,7 @@ pub fn build(b: *std.Build) void {
             .optimize = .ReleaseSafe,
             .link_libc = true,
             .sanitize_thread = sanitize,
-            .imports = &.{.{ .name = "runtime", .module = b.createModule(.{ .root_source_file = b.path("runtime/runtime.zig") }) }},
+            .imports = &.{.{ .name = "runtime", .module = runtime_module }},
         }) });
         for ([_][]const u8{ "1", "2", "8" }) |processors| {
             const run = b.addRunArtifact(scheduler);
@@ -224,21 +227,17 @@ pub fn build(b: *std.Build) void {
     objects_test.has_side_effects = true;
     test_step.dependOn(&objects_test.step);
 
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("runtime/runtime.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    }) })).step);
-    // The same tests with ThreadSanitizer.
-    const runtime_tsan_test = b.addTest(.{ .name = "runtime-tsan", .root_module = b.createModule(.{
-        .root_source_file = b.path("runtime/runtime.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .sanitize_thread = true,
-    }) });
-    test_step.dependOn(&b.addRunArtifact(runtime_tsan_test).step);
+    for ([_]bool{ false, true }) |sanitize| {
+        const runtime_test = b.addTest(.{ .name = if (sanitize) "runtime-tsan" else "runtime", .root_module = b.createModule(.{
+            .root_source_file = b.path("runtime/runtime.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .sanitize_thread = sanitize,
+        }) });
+        runtime_test.root_module.linkSystemLibrary("unwind", .{});
+        test_step.dependOn(&b.addRunArtifact(runtime_test).step);
+    }
 
     const harness_module = b.createModule(.{
         .root_source_file = b.path("test/harness.zig"),

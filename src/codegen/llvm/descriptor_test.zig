@@ -515,6 +515,7 @@ test "generated types have the layouts and descriptors of stock Go" {
         @import("test_options").zig_exe,
         "build-exe",
         "-lc",
+        "-lunwind",
         "types.o",
         "again.o",
         "other.o",

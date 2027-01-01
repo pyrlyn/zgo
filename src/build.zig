@@ -358,6 +358,8 @@ const Build = struct {
         try argv.appendSlice(build.arena, build.objects.items);
         const runtime = if (build.options.checks) "../lib/libzgort-rcdebug.a" else "../lib/libzgort.a";
         try argv.append(build.arena, try std.fs.path.resolve(build.arena, &.{ bin, runtime }));
+        // Panics need it, which is not in the C library of Linux.
+        try argv.append(build.arena, "-lunwind");
         // On macOS the program would only refer to the objects, which are gone then. On
         // Linux it can keep the lines, as `zig cc` would remove all symbols with them.
         if (builtin.os.tag == .macos and !build.options.debug) try argv.append(build.arena, "-Wl,-S");

@@ -102,8 +102,8 @@ A panic unwinds the stack. Every call in MIR that can panic says where the funct
 pad of that. The code there releases the references that the function still owns, and makes its deferred calls. Then `resume` goes on
 in the caller. This costs nothing as long as nothing panics, except the size of that code and of the tables.
 
-[runtime/panic.zig](../runtime/panic.zig) uses the unwinder of the system, and `__gcc_personality_v0` of compiler-rt, which
-knows only cleanups. It calls `_Unwind_ForcedUnwind`, which does not look for a handler first: whether there is one
+[runtime/panic.zig](../runtime/panic.zig) uses the unwinder of the system on macOS, and the one of LLVM on Linux, which `zig cc` has. The personality is
+`__gcc_personality_v0` of compiler-rt, which knows only cleanups. It calls `_Unwind_ForcedUnwind`, which does not look for a handler first: whether there is one
 depends on what the deferred calls do. For each frame the runtime notes the address, for the stack trace, and the frame pointer.
 
 - A goroutine has a list of `Panic`, the newest first, because a deferred call can panic too. A panic that gets to the frame of an older
