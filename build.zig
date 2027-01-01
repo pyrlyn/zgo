@@ -119,6 +119,27 @@ pub fn build(b: *std.Build) void {
     dump_mir_test.expectStdErrEqual("");
     test_step.dependOn(&dump_mir_test.step);
 
+    const missing_test = std.Build.Step.Run.create(b, "zgo dump missing");
+    const unlinked_test = std.Build.Step.Run.create(b, "zgo build test/missing");
+    for ([_]*std.Build.Step.Run{ missing_test, unlinked_test }) |run| {
+        run.step.dependOn(b.getInstallStep());
+        run.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
+        run.setCwd(b.path("test/missing"));
+        run.addArgs(if (run == missing_test) &.{ "dump", "missing" } else &.{ "build", "-o", "missing" });
+        run.addArg("main.go");
+        run.has_side_effects = true;
+        test_step.dependOn(&run.step);
+    }
+    const missing_names = "command-line-arguments/main.go:8:6: runtime.noSuchFunction has no implementation in zgo\n" ++
+        "command-line-arguments/main.go:11:5: runtime.noSuchVariable has no implementation in zgo\n";
+    missing_test.expectStdOutMatch(missing_names);
+    missing_test.expectStdErrEqual("");
+    unlinked_test.expectStdErrEqual(missing_names);
+    unlinked_test.expectExitCode(1);
+    const no_output_test = b.addSystemCommand(&.{ "test", "!", "-e", "test/missing/missing" });
+    no_output_test.step.dependOn(&unlinked_test.step);
+    test_step.dependOn(&no_output_test.step);
+
     const build_test = std.Build.Step.Run.create(b, "zgo build");
     build_test.step.dependOn(b.getInstallStep());
     build_test.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });

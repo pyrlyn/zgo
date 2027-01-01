@@ -13,13 +13,14 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 ## zgo driver
 
 - **Path:** [src/main.zig](../src/main.zig), [src/build.zig](../src/build.zig), [src/dump.zig](../src/dump.zig),
-  [src/front.zig](../src/front.zig)
+  [src/front.zig](../src/front.zig), [src/missing.zig](../src/missing.zig)
 - **Purpose:** the `zgo` command line. It has the commands `build`, `dump`, `help` and `version`.
 - **Entry points:** `main` sets up buffered stdout and stderr; `run` handles one command line and
   returns the exit code, which keeps it testable without a process. `Front.run` in `front.zig` runs `zgo-front` with
   a new directory for its files, and `Front.deinit` removes the directory. `build.run` makes an object from each
   package in there, one after the other, and one with the function `zgo_main`, which initializes the packages in
-  the [[gsir#Packages|order of stock Go]] and calls `main.main`. `zig cc` links them with `libzgort.a`.
+  the [[gsir#Packages|order of stock Go]] and calls `main.main`. `zig cc` links them with `libzgort.a`. If a symbol is missing, `Symbols` in `missing.zig`
+  says where the source declares it.
 - **Depends on:** the GSIR reader, lowering and code generation; the `zgo-front` next to the executable,
   `../lib/libzgort.a` and the `zig` on `PATH` at run time; the LLVM
   binding, for the LLVM version; and the `versions` options module that
@@ -164,7 +165,7 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
   of the compiler. `compare.zig` has the comparisons and hashes to which type descriptors refer, `interface.zig` finds and keeps itabs, `arithmetic.zig` has the
   division of complex numbers, `memory.zig` new objects, `rc/objects.zig` [[arc#Counts|their counts]], `rcdebug.zig` and `rc/debug.zig` [[arc#Debugging|the checks of them]], and
   `alloc/heap.zig` the memory for them, which [[heap]] describes, `slice.zig` and `string.zig` what Go does with slices
-  and strings, `print.zig` the builtins `print` and `println`, `panic.zig` panics, `recover` and `Goexit`, and
+  and strings, `print.zig` the builtins `print` and `println`, `panic.zig` panics, `recover` and `Goexit`, `reflection.zig` what packages need for values of any type, and
   `trace.zig` its stack trace. `sched/` has the stacks of [[goroutines]], the switch between them and the scheduler, `chan/` has [[channels]], `map/` has [[maps]], for which `random.zig` makes random numbers, and `timer/` and `netpoll/` have [[timers]]. `signal.zig` has [[signals]].
 - **Depends on:** the Zig standard library, and libc for the start of the program.
 - **Tests:** in the files, and the programs of [test/run](../test/run) and [test/entry](../test/entry).

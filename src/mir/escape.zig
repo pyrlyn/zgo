@@ -271,6 +271,7 @@ const runtime: std.StaticStringMap(Runtime) = .initComptime(.{
     .{ "memcmp", .nothing },
     .{ "zgo_equal", .nothing },
     .{ "zgo_compare_strings", .nothing },
+    .{ "zgo_index_byte", .nothing },
     .{ "zgo_decode_rune", .nothing },
     .{ "zgo_string_to_bytes", .nothing },
     .{ "zgo_bytes_to_string", .nothing },

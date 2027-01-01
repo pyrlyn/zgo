@@ -21,6 +21,7 @@ comptime {
     _ = netpoll;
     _ = @import("panic.zig");
     _ = @import("print.zig");
+    _ = @import("reflection.zig");
     _ = scheduler;
     _ = @import("slice.zig");
     _ = @import("string.zig");

@@ -69,7 +69,7 @@ A comparison never uses the address of an itab, only the types in it, because tw
 | `name` | what `reflect.Type.String` returns, which messages of panics need |
 | `package` | the path of the package that declares the type, or nothing for a type without a name. Failed type assertions need it when two types have the same name |
 | `methods` | those that a value has in an interface, or that the interface has, sorted by name and then package |
-| `reflection` | what only `reflect` needs, or null. It is the choice of the compiler for the whole program |
+| `reflection` | what only `reflect` and `internal/reflectlite` need, or null if the program has neither package |
 
 **The bitmap** has a bit for each word of `pointer_bytes`, the lowest bit first. It describes the first `unit` bytes of
 a value and then repeats, so an array has the bitmap of one element, whatever its length. `Type.references` finds the

@@ -10,7 +10,7 @@ const memory = std.heap.smp_allocator;
 
 /// The table of a type for an interface with methods. Null if the type does
 /// not have all methods, or is null.
-export fn zgo_itab(interface: *const Type, dynamic: ?*const Type) callconv(.c) ?*const Itab {
+pub export fn zgo_itab(interface: *const Type, dynamic: ?*const Type) callconv(.c) ?*const Itab {
     const t = dynamic orelse return null;
     const itab = known.load(.acquire).find(interface, t) orelse add(interface, t);
     return if (itab.functions()[0] == null) null else itab;

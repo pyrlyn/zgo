@@ -618,7 +618,6 @@ test "the rules of the tables" {
     const defines = "the file defines the variables of its own package, and no others";
     try expectField("globals", 0, "defined", false, "global 0: " ++ defines);
     try expectField("globals", 1, "defined", true, "global 1: " ++ defines);
-    try expectField("globals", 1, "link_name", str("A"), "global 1: only the file that defines it has its link name and embedded files");
     try expectField("globals", 0, "symbol", .empty, "global 0: it has no symbol");
     try expectField("globals", 1, "symbol", str("ex.G"), "global 1: the symbol ex.G is there twice");
     const files: []const gsir.Global.Embed = &.{
@@ -626,6 +625,7 @@ test "the rules of the tables" {
         .{ .name = str("M"), .content = .empty },
     };
     try expectField("globals", 0, "embeds", files, "global 0: a variable of this type has no embedded files");
+    try expectField("globals", 1, "embeds", files, "global 1: only the file that defines it has its embedded files");
     {
         var f: Fixture = try .init();
         defer f.deinit();
@@ -644,7 +644,6 @@ test "the rules of the tables" {
     try expectField("functions", 1, "symbol", .empty, "function 1 (): it has no symbol");
     try expectField("functions", 1, "symbol", str("ex.F"), "function 1 (ex.F): the symbol ex.F is there twice");
     try expectField("functions", 2, "package", own, "function 2 (other.F): the file has to define the function");
-    try expectField("functions", 2, "link_name", str("A"), "function 2 (other.F): only the file of its package has the link name");
     try expectField("functions", 1, "package", .none, "function 1 (ex.closure): the function belongs to another package");
     try expectField("functions", 1, "flags", .{ .no_escape = true }, "function 1 (ex.closure): noescape on a function with a body");
     try expectField("functions", 1, "flags", .{ .wrapper = true }, "function 1 (ex.closure): a wrapper has to be shared");

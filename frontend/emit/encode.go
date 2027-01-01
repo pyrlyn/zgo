@@ -435,9 +435,9 @@ func (e *encoder) global(g *ssa.Global) int {
 		Defined: g.Pkg.Pkg == e.pkg,
 		Pos:     e.position(g.Pos()),
 	}
+	info := e.info(g.Pkg.Pkg)
+	entry.LinkName = info.directives.LinkNames[obj]
 	if entry.Defined {
-		info := e.info(e.pkg)
-		entry.LinkName = info.directives.LinkNames[obj]
 		for _, name := range info.directives.Embeds[obj] {
 			content, err := e.load.ReadFile(filepath.Join(info.pkg.Dir, filepath.FromSlash(name)))
 			if err != nil {
@@ -528,9 +528,7 @@ func (e *encoder) function(fn *ssa.Function) int {
 		if directives.UintptrEscapes[obj] {
 			entry.Flags |= flagUintptrEscapes
 		}
-		if entry.Kind != funcImported {
-			entry.LinkName = directives.LinkNames[obj]
-		}
+		entry.LinkName = directives.LinkNames[obj]
 	}
 
 	i = len(e.file.Functions)

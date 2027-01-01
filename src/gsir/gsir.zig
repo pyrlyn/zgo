@@ -140,6 +140,12 @@ pub const File = struct {
         return &file.types[@backingInt(t)];
     }
 
+    /// Whether the symbol is that of a function or variable of the package, and not of a method.
+    pub fn isIn(file: *const File, package: usize, symbol: String) bool {
+        const rest = std.mem.cutPrefix(u8, file.string(symbol), file.string(file.packages[package].path)) orelse return false;
+        return rest.len > 0 and rest[0] == '.';
+    }
+
     /// The type itself, or what a named type stands for.
     pub fn underlying(file: *const File, t: TypeIndex) TypeIndex {
         return switch (file.typ(t).*) {

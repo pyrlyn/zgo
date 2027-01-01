@@ -175,7 +175,7 @@ An entry has: symbol, package, type, defined (0 or 1), link name, count of embed
 (both strings), position.
 
 - The type is a **pointer** to the variable's type, because the operand is the address.
-- A global of another package has `defined` 0, and neither a link name nor embedded files.
+- A global of another package has `defined` 0, and no embedded files.
 - Memory starts as zero. `init` assigns every other value; the backend does what it can of that at compile time ([[mir#Static data]]).
 - The link name comes from `//go:linkname`. A variable with one that names another package's variable **is** that one.
 - `//go:embed` gives the files sorted by name, without directories. For `string` and `[]byte` there is exactly one.
@@ -190,7 +190,7 @@ of free variables and per free variable its name and type, parent (function inde
 | 0 imported | defined in the file of its package |
 | 1 defined | has a body here and nowhere else |
 | 2 shared | has a body in every file that uses it: instances, wrappers, bound methods, thunks. The bodies are equal, and the linker keeps one |
-| 3 external | declared without a body: assembly, the runtime or a link name provides it |
+| 3 external | declared without a body: assembly, the runtime or another package with a link name provides it. `zgo dump missing` lists those that nothing provides |
 
 | Flag | Meaning |
 |---|---|
@@ -213,7 +213,7 @@ of free variables and per free variable its name and type, parent (function inde
 
 - Types in a symbol have the text form below, so equal names of local types stay different. `go/ssa` does not separate
   those by itself. It also makes several equal functions for one bound method, and the encoder keeps one of them.
-- The flags 1 and 2 are the same in every file that has the function. A link name is only in the file of its package. The
+- The flags 1 and 2 and the link name are the same in every file that has the function. The
   form `//go:linkname name` without a target only permits what the linker checks in stock Go, and is not in the file.
 - The backend makes the names that `runtime` reports from the symbols.
 - A function with free variables is only an operand of `makeclosure`. A free variable that a literal captures is the

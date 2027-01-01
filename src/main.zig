@@ -4,6 +4,7 @@ const versions = @import("versions");
 const llvm = @import("codegen/llvm/llvm.zig");
 const build = @import("build.zig");
 const dump = @import("dump.zig");
+const missing = @import("missing.zig");
 const Writer = std.Io.Writer;
 
 const usage =
@@ -23,6 +24,9 @@ const usage =
     \\  dump gsir [packages]
     \\           print what the frontend makes of the packages, as text;
     \\           GOOS and GOARCH select the target, as for the go command
+    \\  dump missing [packages]
+    \\           print the functions and variables without code that the packages
+    \\           and what they import have, and that nothing provides
     \\  dump mir [packages or file]
     \\           print the MIR of the packages with the counts of references;
     \\           a file with the text of MIR, which ends in .mir, is checked
@@ -57,11 +61,12 @@ fn run(init: std.process.Init, args: []const []const u8, out: *Writer, err: *Wri
     };
     if (command == .build) return build.run(init, args[1..], err);
     if (command == .dump) {
-        const what = std.meta.stringToEnum(enum { gsir, mir }, if (args.len > 1) args[1] else "") orelse {
-            try err.writeAll("zgo dump: say what to print: gsir or mir\n");
+        const what = std.meta.stringToEnum(enum { gsir, missing, mir }, if (args.len > 1) args[1] else "") orelse {
+            try err.writeAll("zgo dump: say what to print: gsir, missing or mir\n");
             return 2;
         };
         if (what == .gsir) return dump.gsir(init, args[2..], out, err);
+        if (what == .missing) return missing.dump(init, args[2..], out, err);
         if (args.len == 3 and std.mem.endsWith(u8, args[2], ".mir")) return dump.mirFile(init, args[2], out, err);
         return build.dumpMir(init, args[2..], out, err);
     }
@@ -97,8 +102,8 @@ test "help goes to stdout, missing command is a usage error" {
 test "unknown commands and extra arguments are errors" {
     try expectRun(&.{"frob"}, 2, "", "zgo: unknown command \"frob\"; run \"zgo help\" for the list\n");
     try expectRun(&.{ "version", "-x" }, 2, "", "zgo version: unexpected argument \"-x\"\n");
-    try expectRun(&.{"dump"}, 2, "", "zgo dump: say what to print: gsir or mir\n");
-    try expectRun(&.{ "dump", "x" }, 2, "", "zgo dump: say what to print: gsir or mir\n");
+    try expectRun(&.{"dump"}, 2, "", "zgo dump: say what to print: gsir, missing or mir\n");
+    try expectRun(&.{ "dump", "x" }, 2, "", "zgo dump: say what to print: gsir, missing or mir\n");
 }
 
 test {

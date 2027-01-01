@@ -53,6 +53,12 @@ func Goexit() { goexit() }
 //go:linkname goexit zgo_goexit
 func goexit()
 
+// Package math/bits panics with these.
+var (
+	overflowError = error(errorString("integer overflow"))
+	divideError   = error(errorString("integer divide by zero"))
+)
+
 // runtime/panic.zig calls the following functions, and has the same numbers.
 
 //go:linkname makeError zgo_make_error

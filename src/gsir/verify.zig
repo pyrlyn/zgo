@@ -339,8 +339,8 @@ const Verifier = struct {
             if (global.defined != (global.package == .own)) {
                 return v.fail("the file defines the variables of its own package, and no others", .{});
             }
-            if (!global.defined and (global.link_name != .empty or global.embeds.len > 0)) {
-                return v.fail("only the file that defines it has its link name and embedded files", .{});
+            if (!global.defined and global.embeds.len > 0) {
+                return v.fail("only the file that defines it has its embedded files", .{});
             }
             if (global.embeds.len == 0) continue;
             for (global.embeds[0 .. global.embeds.len - 1], global.embeds[1..]) |a, b| {
@@ -371,10 +371,7 @@ const Verifier = struct {
             try v.symbol(&symbols, f.symbol);
             const own = f.package != .none and @backingInt(f.package) == 1;
             switch (f.kind) {
-                .imported => {
-                    if (own) return v.fail("the file has to define the function", .{});
-                    if (f.link_name != .empty) return v.fail("only the file of its package has the link name", .{});
-                },
+                .imported => if (own) return v.fail("the file has to define the function", .{}),
                 .defined, .external => if (!own) return v.fail("the function belongs to another package", .{}),
                 .shared => {},
             }
