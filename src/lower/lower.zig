@@ -597,7 +597,7 @@ const Body = struct {
                 const phis = try body.scratch.alloc(TypeIndex, phiCount(block));
                 for (phis, block[0..phis.len]) |*t, in| t.* = in.type;
                 if (phis.len > 0) body.moveOn(block[0]);
-                params = try body.l.typesOf(phis, .owned);
+                params = try body.l.typesOf(phis, .borrowed);
             }
             _ = try body.b.addBlock(params);
         }

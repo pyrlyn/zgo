@@ -13,9 +13,10 @@ pub var objects: rc.Objects = .{};
 
 /// Whether a program that comes to its end has to have freed all objects.
 pub var finds_leaks = false;
+pub var prints_counts = false;
 
 /// Every object without a size has this address.
-var nothing: u8 = 0;
+var nothing: u8 align(8) = 0;
 
 /// Of strings, and of slices that the runtime makes for bytes and runes.
 pub const no_references: Type = .{
@@ -50,6 +51,7 @@ pub fn configure(settings: []const u8) void {
     while (all.next()) |setting| {
         const name, const value = std.mem.cutScalar(u8, setting, '=') orelse continue;
         if (std.mem.eql(u8, name, "leakcheck")) finds_leaks = std.mem.eql(u8, value, "1");
+        if (std.mem.eql(u8, name, "rccounts")) prints_counts = std.mem.eql(u8, value, "1");
         if (!std.mem.eql(u8, name, "releasebudget")) continue;
         const budget = std.fmt.parseInt(u64, value, 10) catch continue;
         objects.budget = if (budget == 0) std.math.maxInt(u64) else budget;
@@ -100,4 +102,8 @@ test configure {
     try std.testing.expectEqual(5, objects.budget);
     configure("releasebudget=0");
     try std.testing.expectEqual(std.math.maxInt(u64), objects.budget);
+}
+
+test "objects without bytes are aligned like the others" {
+    try std.testing.expect(std.mem.isAligned(@intFromPtr(allocate(&no_references, 0)), 8));
 }

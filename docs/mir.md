@@ -231,8 +231,8 @@ the verifier checks the rules of the kinds as well.
 - A borrowed value is good as long as what it comes from. The address of a field keeps the object, `select` both of its
   values, and `load` what keeps the memory.
 - Memory can change, and with it what keeps the result of a `load`. If something uses such a result behind a
-  `ref_store`, a `ref_swap`, a `keep`, a `yield` or a call that does not `preserve`, a `retain` follows the `load`.
-- A parameter of a block that is borrowed becomes `owned`, except in the entry. The caller keeps the arguments.
+  `ref_store`, a `ref_swap`, a `keep`, a `yield` or a call that does not `preserve`, a `retain` follows the `load`. The
+  first `ref_store` to a place of a new object changes nothing, as long as nothing else can have its address.
 - An `i64` from `ptrtoint` counts as the address if it becomes one again in the function, or is for a call. So an
   object is there during a call that gets its address as a `uintptr`.
 
@@ -255,11 +255,53 @@ b2:
 }
 ```
 
-This is correct, and not yet fast: every use that needs a count gets one of its own. Later passes remove counts in pairs.
+### Counts that are not needed
+
+No pass removes counts again. [borrow.zig](../src/mir/borrow.zig) finds out before where none are needed, and the verifier checks
+the results with the same analyses. [[counts|Counts of references]] has what that saves.
+
+- **Functions that preserve.** One does if it writes references only to what it has made itself, and calls only
+  functions that do. Functions that call each other do as long as nothing else speaks against it. Calls of an unknown function,
+  such as a method of an interface, do not.
+- **Parameters of blocks** are what loops are made of, such as the `p` of `for p != nil { p = p.next }`. Lowering leaves
+  them borrowed, and a borrowed one counts like the result of a `load`. It becomes `owned` if something uses it when memory can
+  have changed, if nothing keeps its objects on every way to the block, or if that needs no more counts. A count in
+  a loop weighs ten times as much as one in front of it.
+- **Parameters of functions.** The caller keeps the arguments, unless the function needs fewer counts
+  when it owns a parameter and releases no more. That is so if it returns the argument or stores it on most ways. A caller
+  that is done with the value then gives it away. Lowering cannot say that, so the signature changes, in every module that
+  calls the function.
+
+A function keeps its signature if its address is somewhere, if other modules can have it too, or if a module
+that comes earlier calls it. So `zgo build` lowers all packages first, and then `borrow.Program` goes through them, each after
+those that it imports.
+
+```mir
+counted
+
+func @"main.sum"(ref borrowed) -> (i64) nounwind preserves {
+b0(%0: ref borrowed):
+    %1: i64 = int 0
+    br to b1(%0, %1)
+b1(%2: ref borrowed, %3: i64):
+    %4: ref unmanaged = zero
+    %5: i1 = eq %2, %4
+    cond_br %5, then b3, else b2
+b2:
+    %6: i64 = load %2
+    %7: i64 = add %3, %6
+    %8: i64 = int 8
+    %9: ref borrowed = offset %2, %8
+    %10: ref borrowed = load %9
+    br to b1(%10, %7)
+b3:
+    ret (%3)
+}
+```
 
 ## Text form
 
-`zgo dump mir FILE` reads the text of a module, checks it and prints it. The text has everything of a module, so
+`zgo dump mir FILE.mir` reads the text of a module, checks it and prints it. The text has everything of a module, so
 reading it gives the same module.
 
 - `counted` in a line before everything else says that the counts are in the module.
@@ -318,3 +360,4 @@ needs the sizes of the types.
 
 - [graph.zig](../src/graph.zig): dominators and loops. The verifier of GSIR uses the dominators too.
 - [liveness.zig](../src/mir/liveness.zig): the values that are still used at the start and at the end of each block.
+- [borrow.zig](../src/mir/borrow.zig): what functions, parameters of blocks and new objects [[#Counts that are not needed|need no count for]].

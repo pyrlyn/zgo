@@ -495,6 +495,130 @@ test "where counts are" {
     }
 }
 
+test "functions that preserve" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var m = try read(arena,
+        \\func @"known"() nounwind
+        \\func @"unknown"() nounwind
+        \\func @"reads"(ref borrowed) -> (i64) nounwind {
+        \\b0(%0: ref borrowed):
+        \\%1: i64 = load %0
+        \\call @"known", ()
+        \\ret (%1)
+        \\}
+        \\func @"makes"(ref borrowed) -> (ref owned) nounwind {
+        \\b0(%0: ref borrowed):
+        \\%1: i64 = int 8
+        \\%2: ref owned = alloc @"t", %1, 0
+        \\%3: ref borrowed = offset %2, %1
+        \\ref_store %0, %3
+        \\ret (%2)
+        \\}
+        \\func @"writes"(ref borrowed) nounwind {
+        \\b0(%0: ref borrowed):
+        \\%1: ref unmanaged = zero
+        \\ref_store %1, %0
+        \\ret ()
+        \\}
+        \\func @"calls"() nounwind {
+        \\b0:
+        \\call @"unknown", ()
+        \\ret ()
+        \\}
+        \\func @"repeats"(ref borrowed, i1) nounwind {
+        \\b0(%0: ref borrowed, %1: i1):
+        \\call @"repeats", (%0, %1)
+        \\ret ()
+        \\}
+        \\func @"repeats to write"(ref borrowed, i1) nounwind {
+        \\b0(%0: ref borrowed, %1: i1):
+        \\call @"repeats to write", (%0, %1)
+        \\call @"writes", (%0)
+        \\ret ()
+        \\}
+        \\
+    );
+    var program: mir.borrow.Program = .{ .arena = arena };
+    try program.functions.put(arena, "known", .{ .preserves = true, .owns = &.{} });
+    try program.infer(testing.allocator, &m);
+    for (m.functions.items, [_]bool{ true, false, true, true, false, false, true, false }) |f, expected| {
+        errdefer std.debug.print("{s}\n", .{f.name});
+        try testing.expectEqual(expected, f.signature.preserves);
+        if (f.blocks.items.len > 0) try testing.expectEqual(expected, program.functions.get(f.name).?.preserves);
+    }
+}
+
+test "functions that own parameters" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // The first one calls itself, as for a tree. `other` comes from a later module.
+    const text =
+        \\func @"other"(ref borrowed) nounwind
+        \\func @"insert"(ref borrowed, i64) -> (ref owned) nounwind {
+        \\b0(%0: ref borrowed, %1: i64):
+        \\%2: ref unmanaged = zero
+        \\%3: i1 = eq %0, %2
+        \\cond_br %3, then b1, else b2
+        \\b1:
+        \\%4: i64 = int 1
+        \\%5: ref owned = alloc @"t", %4, 0
+        \\ret (%5)
+        \\b2:
+        \\%6: ref borrowed = load %0
+        \\%7: ref owned = call @"insert", (%6, %1)
+        \\ref_store %7, %0
+        \\ret (%0)
+        \\}
+        \\func @"first"(ref borrowed, i1) -> (ref owned) nounwind {
+        \\b0(%0: ref borrowed, %1: i1):
+        \\%2: ref borrowed = load %0
+        \\cond_br %1, then b1, else b2
+        \\b1:
+        \\ret (%0)
+        \\b2:
+        \\ret (%2)
+        \\}
+        \\func @"same"(ref borrowed) -> (ref owned) nounwind {
+        \\b0(%0: ref borrowed):
+        \\ret (%0)
+        \\}
+        \\func @"address"() -> (ptr) nounwind {
+        \\b0:
+        \\%0: ptr = function @"same"
+        \\ret (%0)
+        \\}
+        \\
+    ;
+    for ([_]bool{ false, true }) |has_addresses| {
+        var m = try read(arena, text);
+        var program: mir.borrow.Program = .{ .arena = arena };
+        if (has_addresses) try program.addAddresses(&m);
+        try program.infer(testing.allocator, &m);
+        for (m.functions.items[1..4], [_]mir.Kind{ .owned, .borrowed, if (has_addresses) .borrowed else .owned }) |f, expected| {
+            errdefer std.debug.print("{s}\n", .{f.name});
+            try testing.expectEqual(expected, f.signature.params[0].kind);
+        }
+
+        // A module that calls them, and one that has the function with an unknown caller.
+        var next = try read(arena,
+            \\func @"insert"(ref borrowed, i64) -> (ref owned) nounwind
+            \\func @"other"(ref borrowed) -> (ref owned) nounwind {
+            \\b0(%0: ref borrowed):
+            \\%1: i64 = int 1
+            \\%2: ref owned = call @"insert", (%0, %1)
+            \\ret (%2)
+            \\}
+            \\
+        );
+        try program.infer(testing.allocator, &next);
+        try testing.expectEqual(.owned, next.functions.items[0].signature.params[0].kind);
+        try testing.expectEqual(.borrowed, next.functions.items[1].signature.params[0].kind);
+    }
+}
+
 test "counts in random functions are right" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -507,6 +631,8 @@ test "counts in random functions are right" {
         const text = try print(arena, &m);
         errdefer std.debug.print("{s}\n", .{text});
         _ = try read(arena, text);
+        var program: mir.borrow.Program = .{ .arena = arena };
+        try program.infer(testing.allocator, &m);
         try mir.ownership.insert(testing.allocator, &m);
         const counted = try print(arena, &m);
         errdefer std.debug.print("{s}\n", .{counted});

@@ -30,8 +30,9 @@ Commands:
   dump gsir [packages]
            print what the frontend makes of the packages, as text;
            GOOS and GOARCH select the target, as for the go command
-  dump mir <file>
-           read the text of MIR, check it and print it
+  dump mir [packages or file]
+           print the MIR of the packages with the counts of references;
+           a file with the text of MIR, which ends in .mir, is checked
   help     print this help
   version  print the versions of zgo and of the toolchain that built it
 ```
@@ -98,7 +99,8 @@ program with the error `stack overflow` of stock Go. [[goroutines]] has the deta
 prints their text form. Without packages it takes the one in the current directory, as the go
 command does. Build tags and an overlay come from `GOFLAGS`.
 
-`zgo dump mir` reads a file with the text form of [[mir|MIR]], checks it and prints it.
+`zgo dump mir` prints the text form of [[mir|MIR]] of the packages for the host, as the backend gets it: with all counts. If it
+gets a file whose name ends in `.mir` instead, it reads the text, checks it and prints it.
 
 | Exit code | Meaning |
 | --- | --- |

@@ -67,8 +67,12 @@ func outside() {
 	sink = *(*int)(unsafe.Add(unsafe.Pointer(p), 16))
 }
 
+// The number of rounds is not known to the compiler. It would unroll the loop otherwise, and each
+// round would have its own place.
 func leak() {
-	for i := range 3 {
+	var text string
+	argument(1, &text)
+	for i := range len(text) {
 		p := newNode(i)
 		p.next = newNode(-i)
 		set(&p, 0)

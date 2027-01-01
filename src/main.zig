@@ -21,8 +21,9 @@ const usage =
     \\  dump gsir [packages]
     \\           print what the frontend makes of the packages, as text;
     \\           GOOS and GOARCH select the target, as for the go command
-    \\  dump mir <file>
-    \\           read the text of MIR, check it and print it
+    \\  dump mir [packages or file]
+    \\           print the MIR of the packages with the counts of references;
+    \\           a file with the text of MIR, which ends in .mir, is checked
     \\  help     print this help
     \\  version  print the versions of zgo and of the toolchain that built it
     \\
@@ -59,11 +60,8 @@ fn run(init: std.process.Init, args: []const []const u8, out: *Writer, err: *Wri
             return 2;
         };
         if (what == .gsir) return dump.gsir(init, args[2..], out, err);
-        if (args.len != 3) {
-            try err.writeAll("zgo dump mir: name one file\n");
-            return 2;
-        }
-        return dump.mirFile(init, args[2], out, err);
+        if (args.len == 3 and std.mem.endsWith(u8, args[2], ".mir")) return dump.mirFile(init, args[2], out, err);
+        return build.dumpMir(init, args[2..], out, err);
     }
     if (args.len > 1) {
         try err.print("zgo {t}: unexpected argument \"{s}\"\n", .{ command, args[1] });
@@ -98,7 +96,6 @@ test "unknown commands and extra arguments are errors" {
     try expectRun(&.{"frob"}, 2, "", "zgo: unknown command \"frob\"; run \"zgo help\" for the list\n");
     try expectRun(&.{ "version", "-x" }, 2, "", "zgo version: unexpected argument \"-x\"\n");
     try expectRun(&.{"dump"}, 2, "", "zgo dump: say what to print: gsir or mir\n");
-    try expectRun(&.{ "dump", "mir" }, 2, "", "zgo dump mir: name one file\n");
     try expectRun(&.{ "dump", "x" }, 2, "", "zgo dump: say what to print: gsir or mir\n");
 }
 

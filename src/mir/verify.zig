@@ -2,6 +2,7 @@ const std = @import("std");
 const mir = @import("mir.zig");
 const graph = @import("../graph.zig");
 const ownership = @import("ownership.zig");
+const borrow = @import("borrow.zig");
 const Liveness = @import("liveness.zig").Liveness;
 const Allocator = std.mem.Allocator;
 const Error = mir.Error;
@@ -520,6 +521,10 @@ const Verifier = struct {
         const expired = try ownership.findExpired(v.arena, v.m, v.f, v.graph, from);
         if (expired.findFirstSet()) |i| return v.fail("%{d} is used after its memory can have changed", .{i});
         v.needs = try ownership.owners(v.arena, v.f, v.graph, from, try .initEmpty(v.arena, count));
+        const places = try borrow.placesOf(v.arena, v.f);
+        const unkept = try borrow.findUnkept(v.arena, v.f, v.graph, places, v.needs);
+        if (unkept.findFirstSet()) |i| return v.fail("nothing keeps the objects of %{d} on every way", .{i});
+        if (v.f.signature.preserves and !try borrow.preserves(v.arena, v.m, v.f)) return v.fail("the function can release what was there before", .{});
         v.held = try .initEmpty(v.arena, count);
         const live: Liveness = try .init(v.arena, v.f, v.graph, v.needs);
         const doomed = try ownership.findDoomed(v.arena, v.f, v.graph);
@@ -558,7 +563,9 @@ const Verifier = struct {
                 const params = v.f.blocks.items[to].params;
                 const modes = try v.arena.alloc(bool, edge.args.len);
                 for (modes, params[params.len - modes.len ..]) |*mode, param| mode.* = v.f.typeOf(param).kind == .owned;
-                try v.consume(edge.args, modes);
+                // What the block does not use may be gone. Otherwise its owners are
+                // in `live`.
+                for (edge.args, modes) |arg, mode| if (mode) try v.consume(&.{arg}, &.{true});
                 for (live.in[to].items) |value| {
                     if (!v.held.isSet(@backingInt(value))) return v.fail("%{d} is consumed, but b{d} uses it", .{ @backingInt(value), to });
                     v.held.unset(@backingInt(value));

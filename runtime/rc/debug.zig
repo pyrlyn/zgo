@@ -102,6 +102,7 @@ pub fn add(header: *Header, size: u64) void {
     };
     if (first) |next| next.previous = record;
     first = record;
+    counted.objects += 1;
     // The record is not poisoned: that would find the calls of `memcpy` in the runtime too.
     const object = @intFromPtr(record);
     address_sanitizer.poison(record.values() + size, object + heap.sizeAt(object) - (record.values() + size));
@@ -116,12 +117,18 @@ pub fn open(object: usize) void {
 pub fn retain(header: *Header, address: usize, n: u64) void {
     const record = find(header, address, 0, "new reference to");
     record.count += n;
+    counted.retains += n;
 }
+
+/// What the program has done so far.
+pub const Counted = struct { objects: u64 = 0, retains: u64 = 0, releases: u64 = 0 };
+pub var counted: Counted = .{};
 
 /// The same for a reference that goes away.
 pub fn release(header: *Header, address: usize) void {
     const record = find(header, address, 0, "release of");
     record.count -= 1;
+    counted.releases += 1;
     if (record.count > 0) return;
     record.state = .dead;
     record.end = trace.collect(@typeInfo(Stack).array.len, @frameAddress());

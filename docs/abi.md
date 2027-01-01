@@ -44,7 +44,9 @@ What two objects of one program have to agree on when a function of one calls a 
 | arrays | an LLVM array |
 | structs | an LLVM struct of the fields, and an `i8` behind them if the last field has no size and the struct has one |
 
-A parameter with references is `borrowed`, and a result `owned`, which [[mir#Kinds of references]] explains.
+A parameter with references is `borrowed`, and a result `owned`, which [[mir#Kinds of references]] explains. A function
+that only direct calls in later packages and its own can use takes a parameter over if that saves counts
+([[mir#Counts that are not needed]]).
 
 ## Function values
 

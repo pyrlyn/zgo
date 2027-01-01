@@ -152,6 +152,7 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
   `lines.zig` reads the objects of three targets. `title.zig` compares the names with those that [test/names](../test/names) prints when stock Go builds it, and
   [test/debug](../test/debug) stops in LLDB and GDB, whichever can start a program, at `-O0` and `-O2`, and reads variables at `-O0`.
   [test/rcdebug](../test/rcdebug) makes each mistake that `-rcdebug` finds.
+  [test/bench/counts](../test/bench/counts) has programs whose [[counts|counts of references]] are compared with a table.
 
 ## Runtime
 
@@ -172,7 +173,7 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 
 - **Path:** [src/mir](../src/mir), and [src/graph.zig](../src/graph.zig) for GSIR too
 - **Purpose:** the form of a program in which references are counted, which [[mir]] describes. `ownership.zig` places
-  [[mir#Counting|the counts]].
+  [[mir#Counting|the counts]], and `borrow.zig` finds out [[mir#Counts that are not needed|where none are needed]].
 - **Entry points in `mir.zig`:** the types of the contents (`Module`, `Function`, `Op` and others),
   `Builder`, and
   - `parse(arena, text, problem)` and `write(module, writer)`: the text form.

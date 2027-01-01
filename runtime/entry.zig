@@ -40,6 +40,10 @@ extern fn zgo_clear_variables() callconv(.c) void;
 
 /// For tests of programs that do not leave cycles.
 fn findLeaks() c_int {
+    if (rc.has_checks and memory.prints_counts) {
+        const counted = rc.debug.counted;
+        std.debug.print("rcdebug: {d} objects, {d} retains, {d} releases\n", .{ counted.objects, counted.retains, counted.releases });
+    }
     zgo_clear_variables();
     memory.objects.finish();
     if (rc.has_checks) return if (rc.debug.reportLeaks()) 2 else 0;

@@ -83,6 +83,7 @@ pub fn run(init: std.process.Init, args: []const []const u8, err: *Io.Writer) !u
     var build: Build = .{
         .arena = arena,
         .gpa = init.gpa,
+        .program = .{ .arena = arena },
         .front = &front,
         .options = .{ .level = options.level, .directories = &directories, .debug = options.debug, .checks = options.checks },
     };
@@ -90,6 +91,18 @@ pub fn run(init: std.process.Init, args: []const []const u8, err: *Io.Writer) !u
     try build.addEntry(options.stack_size);
     const main = build.packages.keys()[0];
     return if (try build.link(options.output orelse outputName(main))) 0 else 1;
+}
+
+/// Prints the MIR of a package with its counts. Returns the exit code.
+pub fn dumpMir(init: std.process.Init, packages: []const []const u8, out: *Io.Writer, err: *Io.Writer) !u8 {
+    const arena = init.arena.allocator();
+    const front = try Front.run(init, packages, .{}, err) orelse return 1;
+    defer front.deinit();
+    for (front.names) |name| {
+        var build: Build = .{ .arena = arena, .gpa = init.gpa, .program = .{ .arena = arena }, .front = &front, .options = .{}, .dump = out };
+        if (!try build.compile(name)) return 1;
+    }
+    return 0;
 }
 
 /// The last part of an import path that is not a version, such as `v2`.
@@ -104,9 +117,10 @@ fn outputName(path: []const u8) []const u8 {
 
 const Package = struct {
     imports: []const []const u8,
-    /// Whether its function `init` does something.
-    has_init: bool,
-    has_clear: bool,
+    /// Until its objects are made.
+    arena: *std.heap.ArenaAllocator,
+    lowered: lowering.Result,
+    is_done: bool = false,
 };
 
 const Build = struct {
@@ -114,39 +128,60 @@ const Build = struct {
     gpa: Allocator,
     front: *const Front,
     options: object.Options,
+    /// Gets the text of the first package instead of objects.
+    dump: ?*Io.Writer = null,
     /// By import path. The first one is `main`.
     packages: std.StringArrayHashMapUnmanaged(Package) = .empty,
+    /// What the packages so far have for others.
+    program: mir.borrow.Program,
     objects: std.ArrayList([]const u8) = .empty,
     /// The symbols of the lists of functions, in the order of the objects.
     lists: std.ArrayList([]const u8) = .empty,
 
-    /// Makes an object from each package. False after it has written what is
-    /// wrong.
+    /// Makes an object from each package, after those that it imports. False after it
+    /// has written what is wrong.
     fn compile(build: *Build, main: []const u8) !bool {
+        defer for (build.packages.values()) |package| if (!package.is_done) package.arena.deinit();
+        if (!try build.lower(main)) return false;
+        for (build.packages.values()) |*package| try build.program.addAddresses(&package.lowered.module);
+        return build.finish(0);
+    }
+
+    /// Reads and lowers the package and everything that it imports.
+    fn lower(build: *Build, main: []const u8) !bool {
         var names: std.ArrayList([]const u8) = .empty;
         try names.append(build.arena, main);
         var next: usize = 0;
         while (next < names.items.len) : (next += 1) {
-            var scratch: std.heap.ArenaAllocator = .init(build.gpa);
-            defer scratch.deinit();
-            const file = try build.front.read(scratch.allocator(), names.items[next]) orelse return false;
+            const arena = try build.arena.create(std.heap.ArenaAllocator);
+            arena.* = .init(build.gpa);
+            var is_kept = false;
+            defer if (!is_kept) arena.deinit();
+            const file = try arena.allocator().create(gsir.File);
+            file.* = try build.front.read(arena.allocator(), names.items[next]) orelse return false;
             const path = file.string(file.packages[0].path);
-            if (next == 0 and !try build.checkMain(&file)) return false;
+            if (next == 0 and build.dump == null and !try build.checkMain(file)) return false;
 
             var imports: std.ArrayList([]const u8) = .empty;
             for (file.packages) |package| if (package.direct) {
                 try imports.append(build.arena, try build.arena.dupe(u8, file.string(package.path)));
             };
-            const entry = try build.packages.getOrPut(build.arena, try build.arena.dupe(u8, path));
-            entry.value_ptr.* = .{ .imports = imports.items, .has_init = undefined, .has_clear = undefined };
             for (imports.items) |import| {
                 const name = try front_end.fileName(build.arena, import);
                 for (names.items) |known| {
                     if (std.mem.eql(u8, known, name)) break;
                 } else try names.append(build.arena, name);
             }
-            const package = build.packages.getPtr(path).?;
-            package.has_init, package.has_clear = try build.compilePackage(scratch.allocator(), &file) orelse return false;
+            var problem: gsir.Problem = .{};
+            const lowered = lowering.lower(arena.allocator(), build.gpa, file, &problem) catch |e| switch (e) {
+                error.OutOfMemory => return e,
+                error.BadGsir, error.Unsupported => {
+                    try build.front.err.print("{f}\n", .{problem});
+                    return false;
+                },
+            };
+            try build.packages.put(build.arena, try build.arena.dupe(u8, path), .{ .imports = imports.items, .arena = arena, .lowered = lowered });
+            is_kept = true;
         }
         return true;
     }
@@ -167,38 +202,47 @@ const Build = struct {
         return true;
     }
 
-    /// Returns what `Package` says about the package, or null after it has written
-    /// what is wrong.
-    fn compilePackage(build: *Build, scratch: Allocator, file: *const gsir.File) !?struct { bool, bool } {
-        var problem: gsir.Problem = .{};
-        var lowered = lowering.lower(scratch, build.gpa, file, &problem) catch |e| switch (e) {
-            error.OutOfMemory => return e,
-            error.BadGsir, error.Unsupported => {
-                try build.front.err.print("{f}\n", .{problem});
-                return null;
-            },
-        };
-        const made = try build.addObject(scratch, &lowered.module, lowered.types, build.options) orelse return null;
-        const list = try std.fmt.allocPrint(build.arena, "{s}$functions", .{file.string(file.packages[0].path)});
+    /// False after it has written what is wrong.
+    fn finish(build: *Build, i: usize) !bool {
+        const package = &build.packages.values()[i];
+        if (package.is_done) return true;
+        package.is_done = true;
+        defer package.arena.deinit();
+        for (package.imports) |import| if (!try build.finish(build.packages.getIndex(import).?)) return false;
+        const scratch = package.arena.allocator();
+        const lowered = &package.lowered;
+        if (build.dump) |out| {
+            try build.count(&lowered.module);
+            if (i == 0) try mir.write(&lowered.module, out);
+            return true;
+        }
+        const made = try build.addObject(scratch, &lowered.module, lowered.types, build.options) orelse return false;
+        const list = try std.fmt.allocPrint(build.arena, "{s}$functions", .{build.packages.keys()[i]});
         var functions = table.make(scratch, &lowered.module, &made, list) catch |e| switch (e) {
             error.OutOfMemory => return e,
             error.BadObject => std.debug.panic("cannot read the object of {s}", .{list}),
         };
         std.debug.assert(try build.addObject(scratch, &functions, null, .{}) != null);
         try build.lists.append(build.arena, list);
-        return .{ lowered.has_init, lowered.has_clear };
+        return true;
     }
 
-    /// Places the counts in the module and compiles it. Null after it has written
-    /// what is wrong.
-    fn addObject(build: *Build, scratch: Allocator, m: *mir.Module, types: ?Types, options: object.Options) !?object.Object {
+    /// Places the counts in the module.
+    fn count(build: *Build, m: *mir.Module) !void {
+        try build.program.infer(build.gpa, m);
         try mir.ownership.insert(build.gpa, m);
         // A mistake of the compiler must not end in a wrong program.
         var bad: mir.Problem = .{};
         mir.verify(build.gpa, m, &bad) catch |e| switch (e) {
-            error.OutOfMemory => return e,
+            error.OutOfMemory => |oom| return oom,
             error.BadMir => std.debug.panic("wrong MIR: {f}", .{bad}),
         };
+    }
+
+    /// Compiles the module. Null after it has written
+    /// what is wrong.
+    fn addObject(build: *Build, scratch: Allocator, m: *mir.Module, types: ?Types, options: object.Options) !?object.Object {
+        if (!m.counted) try build.count(m);
         var problem: []const u8 = "";
         const made = object.make(scratch, build.gpa, m, types, options, &problem) catch |e| switch (e) {
             error.OutOfMemory => return e,
@@ -223,7 +267,7 @@ const Build = struct {
         try b.end(.{ .ret = .{ .values = &.{} } });
         b.function = try m.addFunction("zgo_clear_variables", .{ .nounwind = true, .c_abi = true });
         _ = try b.startBlock(&.{});
-        for (build.packages.keys(), build.packages.values()) |path, package| if (package.has_clear) {
+        for (build.packages.keys(), build.packages.values()) |path, package| if (package.lowered.has_clear) {
             const function = try m.addFunction(try lowering.clearFunction(build.arena, path), .{ .nounwind = true });
             _ = try b.add(.{ .call = .{ .function = function, .args = &.{} } }, &.{});
         };
@@ -282,7 +326,7 @@ fn initOrder(arena: Allocator, packages: *const std.StringArrayHashMapUnmanaged(
     // Imports in the order of `packages` can come before or after the
     // package, so this goes on until nothing changes.
     const has_task = try arena.alloc(bool, count);
-    for (packages.values(), has_task) |package, *has| has.* = package.has_init;
+    for (packages.values(), has_task) |package, *has| has.* = package.lowered.has_init;
     var changed = true;
     while (changed) {
         changed = false;
@@ -313,7 +357,7 @@ fn initOrder(arena: Allocator, packages: *const std.StringArrayHashMapUnmanaged(
     }
     var order: std.ArrayList([]const u8) = .empty;
     while (ready.pop()) |i| {
-        if (packages.values()[i].has_init) try order.append(arena, packages.keys()[i]);
+        if (packages.values()[i].lowered.has_init) try order.append(arena, packages.keys()[i]);
         for (waiting[i].items) |other| {
             missing[other] -= 1;
             if (missing[other] == 0) try ready.push(arena, other);
