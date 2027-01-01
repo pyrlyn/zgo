@@ -55,6 +55,9 @@ of `zgo-front` compares them. These work:
 - What the packages `os/signal` and `os` need for [[signals]].
 - `KeepAlive` and `Pinner`. The latter takes any value, and not only pointers.
 - Random numbers, and the copy of a map that package `maps` needs.
+- `Callers`, `Caller`, `CallersFrames` and `FuncForPC`: see [[abi#Stack traces]].
+- What `internal/godebug` needs. It reads `GODEBUG` once, when the program starts. zgo does not know the settings that `go build`
+  takes from `go.mod` and from `//go:debug` lines, and does not count the uses of a setting, as there are no metrics yet.
 - The errors with which `math/bits` panics, and the memory that `internal/bytealg` needs.
 
 The others have no code yet, and a program that calls one cannot be built.
@@ -65,11 +68,13 @@ The others have no code yet, and a program that calls one cannot be built.
 | --- | --- |
 | `internal/abi` | The new type `Descriptor` is what [[arc#Descriptors|zgo knows about a type]]. The types of `gc` are still there, because package `reflect` cannot be compiled without them. It does not work yet. |
 | `internal/bytealg` | `IndexByte` and `Compare` call zgo's runtime. The others are Go code. |
+| `internal/chacha8rand` | The function that is assembly in stock Go calls the one in Go. |
 | `internal/cpu` | Finds no features of the processor, because only assembly uses them. |
 | `internal/reflectlite` | Reads the descriptors of zgo. It has all functions that `errors`, `sort` and `context` use. If a program has this package, descriptors have the [[arc#Descriptors|data for reflection]]. |
 | `internal/sync` | Semaphores of zgo's runtime. `HashTrieMap`, which is `sync.Map`, is a [[sync#Pool and Map|map with a mutex]]. |
 | `internal/synctest` | There are no bubbles, so package `testing/synctest` does not work. |
 | `math` | `Sqrt`, `Floor`, `Ceil`, `Trunc` and `FMA` are instructions. `gc` makes one instruction of `x*y + z` on arm64, and zgo does not, so the last digit of other functions can differ. |
+| `math/big` | The functions that are assembly in stock Go call those in Go, which are slower. The package cannot be linked before `fmt`, which it needs. |
 | `strings` | A `Builder` has its own address to find out that it was copied. Here that is a number, because a reference to itself would be a cycle. |
 | `sync` | [[sync#Semaphores|Semaphores of zgo's runtime]]. `Pool` is a [[sync#Pool and Map|slice with a mutex]]. |
 | `sync/atomic` | [[sync#Atomic operations|Instructions]], and functions of the runtime for [[sync#References that change|references]]. |

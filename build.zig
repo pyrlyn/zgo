@@ -308,10 +308,8 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = harness_module })).step);
-    const run_programs = b.addRunArtifact(b.addExecutable(.{
-        .name = "harness",
-        .root_module = harness_module,
-    }));
+    const harness = b.addExecutable(.{ .name = "harness", .root_module = harness_module });
+    const run_programs = b.addRunArtifact(harness);
     run_programs.step.dependOn(b.getInstallStep());
     run_programs.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
     run_programs.addDirectoryArg2(b.graph.path(.install_prefix, "test-run"), .{ .make_absolute = true });
@@ -321,6 +319,22 @@ pub fn build(b: *std.Build) void {
     b.step("test-run", "Compare the programs in test/run with stock Go; -- <filter> selects some")
         .dependOn(&run_programs.step);
     test_step.dependOn(&run_programs.step);
+
+    const std_programs = b.graph.path(.install_prefix, "std-tests");
+    const make_std_tests = goCommand(b, &.{ "run", "." });
+    make_std_tests.setCwd(b.path("test/std"));
+    make_std_tests.addDirectoryArg2(std_programs, .{ .make_absolute = true });
+    const run_std_tests = b.addRunArtifact(harness);
+    run_std_tests.step.dependOn(b.getInstallStep());
+    run_std_tests.step.dependOn(&make_std_tests.step);
+    run_std_tests.addFileArg2(b.graph.path(.install_bin, "zgo"), .{ .make_absolute = true });
+    run_std_tests.addDirectoryArg2(b.graph.path(.install_prefix, "std-tests-run"), .{ .make_absolute = true });
+    run_std_tests.addDirectoryArg2(std_programs, .{ .make_absolute = true });
+    run_std_tests.addPassthruArgs();
+    run_std_tests.setCwd(b.path("."));
+    b.step("std-tests", "Run tests of Go's standard library with zgo and stock Go; -- <filter> selects some")
+        .dependOn(&run_std_tests.step);
+    test_step.dependOn(&run_std_tests.step);
 
     // Measurements need the same optimization whatever the rest is built with.
     const arc_cost = b.addExecutable(.{

@@ -871,7 +871,8 @@ version, with **overlays** for packages bound to the `gc` runtime.
 - **Compiled unmodified with tags `zgo,purego,noasm`:** everything else.
   Packages that ship assembly but have pure-Go fallbacks (most of
   `crypto/*`, `math`, `math/big`, `hash/crc32`, `internal/bytealg`) use
-  the fallbacks; hot ones get Zig or LLVM-intrinsic implementations in
+  the fallbacks. No tag selects those of `math` and some others, so small
+  overlay files do. Hot ones get Zig or LLVM-intrinsic implementations in
   overlays later (e.g. AES-NI/ARMv8 crypto via LLVM intrinsics).
 - **Tiers:**
   - Tier 1 (M7): `errors`, `fmt`, `strings`, `strconv`, `bytes`, `unicode/*`,
@@ -1179,7 +1180,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 
 **Phase 5: Standard library**
 
-- [ ] [T39](#t39-standard-library-overlay-and-low-level-packages) Standard library overlay and low-level packages ([#39](https://github.com/pyrlyn/zgo/issues/39)). Depends on: T07, T18, T22
+- [x] [T39](#t39-standard-library-overlay-and-low-level-packages) Standard library overlay and low-level packages ([#39](https://github.com/pyrlyn/zgo/issues/39)). Depends on: T07, T18, T22
 - [ ] [T40](#t40-operating-system-packages-syscall-os-io-and-time) Operating system packages: syscall, os, io and time ([#40](https://github.com/pyrlyn/zgo/issues/40)). Depends on: T36, T37, T38, T39
 - [ ] [T41](#t41-reflection-core-and-fmt) Reflection core and fmt ([#41](https://github.com/pyrlyn/zgo/issues/41)). Depends on: T16, T35, T40, T59
 - [ ] [T42](#t42-reflective-calls-methods-and-documented-limits) Reflective calls, methods and documented limits ([#42](https://github.com/pyrlyn/zgo/issues/42)). Depends on: T41

@@ -15,6 +15,17 @@ mise run test -- test/run/map.go
 A failure comes with a command that repeats it. The built programs stay in
 `zig-out/test-run`.
 
+## Tests of Go's standard library
+
+`zig build std-tests` runs tests that the Go toolchain has for its own packages, and `-- strings` selects one package.
+[std](std) makes a program of the tests of each package in `packages.go`, in `zig-out/std-tests`, and the harness
+compares them like those in `test/run`.
+
+- zgo cannot compile `testing`, `fmt`, `reflect`, `os` and `io/fs` yet. `std/testdata` has small packages that the tests import
+  instead.
+- Benchmarks, fuzz tests and examples are left out, and `packages.go` has the reason for each test that is.
+- `testing.AllocsPerRun` always returns 0, so nothing checks how many objects a function makes.
+
 ## Programs
 
 A program is a Go file, or a directory that is a module with a `main.go`. It

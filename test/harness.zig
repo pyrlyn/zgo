@@ -36,6 +36,11 @@ pub fn main(init: std.process.Init) !u8 {
     try init.environ_map.put("GOWORK", "off");
     try init.environ_map.put("GOTOOLCHAIN", "local");
 
+    const overlay = try Io.Dir.path.resolve(arena, &.{ try std.process.currentPathAlloc(io, arena), args[3], "overlay.json" });
+    if (Io.Dir.cwd().access(io, overlay, .{})) |_| {
+        try init.environ_map.put("GOFLAGS", try std.mem.concat(arena, u8, &.{ "-overlay=", overlay }));
+    } else |err_access| if (err_access != error.FileNotFound) return err_access;
+
     var leak_check = try init.environ_map.clone(arena);
     try leak_check.put("ZGODEBUG", "leakcheck=1");
 

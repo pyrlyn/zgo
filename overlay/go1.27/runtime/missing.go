@@ -40,39 +40,6 @@ func (c Cleanup) Stop() {
 	// No Cleanup can have a function yet.
 }
 
-// Calls and functions.
-
-func Caller(skip int) (pc uintptr, file string, line int, ok bool)
-func Callers(skip int, pc []uintptr) int
-
-// Frames has the calls of a stack. There are none yet but the zero value.
-type Frames struct {
-	_ []uintptr
-}
-
-// A Frame is a call.
-type Frame struct {
-	PC       uintptr
-	Func     *Func
-	Function string
-	File     string
-	Line     int
-	Entry    uintptr
-}
-
-func CallersFrames(callers []uintptr) *Frames
-func (ci *Frames) Next() (frame Frame, more bool) { return }
-
-// A Func is a function of the program. There are none yet but nil.
-type Func struct {
-	opaque struct{}
-}
-
-func FuncForPC(pc uintptr) *Func
-func (f *Func) Entry() uintptr                              { return 0 }
-func (f *Func) FileLine(pc uintptr) (file string, line int) { return }
-func (f *Func) Name() string                                { return "" }
-
 // Memory and profiles.
 
 var MemProfileRate int = 512 * 1024
