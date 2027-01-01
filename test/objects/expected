@@ -1,0 +1,32 @@
+command-line-arguments/objects.go:20:46: string is on the heap: the size is not constant
+command-line-arguments/objects.go:20:54: string is on the heap: the size is not constant
+command-line-arguments/objects.go:40:12: command-line-arguments.node is on the heap: passed to command-line-arguments.link at command-line-arguments/objects.go:43:6
+command-line-arguments/objects.go:41:12: command-line-arguments.node is on the heap: passed to command-line-arguments.link at command-line-arguments/objects.go:43:6
+command-line-arguments/objects.go:42:12: command-line-arguments.node is on the stack
+command-line-arguments/objects.go:51:12: command-line-arguments.node is on the stack
+command-line-arguments/objects.go:52:12: command-line-arguments.node is on the stack
+command-line-arguments/objects.go:60:20: command-line-arguments.node is on the heap: returned at command-line-arguments/objects.go:60:3
+command-line-arguments/objects.go:62:14: command-line-arguments.node is on the heap: returned at command-line-arguments/objects.go:62:2
+command-line-arguments/objects.go:62:32: command-line-arguments.node is on the heap: returned at command-line-arguments/objects.go:62:2
+command-line-arguments/objects.go:69:12: command-line-arguments.node is on the stack
+command-line-arguments/objects.go:69:24: command-line-arguments.node is on the heap: returned at command-line-arguments/objects.go:70:2
+command-line-arguments/objects.go:79:13: command-line-arguments.node is on the stack
+command-line-arguments/objects.go:80:13: command-line-arguments.node is on the stack
+command-line-arguments/objects.go:93:15: command-line-arguments.node is on the stack
+command-line-arguments/objects.go:96:16: command-line-arguments.node is on the heap: used by later rounds of the loop
+command-line-arguments/objects.go:105:12: command-line-arguments.node is on the stack
+command-line-arguments/objects.go:106:12: command-line-arguments.node is on the stack
+command-line-arguments/objects.go:111:2: string is on the heap: the size is not constant
+command-line-arguments/objects.go:119:2: int is on the stack
+command-line-arguments/objects.go:120:2: *command-line-arguments.node is on the stack
+command-line-arguments/objects.go:120:12: command-line-arguments.node is on the stack
+command-line-arguments/objects.go:121:9: func literal is on the stack
+command-line-arguments/objects.go:131:2: *command-line-arguments.node is on the heap: returned at command-line-arguments/objects.go:132:2
+command-line-arguments/objects.go:131:16: command-line-arguments.node is on the heap: returned at command-line-arguments/objects.go:132:2
+command-line-arguments/objects.go:132:9: func literal is on the heap: returned at command-line-arguments/objects.go:132:2
+command-line-arguments/objects.go:142:23: command-line-arguments.square is on the heap: stored in memory that stays at command-line-arguments/objects.go:144:3
+command-line-arguments/objects.go:151:19: [3]string is on the stack
+command-line-arguments/objects.go:152:17: [4]int is on the stack
+command-line-arguments/objects.go:163:12: command-line-arguments.node is on the heap: passed to command-line-arguments.keep at command-line-arguments/objects.go:163:6
+command-line-arguments/objects.go:164:21: command-line-arguments.node is on the heap: stored in memory that stays at command-line-arguments/objects.go:164:9
+command-line-arguments/objects.go:169:12: command-line-arguments.node is on the stack

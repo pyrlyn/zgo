@@ -400,6 +400,9 @@ const Verifier = struct {
             .stack => {
                 if (!std.meta.eql(result, .{ .type = .ref, .kind = .unmanaged })) return v.fail("the result is not a ref unmanaged", .{});
             },
+            .local => {
+                if (!std.meta.eql(result, .{ .type = .ref, .kind = .owned })) return v.fail("the result is not a ref owned", .{});
+            },
             .alloc => |o| {
                 try v.haveType(&.{v.of(o.count)}, .i64);
                 if (!std.meta.eql(result, .{ .type = .ref, .kind = .owned })) return v.fail("the result is not a ref owned", .{});
@@ -553,7 +556,12 @@ const Verifier = struct {
                     try v.checkHeld(own[0]);
                 }
                 const skipped: usize = @intFromBool(in.op == .transfer);
-                try v.consume(own[skipped..], (try ownership.consumed(v.arena, v.m, v.f, in, own))[skipped..]);
+                const modes = try ownership.consumed(v.arena, v.m, v.f, in, own);
+                for (own, modes) |value, mode| {
+                    const definition = definitions[@backingInt(value)] orelse continue;
+                    if (mode and definition.* == .local and in.op != .release) return v.fail("%{d} is in the frame, so only release can consume it", .{@backingInt(value)});
+                }
+                try v.consume(own[skipped..], modes[skipped..]);
                 v.hold(in.results);
             }
             const before = v.held;

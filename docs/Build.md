@@ -71,6 +71,8 @@ The mise tasks call steps of `build.zig`, so `mise run ci` and `zig build ci` ar
   built programs stay in `zig-out/test-run`;
 - a comparison of [[counts|the counts of references]] in the programs of [test/bench/counts](../test/bench/counts) with
   [expected.md](../test/bench/counts/expected.md);
+- a comparison of what `zgo build -m` says about [test/run/objects.go](../test/run/objects.go) with
+  [test/objects/expected](../test/objects/expected);
 - the unit tests of [test/bench/arc-cost/workloads.zig](../test/bench/arc-cost/workloads.zig);
 - a short run of the ARC benchmark (`bench`, one sample, small inputs), which compares the
   checksums of the Zig and Go programs.

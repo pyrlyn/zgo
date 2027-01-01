@@ -241,7 +241,7 @@ fn isNew(definitions: []const ?*const Op, address: Value) bool {
     var v = address;
     while (true) switch ((definitions[@backingInt(v)] orelse return false).*) {
         .offset => |o| v = o.base,
-        .alloc, .stack => return true,
+        .alloc, .local, .stack => return true,
         else => return false,
     };
 }
@@ -263,7 +263,7 @@ pub fn findFirstStores(arena: Allocator, m: *const Module, f: *const Function, g
     for (graph.order) |b| for (f.blocks.items[b].instructions.items, 0..) |in, i| {
         uses.clearRetainingCapacity();
         switch (in.op) {
-            .alloc => {
+            .alloc, .local => {
                 try objects.put(arena, in.results[0], .{ .block = b });
                 try places.put(arena, in.results[0], .{ .object = in.results[0], .offset = 0 });
             },

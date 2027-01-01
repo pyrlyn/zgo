@@ -15,7 +15,7 @@ b0(%0: ref borrowed):
 func @"f"() {
 b0:
     %0: i64 = int 1
-    %1: ref owned = alloc @"t", %0, 0
+    %1: ref owned = alloc @"t", {ref, ref}, %0, 0
     ret ()
 }
 ---
@@ -24,7 +24,7 @@ counted
 func @"f"() {
 b0:
     %0: i64 = int 1
-    %1: ref owned = alloc @"t", %0, 0
+    %1: ref owned = alloc @"t", {ref, ref}, %0, 0
     release %1
     ret ()
 }
@@ -32,7 +32,7 @@ b0:
 func @"f"() -> (i64) {
 b0:
     %0: i64 = int 8
-    %1: ref owned = alloc @"t", %0, 0
+    %1: ref owned = alloc @"t", {ref, ref}, %0, 0
     %2: ref borrowed = offset %1, %0
     %3: i64 = load %2
     %4: i64 = add %3, %0
@@ -44,7 +44,7 @@ counted
 func @"f"() -> (i64) {
 b0:
     %0: i64 = int 8
-    %1: ref owned = alloc @"t", %0, 0
+    %1: ref owned = alloc @"t", {ref, ref}, %0, 0
     %2: ref borrowed = offset %1, %0
     %3: i64 = load %2
     release %1
@@ -55,7 +55,7 @@ b0:
 func @"f"(i1, ref borrowed) {
 b0(%0: i1, %1: ref borrowed):
     %2: i64 = int 1
-    %3: ref owned = alloc @"t", %2, 0
+    %3: ref owned = alloc @"t", {ref, ref}, %2, 0
     cond_br %0, then b1, else b2
 b1:
     ref_store %3, %1
@@ -69,7 +69,7 @@ counted
 func @"f"(i1, ref borrowed) {
 b0(%0: i1, %1: ref borrowed):
     %2: i64 = int 1
-    %3: ref owned = alloc @"t", %2, 0
+    %3: ref owned = alloc @"t", {ref, ref}, %2, 0
     cond_br %0, then b1, else b3
 b1:
     ref_store %3, %1
@@ -104,8 +104,8 @@ func @"g"(ref borrowed) -> (i1) nounwind
 func @"f"(ref borrowed) -> (ref owned) {
 b0(%0: ref borrowed):
     %1: i64 = int 1
-    %2: ref owned = alloc @"t", %1, 0
-    %3: ref owned = alloc @"t", %1, 1
+    %2: ref owned = alloc @"t", {ref, ref}, %1, 0
+    %3: ref owned = alloc @"t", {ref, ref}, %1, 1
     %4: i1 = call @"g", (%2)
     cond_br %4, then b1, else b2
 b1:
@@ -126,8 +126,8 @@ func @"g"(ref borrowed) -> (i1) nounwind
 func @"f"(ref borrowed) -> (ref owned) {
 b0(%0: ref borrowed):
     %1: i64 = int 1
-    %2: ref owned = alloc @"t", %1, 0
-    %3: ref owned = alloc @"t", %1, 1
+    %2: ref owned = alloc @"t", {ref, ref}, %1, 0
+    %3: ref owned = alloc @"t", {ref, ref}, %1, 1
     %4: i1 = call @"g", (%2)
     cond_br %4, then b1, else b2
 b1:
@@ -188,7 +188,7 @@ b3:
 func @"f"(ref borrowed, i64) {
 b0(%0: ref borrowed, %1: i64):
     %2: i64 = int 1
-    %3: ref owned = alloc @"t", %2, 0
+    %3: ref owned = alloc @"t", {ref, ref}, %2, 0
     br to b1(%1)
 b1(%4: i64):
     ref_store %3, %0
@@ -205,7 +205,7 @@ counted
 func @"f"(ref borrowed, i64) {
 b0(%0: ref borrowed, %1: i64):
     %2: i64 = int 1
-    %3: ref owned = alloc @"t", %2, 0
+    %3: ref owned = alloc @"t", {ref, ref}, %2, 0
     br to b1(%1)
 b1(%4: i64):
     %8: ref owned = retain %3
@@ -283,7 +283,7 @@ b0(%0: ref borrowed):
 func @"f"() -> (i64) {
 b0:
     %0: i64 = int 1
-    %1: ref owned = alloc @"t", %0, 0
+    %1: ref owned = alloc @"t", {ref, ref}, %0, 0
     %2: ref borrowed = load %1
     %3: i64 = load %2
     ret (%3)
@@ -294,7 +294,7 @@ counted
 func @"f"() -> (i64) {
 b0:
     %0: i64 = int 1
-    %1: ref owned = alloc @"t", %0, 0
+    %1: ref owned = alloc @"t", {ref, ref}, %0, 0
     %2: ref borrowed = load %1
     %3: i64 = load %2
     release %1
@@ -431,7 +431,7 @@ func @"system"(i64) -> (i64) nounwind
 func @"f"() -> (i64) {
 b0:
     %0: i64 = int 8
-    %1: ref owned = alloc @"t", %0, 0
+    %1: ref owned = alloc @"t", {ref, ref}, %0, 0
     %2: i64 = ptrtoint %1
     %3: i64 = call @"system", (%2)
     %4: i64 = add %2, %0
@@ -447,7 +447,7 @@ func @"system"(i64) -> (i64) nounwind
 func @"f"() -> (i64) {
 b0:
     %0: i64 = int 8
-    %1: ref owned = alloc @"t", %0, 0
+    %1: ref owned = alloc @"t", {ref, ref}, %0, 0
     %2: i64 = ptrtoint %1
     %3: i64 = call @"system", (%2)
     %4: i64 = add %2, %0
@@ -461,8 +461,8 @@ func @"g"(ref owned) -> (ref owned)
 func @"f"(ref borrowed) -> (ref owned) {
 b0(%0: ref borrowed):
     %1: i64 = int 1
-    %2: ref owned = alloc @"t", %1, 0
-    %3: ref owned = alloc @"t", %1, 1
+    %2: ref owned = alloc @"t", {ref, ref}, %1, 0
+    %3: ref owned = alloc @"t", {ref, ref}, %1, 1
     invoke @"g", (%2), to b1, unwind b2
 b1(%4: ref owned):
     invoke @"g", (%4), to b3(%2), unwind b2
@@ -480,8 +480,8 @@ func @"g"(ref owned) -> (ref owned)
 func @"f"(ref borrowed) -> (ref owned) {
 b0(%0: ref borrowed):
     %1: i64 = int 1
-    %2: ref owned = alloc @"t", %1, 0
-    %3: ref owned = alloc @"t", %1, 1
+    %2: ref owned = alloc @"t", {ref, ref}, %1, 0
+    %3: ref owned = alloc @"t", {ref, ref}, %1, 1
     release %3
     %7: ref owned = retain %2
     invoke @"g", (%7), to b1, unwind b4
@@ -504,7 +504,7 @@ func @"stop"(ref borrowed) nounwind noreturn
 func @"f"(i1, ref owned) -> (ref owned) {
 b0(%0: i1, %1: ref owned):
     %2: i64 = int 1
-    %3: ref owned = alloc @"t", %2, 0
+    %3: ref owned = alloc @"t", {ref, ref}, %2, 0
     cond_br %0, then b1, else b2
 b1:
     call @"stop", (%3)
@@ -520,7 +520,7 @@ func @"stop"(ref borrowed) nounwind noreturn
 func @"f"(i1, ref owned) -> (ref owned) {
 b0(%0: i1, %1: ref owned):
     %2: i64 = int 1
-    %3: ref owned = alloc @"t", %2, 0
+    %3: ref owned = alloc @"t", {ref, ref}, %2, 0
     cond_br %0, then b1, else b2
 b1:
     call @"stop", (%3)
@@ -780,7 +780,7 @@ b0(%0: ref borrowed, %1: i1):
     br to b1(%0)
 b1(%2: ref borrowed):
     %3: i64 = load %2
-    %4: ref owned = alloc @"t", %3, 0
+    %4: ref owned = alloc @"t", {ref, ref}, %3, 0
     cond_br %1, then b1(%4), else b2
 b2:
     ret ()
@@ -795,7 +795,7 @@ b0(%0: ref borrowed, %1: i1):
 b1(%2: ref owned):
     %3: i64 = load %2
     release %2
-    %4: ref owned = alloc @"t", %3, 0
+    %4: ref owned = alloc @"t", {ref, ref}, %3, 0
     cond_br %1, then b1(%4), else b2
 b2:
     release %4
@@ -805,7 +805,7 @@ b2:
 func @"f"(i1) {
 b0(%0: i1):
     %1: i64 = int 1
-    %2: ref owned = alloc @"t", %1, 0
+    %2: ref owned = alloc @"t", {ref, ref}, %1, 0
     br to b1(%2)
 b1(%3: ref borrowed):
     br to b1(%3)
@@ -816,7 +816,7 @@ counted
 func @"f"(i1) {
 b0(%0: i1):
     %1: i64 = int 1
-    %2: ref owned = alloc @"t", %1, 0
+    %2: ref owned = alloc @"t", {ref, ref}, %1, 0
     br to b1(%2)
 b1(%3: ref owned):
     br to b1(%3)
@@ -830,7 +830,7 @@ b0(%0: ref borrowed):
     br to b1(%0, %3)
 b1(%4: ref borrowed, %5: ref borrowed):
     %6: ref borrowed = load %4
-    %7: ref owned = alloc @"t", %1, 0
+    %7: ref owned = alloc @"t", {ref, ref}, %1, 0
     ref_store %5, %7
     %8: ref borrowed = offset %7, %2
     ref_store %6, %8
@@ -852,7 +852,7 @@ b0(%0: ref borrowed):
     br to b1(%0, %3)
 b1(%4: ref borrowed, %5: ref owned):
     %6: ref borrowed = load %4
-    %7: ref owned = alloc @"t", %1, 0
+    %7: ref owned = alloc @"t", {ref, ref}, %1, 0
     ref_store %5, %7
     %8: ref borrowed = offset %7, %2
     %12: ref owned = retain %6
@@ -869,7 +869,7 @@ func @"f"(ref borrowed) -> (ref owned) {
 b0(%0: ref borrowed):
     %1: i64 = int 1
     %2: ref borrowed = load %0
-    %3: ref owned = alloc @"t", %1, 0
+    %3: ref owned = alloc @"t", {ref, ref}, %1, 0
     ref_store %0, %3
     ref_store %2, %3
     ref_store %2, %3
@@ -883,7 +883,7 @@ b0(%0: ref borrowed):
     %1: i64 = int 1
     %4: ref borrowed = load %0
     %2: ref owned = retain %4
-    %3: ref owned = alloc @"t", %1, 0
+    %3: ref owned = alloc @"t", {ref, ref}, %1, 0
     %5: ref owned = retain %0
     ref_store %5, %3
     %6: ref owned = retain %2
@@ -897,7 +897,7 @@ func @"f"(ref borrowed) -> (ref owned) {
 b0(%0: ref borrowed):
     %1: i64 = int 1
     %2: ref borrowed = load %0
-    %3: ref owned = alloc @"t", %1, 0
+    %3: ref owned = alloc @"t", {ref, ref}, %1, 0
     call @"g", (%3)
     ref_store %2, %3
     ref_store %2, %3
@@ -913,7 +913,7 @@ b0(%0: ref borrowed):
     %1: i64 = int 1
     %4: ref borrowed = load %0
     %2: ref owned = retain %4
-    %3: ref owned = alloc @"t", %1, 0
+    %3: ref owned = alloc @"t", {ref, ref}, %1, 0
     call @"g", (%3)
     %5: ref owned = retain %2
     ref_store %5, %3

@@ -8,8 +8,8 @@ tags:
 
 # Counts of references
 
-How often programs change the count of an object, before and after task T24.
-[[mir#Counts that are not needed]] describes what has changed in the compiler.
+How often programs make an object on the heap and change its count, and what has made that less.
+[[mir#Counts that are not needed]] (task T24) and [[mir#Objects in the frame]] (task T25) describe the compiler's part.
 
 ## What is measured
 
@@ -28,9 +28,9 @@ The numbers do not depend on the computer. `zig build test` compares them with
 test/bench/counts/measure.sh zig-out/bin/zgo
 ```
 
-## Results
+## Fewer counts
 
-Before → after. Before is the compiler with T23, after is with T24. A number that is alone has not changed.
+Before is the compiler with T23, after is with T24. A number that is alone has not changed.
 
 | Program | `retain` in the code | `release` in the code | Objects | References added | References released |
 | --- | --- | --- | --- | --- | --- |
@@ -44,7 +44,7 @@ Before → after. Before is the compiler with T23, after is with T24. A number t
 | `sort` | 5 | 5 | 3002 | 3320 | 6322 |
 | `trees` | 2 → 0 | 4 → 2 | 12267 | 12246 → 0 | 23901 → 11655 |
 
-## What made the difference
+### What made the difference
 
 - **Loops over lists and trees** (`list`, `search`, `trees`, `slices`). The variable of such a loop had a count in each round. It
   borrows now from what it walks over, also when it gets a value that the next round compares, such as the largest one so far.
@@ -58,12 +58,55 @@ Before → after. Before is the compiler with T23, after is with T24. A number t
 The loop in `sum` of `slices.go`, which reads the fields of all objects in a slice of pointers, has no count in its MIR.
 The whole program adds one reference.
 
-## What is left
+### What is left
 
 - `cache`, `sort` and most of `graph` store references that they load: each place in memory needs a count.
 - `shapes` calls methods of interfaces. Nothing says what such a method does, so a loaded value gets a count before the call.
 - `x.list = append(x.list, v)` counts the elements when the array grows ([[arc#Moves]]).
-- The array that the compiler makes for `append(s, v)` is an object, which T25 can put on the stack.
+
+## Fewer objects
+
+Before is the compiler with T24, after is with T25, which puts objects on the stack.
+
+| Program | Objects | References added | References released |
+| --- | --- | --- | --- |
+| `cache` | 4456 → 4455 | 13930 | 18386 → 18385 |
+| `graph` | 9143 → 2142 | 21557 | 30700 → 23699 |
+| `list` | 1001 → 1000 | 10991 → 10990 | 11992 → 11990 |
+| `parse` | 4445 → 4435 | 5060 | 9505 → 9495 |
+| `search` | 915 | 13764 | 14679 |
+| `shapes` | 3629 → 3309 | 6000 | 9629 → 9309 |
+| `slices` | 2032 → 1027 | 1 | 2033 → 1028 |
+| `sort` | 3002 | 3320 | 6322 |
+| `trees` | 12267 | 0 | 11655 |
+
+- **`append(s, v)`** makes no array for `v` any more. That is nearly all of the difference in `graph`, `slices` and `shapes`.
+- **Objects that main makes once**, such as the parser of `parse`, the graph and the closure of `shapes`, are on the stack.
+- Most objects of these programs are in lists, trees and maps that stay, so they have to be on the heap.
+
+### Against stock Go
+
+The places in the code that make an object on the heap, from `zgo build -m` and from
+`go build -gcflags='-m -l'` with Go 1.27.1. `-l` is there because zgo decides before functions are inlined. For Go these are the
+lines with `escapes to heap`, without those for `append`, which zgo does not print.
+
+| Program | zgo | Go |
+| --- | --- | --- |
+| `cache` | 3 | 2 |
+| `graph` | 1 | 1 |
+| `list` | 1 | 1 |
+| `parse` | 4 | 4 |
+| `search` | 1 | 1 |
+| `shapes` | 2 | 4 |
+| `slices` | 3 | 3 |
+| `sort` | 5 | 2 |
+| `trees` | 2 | 2 |
+
+- All places that are on the heap with Go are on the heap with zgo, except for values in interfaces that fit there ([[arc#Interfaces]]), as in `shapes`.
+- `sort` has two slices with a constant length that are larger than the 1024 bytes that zgo allows. Go allows 64 KiB for them, as
+  its stacks grow.
+- `"item" + string(x)` makes two strings with zgo. Go has the short one on the stack. This is the difference in `cache`
+  and the third one in `sort`.
 
 ## Memory that is used again
 

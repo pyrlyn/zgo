@@ -91,6 +91,7 @@ const Program = struct {
 
         const triples: []const [:0]const u8 = &.{ "arm64-apple-macosx13.0.0", "x86_64-apple-macosx13.0.0", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu" };
         const packages = try arena.alloc(Package, names.len);
+        var flows: mir.escape.Program = .{ .arena = arena };
         for (programs.targets, triples) |target, triple| {
             const first = try std.fmt.allocPrint(arena, "./{s}", .{names[0]});
             _ = try frontend.encode(arena, dir, first, target.goos, target.goarch);
@@ -101,6 +102,7 @@ const Program = struct {
                 package.file = try programs.load(arena, dir, path);
                 package.lowered = try lowered(arena, &package.file);
                 if (i == 0) try addWrappers(&package.lowered.module, path);
+                try mir.escape.run(testing.allocator, &flows, &package.lowered.module, null);
                 try mir.ownership.insert(testing.allocator, &package.lowered.module);
                 try verifyMir(&package.lowered.module);
                 _ = try compile(arena, &package.lowered.module, package, .{ .triple = triple });

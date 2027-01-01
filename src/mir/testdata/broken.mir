@@ -341,9 +341,9 @@ b0:
 === @"f", b0, operation 0 (stack): the result is not a ref unmanaged
 %9: ref owned = stack i64
 === @"f", b0, operation 0 (alloc): a value has the type i8 instead of i64
-%9: ref owned = alloc @"t", %7, 0
+%9: ref owned = alloc @"t", {ref, ref}, %7, 0
 === @"f", b0, operation 0 (alloc): the result is not a ref owned
-%9: ref borrowed = alloc @"t", %0, 0
+%9: ref borrowed = alloc @"t", {ref, ref}, %0, 0
 === @"f", b0, operation 0 (offset): %0 is not an address
 %9: i64 = offset %0, %0
 === @"f", b0, operation 0 (offset): a value has the type i8 instead of i64
@@ -538,6 +538,15 @@ b1:
 unreachable
 b2:
 resume
+=== @"f", b0, operation 0 (local): the result is not a ref owned
+%9: ref unmanaged = local i64
+=== @"f", b0, operation 1 (ret): %0 is in the frame, so only release can consume it
+counted
+func @"f"() -> (ref owned) {
+b0:
+%0: ref owned = local i64
+ret (%0)
+}
 === @"f": %0 has no definition
 func @"f"() {
 variable "x" type 1 value %0 !0:1:1
@@ -710,7 +719,7 @@ b0(%0: i1, %1: ref borrowed):
 %2: i64 = int 1
 cond_br %0, then b1, else b2(%1)
 b1:
-%4: ref owned = alloc @"t", %2, 0
+%4: ref owned = alloc @"t", {ref, ref}, %2, 0
 br to b2(%4)
 b2(%3: ref borrowed):
 %5: i64 = load %3

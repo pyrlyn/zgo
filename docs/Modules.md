@@ -173,7 +173,7 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 
 - **Path:** [src/mir](../src/mir), and [src/graph.zig](../src/graph.zig) for GSIR too
 - **Purpose:** the form of a program in which references are counted, which [[mir]] describes. `ownership.zig` places
-  [[mir#Counting|the counts]], and `borrow.zig` finds out [[mir#Counts that are not needed|where none are needed]].
+  [[mir#Counting|the counts]], `escape.zig` puts [[mir#Objects in the frame|objects in the frame]], and `borrow.zig` finds out [[mir#Counts that are not needed|where none are needed]].
 - **Entry points in `mir.zig`:** the types of the contents (`Module`, `Function`, `Op` and others),
   `Builder`, and
   - `parse(arena, text, problem)` and `write(module, writer)`: the text form.
@@ -221,7 +221,7 @@ These directories hold only a `.gitkeep` file. Their intended contents are in
 
 | Directory | Planned contents |
 | --- | --- |
-| `src/analysis` | Call graph, escape analysis, cycle types, summaries |
+| `src/analysis` | Cycle types, devirtualization |
 | `src/arc` | Retain and release insertion, optimizer, balance checker |
 | `src/link` | Linking, which `src/build.zig` leaves to `zig cc` so far |
 | `runtime/{cycle,chan,select,map,iface,reflect,netpoll,timer,os}` | The Zig runtime |

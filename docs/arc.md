@@ -98,7 +98,7 @@ values. An object can have several, such as the elements of a slice. [runtime/rc
 
 - `zgo_retain(address, n)` adds `n` references, and `zgo_release(address)` removes one. The address can be anywhere in the
   object, and [[heap#The page map|the page map]] leads to the header.
-- **Nothing else is counted.** A string constant, a package-level variable, the stack, memory of C and null are not in the
+- **Nothing else is counted.** A string constant, a package-level variable, the stack with [[mir#Objects in the frame|its objects]], memory of C and null are not in the
   page map, so both do nothing. Objects that live forever need no mark for that.
 - All counts are atomic. Adding needs no order, because the caller has a reference already. Removing one is a release
   operation, and whoever removes the last one sees with an acquire load what the others did before. A count of 1 is
@@ -138,8 +138,8 @@ A reference that only changes its place keeps its count. The compiler and the ru
   also holds for a part of a slice or a string: `s = s[1:]` counts nothing ([[mir#Counting]]).
 - **`append` to a full array.** If the slice had the only reference to it, `zgo_grow` moves the elements to the larger array
   and leaves zeros behind. If another slice has the array too, both have the elements then, and each is counted.
-- **New elements of `append`.** The array that the compiler makes for `append(s, a, b)` has no other user, so its elements
-  move as well.
+- **New elements of `append`.** `append(s, a, b)` stores the values directly behind those of the slice. SSA has an array
+  for them, which lowering leaves out.
 - **Swaps.** `a[i], a[j] = a[j], a[i]`, also with a variable for one of the values, exchanges the bits. Lowering finds
   two loads and two stores of the same two addresses. Nothing between them may change memory or call something, and nothing
   between the stores may panic, because the first store stays then.

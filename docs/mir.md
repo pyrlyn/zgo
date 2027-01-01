@@ -164,7 +164,8 @@ An address is a `ptr` or a `ref`. The operations borrow it, and it must not be n
 | Operation | Effect and result | References |
 | --- | --- | --- |
 | `stack T` | room for a `T` until the function returns, one for each operation. It has no contents yet | produces `unmanaged` |
-| `alloc @"type", %n, SITE` | a new object with `%n` elements of the type with this descriptor, all zero. The number of the site is for profiles | produces `owned` |
+| `local T` | the same room, but for an object: all zero each time, and `release` releases what is in it. Nothing else can consume it ([[#Objects in the frame]]) | produces `owned` |
+| `alloc @"type", T, %n, SITE` | a new object with `%n` elements of the type `T` with this descriptor, all zero. The number of the site is for profiles | produces `owned` |
 | `offset %a, %n` | the address `%n` bytes behind `%a` | borrows `%a`, produces `borrowed`, or `unmanaged` if that is |
 | `load %a` | the value at the address | produces `borrowed` or `unmanaged` |
 | `store %v, %a` | writes the value. The memory does not count its references, so it cannot be in an object unless there are none | borrows both |
@@ -299,6 +300,59 @@ b3:
 }
 ```
 
+## Objects in the frame
+
+[escape.zig](../src/mir/escape.zig) finds the objects that nothing can refer to when the function that makes them has returned.
+They need no memory of the heap. `escape.run` changes their `alloc` before the counts are placed, and `zgo build -m`
+prints what it decides ([[Usage]]).
+
+**Where an address can go.** The analysis does not look at the order of operations. For each value it has a set of places to
+which the value can lead: objects that the function makes, what a parameter refers to, everything behind that, and the rest of the world. For
+each object it has the same set for the memory of the object. An object **leaks** if its address is
+
+- in a result,
+- in memory that stays: a package-level variable, what a parameter refers to, or an object that leaks,
+- in an argument of a function that lets it leak, or that is not known, such as a method of an interface,
+- an integer.
+
+What one can reach from an object that leaks does too.
+
+**Functions.** For each parameter there is a `Flow`, which says whether the address, or something behind it, can leak or be in
+a result, and what the function stores there. Functions that call each other begin with flows that say nothing, and go on until nothing
+changes. The flows of a package are there for those that import it. A table has those functions of the runtime that keep nothing.
+Any other function without code lets its arguments leak, which is the case for channels and goroutines.
+
+A closure has the address of its code in it. What the code does with the closure counts where that address is stored, so a call
+of an unknown function value lets everything leak but the closure itself.
+
+**Loops.** An object in the frame has one place, which each round of a loop uses again. So it goes to the heap if the next round can have the address from
+this one: in a parameter of the block where the loop begins, or in memory that is older than the round.
+
+**Sizes.** The stack of a goroutine will not grow, so an object has at most 1024 bytes, and all of a function together 4096. The
+number of elements has to be a constant.
+
+An object that does not leak becomes one of these:
+
+- **`local`**, if only values of the function have its address. It is owned like a new object, and `release` stands behind the last
+  use, but releases only what is in the object.
+- **`stack`**, if something else has the address too: another object, a parameter of a block or the result of a call. It is
+  `unmanaged`, and so is every value that can only lead to such objects. A `ref_store` of zeros releases what is in it, before each `ret`
+  and where a loop makes it again.
+
+```mir
+func @"main.sum"(ref borrowed) -> (i64) nounwind
+func @"main.pair"(ref borrowed, i64) -> (i64) nounwind {
+b0(%0: ref borrowed, %1: i64):
+    %2: ref owned = local {i64, ref}
+    store %1, %2
+    %3: i64 = int 8
+    %4: ref borrowed = offset %2, %3
+    ref_store %0, %4
+    %5: i64 = call @"main.sum", (%2)
+    ret (%5)
+}
+```
+
 ## Text form
 
 `zgo dump mir FILE.mir` reads the text of a module, checks it and prints it. The text has everything of a module, so
@@ -360,4 +414,5 @@ needs the sizes of the types.
 
 - [graph.zig](../src/graph.zig): dominators and loops. The verifier of GSIR uses the dominators too.
 - [liveness.zig](../src/mir/liveness.zig): the values that are still used at the start and at the end of each block.
+- [escape.zig](../src/mir/escape.zig): which [[#Objects in the frame|objects can be in the frame]].
 - [borrow.zig](../src/mir/borrow.zig): what functions, parameters of blocks and new objects [[#Counts that are not needed|need no count for]].

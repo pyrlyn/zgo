@@ -12,10 +12,12 @@ const usage =
     \\Usage: zgo <command>
     \\
     \\Commands:
-    \\  build [-o file] [-O0|-O1|-O2|-O3] [-g] [-rcdebug] [-stack=size] [package or files]
+    \\  build [-o file] [-O0|-O1|-O2|-O3] [-g] [-m] [-rcdebug] [-stack=size] [package or files]
     \\           make an executable from a main package and what it imports;
     \\           the default is -O2 and the package in the current directory
     \\           -g keeps what a debugger needs
+    \\           -m prints which objects of the package are on the stack, and
+    \\              why the others are on the heap
     \\           -rcdebug finds wrong counts of references while the program runs
     \\           -stack sets the size of the stacks of goroutines
     \\  dump gsir [packages]
@@ -32,9 +34,9 @@ const usage =
 pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
 
-    var out_buffer: [1024]u8 = undefined;
+    var out_buffer: [usage.len + 256]u8 = undefined;
     var out: std.Io.File.Writer = .initStreaming(.stdout(), init.io, &out_buffer);
-    var err_buffer: [1024]u8 = undefined;
+    var err_buffer: [usage.len + 256]u8 = undefined;
     var err: std.Io.File.Writer = .initStreaming(.stderr(), init.io, &err_buffer);
 
     const exit_code = try run(init, args[@min(1, args.len)..], &out.interface, &err.interface);
@@ -78,8 +80,8 @@ fn run(init: std.process.Init, args: []const []const u8, out: *Writer, err: *Wri
 }
 
 fn expectRun(args: []const []const u8, exit_code: u8, out: []const u8, err: []const u8) !void {
-    var out_buffer: [1024]u8 = undefined;
-    var err_buffer: [1024]u8 = undefined;
+    var out_buffer: [usage.len + 256]u8 = undefined;
+    var err_buffer: [usage.len + 256]u8 = undefined;
     var out_writer: Writer = .fixed(&out_buffer);
     var err_writer: Writer = .fixed(&err_buffer);
     try std.testing.expectEqual(exit_code, try run(undefined, args, &out_writer, &err_writer));

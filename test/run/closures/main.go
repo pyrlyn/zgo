@@ -1,5 +1,3 @@
-// cyclic
-
 // Function values: closures, functions, method values and method expressions.
 package main
 

@@ -575,8 +575,9 @@ Escape analysis decides, per allocation site, one of:
 
 1. **Stack** — does not outlive the frame. No header count, no RC at all;
    the value is `unmanaged`. Includes non-escaping `new`, `&T{}`, slices
-   with constant or small bounded capacity, closures not stored or passed
-   to escaping parameters, and `[]byte(s)` temporaries.
+   with a small constant capacity, and closures not stored or passed
+   to escaping parameters. What the runtime makes, such as strings and
+   `[]byte(s)` temporaries, is on the heap.
 2. **Goroutine-local heap** — outlives the frame but never reaches another
    goroutine (not sent on a channel, not stored in a global or a shared
    object, not captured by a `go` statement). Non-atomic RC, skips the
@@ -587,8 +588,8 @@ Algorithm: interprocedural, flow-insensitive connection graph (in the
 style of Choi et al. and Go's own escape analysis), with per-function
 parameter summaries ("parameter N leaks to result M / to heap / to
 another goroutine / nowhere"). Summaries are computed bottom-up over the
-call graph's SCCs; interface calls use the devirtualized target set or
-fall back to "leaks to heap".
+call graph's SCCs; interface calls use the devirtualized target set (T59)
+or fall back to "leaks to heap". docs/mir.md describes it.
 
 Additional RC elision driven by the same facts:
 
@@ -599,8 +600,8 @@ Additional RC elision driven by the same facts:
   while `s` is unchanged.
 - Method calls on `*T` receivers borrow the receiver.
 
-`zgo build -m` prints escape and RC decisions per line, like `go build
--gcflags=-m`.
+`zgo build -m` prints escape decisions per line, like `go build
+-gcflags=-m`. `zgo dump mir` shows the counts that are left.
 
 ---
 
@@ -917,9 +918,9 @@ zgo/
 ├── src/                    # backend (Zig)
 │   ├── main.zig            # driver
 │   ├── gsir/               # reader, schema
-│   ├── mir/                # IR, builder, verifier, printer
+│   ├── mir/                # IR, builder, verifier, printer, counts, escape
 │   ├── lower/              # GSIR → MIR
-│   ├── analysis/           # callgraph, escape, cycle types, summaries
+│   ├── analysis/           # callgraph, cycle types, summaries
 │   ├── arc/                # insertion, optimizer, balance checker
 │   ├── codegen/llvm/       # MIR → LLVM IR, debug info
 │   └── link/
@@ -1150,7 +1151,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 - [x] [T22](#t22-counted-memory-operations-for-aggregates-and-globals) Counted memory operations for aggregates and globals ([#22](https://github.com/pyrlyn/zgo/issues/22)). Depends on: T21
 - [x] [T23](#t23-rc-debug-mode-leaks-double-frees-and-use-after-free) RC debug mode: leaks, double frees and use-after-free ([#23](https://github.com/pyrlyn/zgo/issues/23)). Depends on: T20
 - [x] [T24](#t24-remove-redundant-reference-count-operations) Remove redundant reference-count operations ([#24](https://github.com/pyrlyn/zgo/issues/24)). Depends on: T21, T22, T23
-- [ ] [T25](#t25-escape-analysis-and-stack-promotion) Escape analysis and stack promotion ([#25](https://github.com/pyrlyn/zgo/issues/25)). Depends on: T21
+- [x] [T25](#t25-escape-analysis-and-stack-promotion) Escape analysis and stack promotion ([#25](https://github.com/pyrlyn/zgo/issues/25)). Depends on: T21
 - [ ] [T26](#t26-non-atomic-counting-for-unshared-objects) Non-atomic counting for unshared objects ([#26](https://github.com/pyrlyn/zgo/issues/26)). Depends on: T24, T25, T60
 - [ ] [T27](#t27-weak-pointers-cleanups-and-finalizers) Weak pointers, cleanups and finalizers ([#27](https://github.com/pyrlyn/zgo/issues/27)). Depends on: T20
 - [ ] [T28](#t28-detect-and-report-reference-cycles) Detect and report reference cycles ([#28](https://github.com/pyrlyn/zgo/issues/28)). Depends on: T23, T59
