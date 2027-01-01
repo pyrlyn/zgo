@@ -152,7 +152,14 @@ const Build = struct {
     fn compile(build: *Build, main: []const u8) !bool {
         defer for (build.packages.values()) |package| if (!package.is_done) package.arena.deinit();
         if (!try build.lower(main)) return false;
-        for (build.packages.values()) |*package| try build.program.addAddresses(&package.lowered.module);
+        for (build.packages.values()) |*package| {
+            try build.program.addAddresses(&package.lowered.module);
+            // Descriptors have the addresses of methods, which interfaces call.
+            const file = package.lowered.types.file;
+            for (file.method_sets) |set| for (set.methods) |method| {
+                try build.program.fix(file.string(file.functions[@backingInt(method.function)].symbol));
+            };
+        }
         return build.finish(0);
     }
 

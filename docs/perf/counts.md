@@ -63,6 +63,8 @@ The whole program adds one reference.
 - `cache`, `sort` and most of `graph` store references that they load: each place in memory needs a count.
 - `shapes` calls methods of interfaces. Nothing says what such a method does, so a loaded value gets a count before the call.
 - `x.list = append(x.list, v)` counts the elements when the array grows ([[arc#Moves]]).
+- A method never owns its argument, as an interface can call it. The numbers above and below are from before that was so:
+  `graph` adds and releases 10 references more now.
 
 ## Fewer objects
 
