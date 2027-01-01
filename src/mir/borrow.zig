@@ -49,7 +49,8 @@ pub const Program = struct {
         }
     }
 
-    fn fix(program: *Program, name: []const u8) Allocator.Error!void {
+    /// Adds one function.
+    pub fn fix(program: *Program, name: []const u8) Allocator.Error!void {
         if (!program.fixed.contains(name)) try program.fixed.put(program.arena, try program.arena.dupe(u8, name), {});
     }
 

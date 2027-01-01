@@ -273,7 +273,7 @@ the results with the same analyses. [[counts|Counts of references]] has what tha
   that is done with the value then gives it away. Lowering cannot say that, so the signature changes, in every module that
   calls the function.
 
-A function keeps its signature if its address is somewhere, if other modules can have it too, or if a module
+A function keeps its signature if its address is somewhere, if it is a method that an interface can call, if other modules can have it too, or if a module
 that comes earlier calls it. So `zgo build` lowers all packages first, and then `borrow.Program` goes through them, each after
 those that it imports.
 
