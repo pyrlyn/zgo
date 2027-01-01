@@ -952,9 +952,9 @@ fn expectEvaluated(expected: []const u8, text: []const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     var m = try read(arena.allocator(), text);
-    var layouts: static.Layouts = .empty;
-    try layouts.put(arena.allocator(), "type.pair", .{ .size = 16, .alignment = 8 });
-    try static.evaluate(testing.allocator, &m, @fromBackingInt(0), &layouts);
+    var types: static.Types = .empty;
+    try types.put(arena.allocator(), "type.pair", .{ .layout = .{ .size = 16, .alignment = 8 }, .type = null });
+    _ = try static.evaluate(testing.allocator, &m, @fromBackingInt(0), &types);
     const result = try print(arena.allocator(), &m);
     try testing.expectEqualStrings(expected, result);
     _ = try read(arena.allocator(), result);

@@ -123,7 +123,7 @@ a large object, and keeps the rest:
 
 **Leaks.** With `ZGODEBUG=leakcheck=1` a program that comes to its end releases what the variables of its packages refer to,
 frees everything without a budget, and exits with code 2 if objects are left. Only objects in reference cycles may be, until
-there is a collector for those. The variables are cleared by a function that the driver makes, `zgo_clear_variables`. All
+there is a collector for those. The variables, and the [[mir#Static data|static data]] made of objects, are cleared by a function that the driver makes, `zgo_clear_variables`. All
 programs in `test/run` run like that, unless they say that they are `cyclic`. [[#Debugging|`-rcdebug`]] says which objects are left.
 
 **Threads.** `Objects` has the cache of the heap, the list and a counter of the objects that exist. Only one thread can use it at

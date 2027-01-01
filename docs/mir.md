@@ -414,7 +414,8 @@ needs the sizes of the types.
   every way to `ret` goes through it. Constants, addresses, `make`, `extract`, `stack`, `alloc` of one object, `load`,
   `store`, `ref_store`, `move` and `clear` can be. Everything else stays.
 - What `stack` and `alloc` make becomes data with a name such as `path.init$static3`, which no other thing in a program
-  can have. It is left out if nothing refers to it in the end.
+  can have. It is left out if nothing refers to it in the end. The program can store references there, so the function that clears the package's
+  variables for [[arc|the leak check]] clears it too.
 - The contents of an object are known until an operation that stays uses its address, or the address of an object from
   which one can find it. It is **closed** then: later operations on it stay as well, in their places. A call closes all
   data that had a value before too, because the function can use package-level variables by name.

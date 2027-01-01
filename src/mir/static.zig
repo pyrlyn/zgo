@@ -15,10 +15,14 @@ const Allocator = std.mem.Allocator;
 const Part = mir.Data.Part;
 const Value = mir.Value;
 
-/// By the symbol of the descriptor that an `alloc` names.
-pub const Layouts = std.StringHashMapUnmanaged(mir.Module.Layout);
+/// What an `alloc` makes, by the symbol of the descriptor that it names.
+pub const Types = std.StringHashMapUnmanaged(struct { layout: mir.Module.Layout, type: ?mir.Type });
 
-pub fn evaluate(gpa: Allocator, module: *mir.Module, function: mir.FunctionIndex, layouts: *const Layouts) Allocator.Error!void {
+/// New data, which a counted object of this type would be without this pass.
+pub const Made = struct { name: []const u8, type: mir.Type };
+
+/// Returns the new data that can have references when the function is done.
+pub fn evaluate(gpa: Allocator, module: *mir.Module, function: mir.FunctionIndex, types: *const Types) Allocator.Error![]const Made {
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     // The objects that have to stay as they are, by the value with the address
@@ -36,7 +40,7 @@ pub fn evaluate(gpa: Allocator, module: *mir.Module, function: mir.FunctionIndex
             .arena = arena_state.allocator(),
             .module = module,
             .f = f,
-            .layouts = layouts,
+            .types = types,
             .kept = &kept,
             .values = try arena_state.allocator().alloc(?Known, f.values.items.len),
         };
@@ -66,6 +70,9 @@ const Known = struct {
 const Object = struct {
     name: []const u8,
     layout: mir.Module.Layout,
+    /// Null if no `alloc` made it, or if it has no references. What is in memory from `stack`
+    /// is released by the function itself.
+    type: ?mir.Type = null,
     parts: std.ArrayList(Part) = .empty,
     /// Null for one that was data before.
     address: ?Value = null,
@@ -80,7 +87,7 @@ const Evaluator = struct {
     arena: Allocator,
     module: *mir.Module,
     f: *mir.Function,
-    layouts: *const Layouts,
+    types: *const Types,
     kept: *const std.StringHashMapUnmanaged(void),
     /// By the number of the value. Null for those that only the run gives.
     values: []?Known,
@@ -164,11 +171,12 @@ const Evaluator = struct {
                 const place = places.next().?;
                 known.parts = try e.cut(aggregate.parts, place.offset, place.layout.size) orelse return false;
             },
-            .stack => |o| return e.makeObject(in.results[0], e.module.layoutOf(o.type), known),
+            .stack => |o| return e.makeObject(in.results[0], e.module.layoutOf(o.type), null, known),
             .alloc => |o| {
                 const count = e.integerOf(o.count) orelse return false;
                 if (count != 1) return false;
-                return e.makeObject(in.results[0], e.layouts.get(o.descriptor.name) orelse return false, known);
+                const made = e.types.get(o.descriptor.name) orelse return false;
+                return e.makeObject(in.results[0], made.layout, made.type, known);
             },
             .load => |o| {
                 const size = e.module.layoutOf(e.f.typeOf(in.results[0]).type).size;
@@ -289,13 +297,13 @@ const Evaluator = struct {
     }
 
     /// Makes an object to which `value` points.
-    fn makeObject(e: *Evaluator, value: Value, l: mir.Module.Layout, known: Known) Allocator.Error!bool {
+    fn makeObject(e: *Evaluator, value: Value, l: mir.Module.Layout, t: ?mir.Type, known: Known) Allocator.Error!bool {
         // All objects without a size can have one address.
         if (l.size == 0) return false;
         // No path of a package and no name in the language has a `$`.
         const name = try std.fmt.allocPrint(e.arena, "{s}$static{d}", .{ e.f.name, @backingInt(value) });
         if (e.kept.contains(name)) return false;
-        _ = try e.addObject(.{ .name = name, .layout = l, .address = value });
+        _ = try e.addObject(.{ .name = name, .layout = l, .type = if (t != null and e.module.hasReferences(t.?)) t else null, .address = value });
         var result = known;
         result.parts = try e.one(.{ .address = .{ .symbol = .{ .name = name } } });
         e.values[@backingInt(value)] = result;
@@ -360,8 +368,9 @@ const Evaluator = struct {
     }
 
     /// Changes the module.
-    fn finish(e: *Evaluator) Allocator.Error!void {
+    fn finish(e: *Evaluator) Allocator.Error![]const Made {
         const arena = e.module.arena;
+        var made: std.ArrayList(Made) = .empty;
         // Those that data or operations name are there for the program.
         var found: std.ArrayList(u32) = .empty;
         for (e.objects.items, 0..) |*o, i| {
@@ -386,8 +395,10 @@ const Evaluator = struct {
                 e.module.data.items[i].parts = parts;
                 continue;
             }
+            const name = try arena.dupe(u8, o.name);
+            if (o.type) |t| try made.append(arena, .{ .name = name, .type = t });
             try e.module.data.append(arena, .{
-                .name = try arena.dupe(u8, o.name),
+                .name = name,
                 .size = o.layout.size,
                 .alignment = o.layout.alignment,
                 .parts = parts,
@@ -412,5 +423,6 @@ const Evaluator = struct {
             }
             block.instructions.shrinkRetainingCapacity(count);
         }
+        return made.items;
     }
 };
