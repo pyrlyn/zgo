@@ -164,7 +164,7 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
   of the compiler. `compare.zig` has the comparisons and hashes to which type descriptors refer, `interface.zig` finds and keeps itabs, `arithmetic.zig` has the
   division of complex numbers, `memory.zig` new objects, `rc/objects.zig` [[arc#Counts|their counts]], `rcdebug.zig` and `rc/debug.zig` [[arc#Debugging|the checks of them]], and
   `alloc/heap.zig` the memory for them, which [[heap]] describes, `slice.zig` and `string.zig` what Go does with slices
-  and strings, `print.zig` the builtins `print` and `println`, `panic.zig` the end of a program after a panic, and
+  and strings, `print.zig` the builtins `print` and `println`, `panic.zig` panics, `recover` and `Goexit`, and
   `trace.zig` its stack trace. `sched/` has the stacks of [[goroutines]], the switch between them and the scheduler, and `chan/` has [[channels]].
 - **Depends on:** the Zig standard library, and libc for the start of the program.
 - **Tests:** in the files, and the programs of [test/run](../test/run) and [test/entry](../test/entry).
@@ -176,6 +176,7 @@ that are placeholders. [[Architecture]] shows how the parts are meant to fit tog
 - **Path:** [src/mir](../src/mir), and [src/graph.zig](../src/graph.zig) for GSIR too
 - **Purpose:** the form of a program in which references are counted, which [[mir]] describes. `ownership.zig` places
   [[mir#Counting|the counts]], `escape.zig` puts [[mir#Objects in the frame|objects in the frame]], and `borrow.zig` finds out [[mir#Counts that are not needed|where none are needed]].
+  `unwind.zig` finds the functions that [[mir#Panics|no panic leaves]].
 - **Entry points in `mir.zig`:** the types of the contents (`Module`, `Function`, `Op` and others),
   `Builder`, and
   - `parse(arena, text, problem)` and `write(module, writer)`: the text form.

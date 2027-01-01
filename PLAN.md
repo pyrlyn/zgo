@@ -682,11 +682,11 @@ overlays that call into it (§11.3).
   starts in their frame. It cannot be one chain for the goroutine: the
   body of a range-over-func loop adds to the list of the function around
   the loop while the iterator has deferred calls of its own.
-- **Panic** allocates a panic record, raises a zgo exception through the
-  unwinder; each frame's landing pad runs ARC cleanups and deferred calls.
-  **Recover** is only effective when called directly by a deferred
-  function during a panic, checked by comparing the caller frame with the
-  panic record's current deferring frame.
+- **Panic** allocates a panic record and starts a forced unwind, which
+  looks for no handler first; each frame's landing pad runs ARC cleanups
+  and deferred calls. **Recover** is only effective when called directly
+  by a deferred function during a panic, checked by comparing the caller
+  frame with the panic record's current deferring frame.
 - Runtime errors (nil dereference, bounds, divide by zero, failed type
   assertion, closed-channel send, nil map write) raise `runtime.Error`
   panics with the same messages as `gc`, so tests that match on messages
@@ -1165,7 +1165,7 @@ number: take the lowest-numbered open task whose dependencies are all closed.
 - [x] [T31](#t31-multi-threaded-goroutine-scheduler) Multi-threaded goroutine scheduler ([#31](https://github.com/pyrlyn/zgo/issues/31)). Depends on: T30
 - [x] [T32](#t32-channels) Channels ([#32](https://github.com/pyrlyn/zgo/issues/32)). Depends on: T22, T31
 - [x] [T33](#t33-select) Select ([#33](https://github.com/pyrlyn/zgo/issues/33)). Depends on: T32
-- [ ] [T34](#t34-panic-recover-and-goexit-with-correct-releases) Panic, recover and Goexit with correct releases ([#34](https://github.com/pyrlyn/zgo/issues/34)). Depends on: T17, T21
+- [x] [T34](#t34-panic-recover-and-goexit-with-correct-releases) Panic, recover and Goexit with correct releases ([#34](https://github.com/pyrlyn/zgo/issues/34)). Depends on: T17, T21
 - [ ] [T35](#t35-maps) Maps ([#35](https://github.com/pyrlyn/zgo/issues/35)). Depends on: T16, T22
 - [ ] [T36](#t36-timers-and-network-polling) Timers and network polling ([#36](https://github.com/pyrlyn/zgo/issues/36)). Depends on: T31
 - [ ] [T37](#t37-synchronization-primitives-and-counted-atomics) Synchronization primitives and counted atomics ([#37](https://github.com/pyrlyn/zgo/issues/37)). Depends on: T60

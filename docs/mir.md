@@ -14,8 +14,8 @@ references. [[Architecture]] shows where it sits.
 
 [src/mir](../src/mir) has the data structures, a builder, the text form, the verifier and the analyses.
 [src/lower/lower.zig](../src/lower/lower.zig) makes MIR from GSIR, and [src/codegen/llvm/function.zig](../src/codegen/llvm/function.zig)
-makes LLVM IR from it. What they do not support yet is an error that names it. Checks are comparisons and branches until
-panics unwind (T34), as in [[abi#Checks]], and not `nil_check` and `bounds_check`.
+makes LLVM IR from it. What they do not support yet is an error that names it. Checks are comparisons and branches
+so far, as in [[abi#Checks]], and not `nil_check` and `bounds_check`.
 
 ```mir
 file 0 "main.go"
@@ -258,6 +258,17 @@ b2:
 }
 ```
 
+### Panics
+
+Lowering makes an `invoke` of every call that could panic, with a block behind it that releases and resumes.
+`unwind.run` in [unwind.zig](../src/mir/unwind.zig) then finds the functions that no panic leaves. A function with a body is one until the program can get to
+a `resume` in it, so functions that call each other need no special case. These become `nounwind`, a call of one of them
+becomes a `call`, and the blocks that nothing goes to any more are gone. This is before the counts, and each package knows
+about those that it imports. A function whose address is somewhere can be `nounwind` too, but a call through an address does not know it.
+
+The passes that weigh counts ask `unwind.reachedBlocks` for the blocks that a program gets to without a panic. A release on
+the way of a panic costs no time, so it must not decide whether a function owns its parameter.
+
 ### Counts that are not needed
 
 No pass removes counts again. [borrow.zig](../src/mir/borrow.zig) finds out before where none are needed, and the verifier checks
@@ -417,4 +428,5 @@ needs the sizes of the types.
 - [graph.zig](../src/graph.zig): dominators and loops. The verifier of GSIR uses the dominators too.
 - [liveness.zig](../src/mir/liveness.zig): the values that are still used at the start and at the end of each block.
 - [escape.zig](../src/mir/escape.zig): which [[#Objects in the frame|objects can be in the frame]].
+- [unwind.zig](../src/mir/unwind.zig): which functions [[#Panics|no panic leaves]].
 - [borrow.zig](../src/mir/borrow.zig): what functions, parameters of blocks and new objects [[#Counts that are not needed|need no count for]].
