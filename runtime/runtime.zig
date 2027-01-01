@@ -24,4 +24,6 @@ test {
     _ = @import("interface.zig");
     _ = @import("print.zig");
     _ = Objects;
+    _ = @import("sched/goroutine.zig");
+    _ = @import("sched/stack.zig");
 }
